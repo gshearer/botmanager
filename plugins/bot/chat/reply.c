@@ -4029,11 +4029,6 @@ retrieve_cb(const mem_fact_t *facts, size_t n_facts,
   }
 }
 
-// The bot's configured reply effort, or UNSET when the key is empty (the
-// service's own llm.service.<name>.reasoning_effort then decides, which is
-// where this setting has always lived). A typo is named HERE rather than
-// sent: the provider would answer it with a 400 the reply path reports as
-// a bare failure, with nothing pointing at the KV that caused it.
 // Lines this reply may put on the wire. The vision knob wins where it is
 // set because that is the path the cap was written for — the persona is
 // the renderer there and five lines of banter is its natural output —
@@ -4053,6 +4048,11 @@ reply_max_lines(const char *botname, bool vision)
   return(n);
 }
 
+// The bot's configured reply effort, or UNSET when the key is empty (the
+// service's own llm.service.<name>.reasoning_effort then decides, which is
+// where this setting has always lived). A typo is named HERE rather than
+// sent: the provider would answer it with a 400 the reply path reports as
+// a bare failure, with nothing pointing at the KV that caused it.
 static llm_effort_t
 reply_bot_effort(const char *botname)
 {

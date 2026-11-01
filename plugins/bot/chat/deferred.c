@@ -899,10 +899,16 @@ deferred_deliver_row(const char *bot_name, uint32_t ns_id,
 
   util_fmt_duration(now > created ? now - created : 0, ago, sizeof(ago));
 
+  // An addressed reminder goes TO its addressee; msg.sender is the asker.
   clam(CLAM_INFO, DEFERRED_CTX,
-      "bot=%s delivering %s %" PRId64 " (%s) to %s in %s (set %s ago)",
+      "bot=%s delivering %s %" PRId64 " (%s) to %s%s%s%s in %s"
+      " (set %s ago)",
       bot_name, kind == DEFERRED_KIND_RUN ? "run" : "say", id, source,
-      msg.sender, msg.channel[0] != '\0' ? msg.channel : "DM", ago);
+      to[0] != '\0' ? to : msg.sender,
+      to[0] != '\0' ? " (from " : "",
+      to[0] != '\0' ? msg.sender : "",
+      to[0] != '\0' ? ")" : "",
+      msg.channel[0] != '\0' ? msg.channel : "DM", ago);
 
   // The governor, once, at the moment of speech. A TIMED row is never
   // refused — the human picked this moment — so for /remind and /in
