@@ -213,6 +213,13 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " are next seen speaking, but you are speaking when you ask — so the"
     " row stays disarmed for this long first, and the next thing you say"
     " after that delivers it. 0 = the default 1800 (30 minutes).", NULL },
+  { "behavior.soul.deferred.target_repeat_min_secs", KV_UINT32, "14400",
+    "The shortest interval '/remind <nick> every <interval> …' may repeat"
+    " at when the reminder is for somebody other than the asker. A"
+    " reminder you set for yourself is held only to the 5-minute floor"
+    " every repeat has, and a weekly rule ('every thursday at 5pm') fires"
+    " at most once a day and is never held to this. 0 = no extra floor.",
+    NULL },
   { "behavior.soul.weather.enabled", KV_BOOL, "false",
     "Proactive weather watch: each sweep takes one location per person"
     " — a stated postal_code, else location, else the newest"

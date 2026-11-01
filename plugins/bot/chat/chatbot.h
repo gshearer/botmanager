@@ -1559,11 +1559,16 @@ typedef struct
 // CASCADE). Every writer already has the name to hand — a chore takes
 // it as its first parameter, a verb has `bot_inst_name(ctx->bot)` —
 // so there is no correct way to pass someone else's.
+//
+// `addressee` is who a `say` row is spoken TO when that is not the
+// asker — `/remind <nick> …` — and NULL otherwise. It moves the
+// delivery's address and a presence row's sighting, never its venue
+// and never its identity: `msg` is still the principal.
 bool chatbot_deferred_insert(const char *bot_name, uint32_t ns_id,
     int64_t dossier,
     const method_msg_t *msg, const char *method_name, const char *source,
     deferred_kind_t kind, const char *body, const char *cmd_name,
-    const deferred_moment_t *when);
+    const char *addressee, const deferred_moment_t *when);
 
 // Claim and deliver every row that has come due for this namespace,
 // say and run alike. Called from the soul tick's `deferred` chore, on

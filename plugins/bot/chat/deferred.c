@@ -90,7 +90,7 @@ enum
   DC_ID = 0, DC_DOSSIER, DC_SOURCE, DC_KIND, DC_SENDER, DC_NICKNAME,
   DC_USERNAME, DC_HOSTNAME, DC_VERIFIED_ID, DC_METADATA, DC_METHOD_NAME,
   DC_CHANNEL, DC_BODY, DC_CMD_NAME, DC_REPEAT, DC_REPEAT_DAYS,
-  DC_REPEAT_MINUTE, DC_TZ, DC_CREATED, DC_EXPIRED,
+  DC_REPEAT_MINUTE, DC_TZ, DC_CREATED, DC_EXPIRED, DC_ADDRESSEE,
 };
 
 #define DEFERRED_CLAIM_COLS \
@@ -98,7 +98,8 @@ enum
     " verified_id, metadata, method_name, channel, body, cmd_name," \
     " repeat_secs, repeat_days, repeat_minute, tz," \
     " EXTRACT(EPOCH FROM created_at)::BIGINT AS created_epoch," \
-    " (expires_at IS NOT NULL AND expires_at < NOW()) AS expired"
+    " (expires_at IS NOT NULL AND expires_at < NOW()) AS expired," \
+    " addressee"
 
 // Is this row a repeat, as SQL. One spelling, because the claim reads
 // it twice and the floor must be the same number both times.
@@ -166,6 +167,7 @@ chatbot_deferred_ensure_schema(void)
       " repeat_minute SMALLINT    NOT NULL DEFAULT 0"
       "   CHECK (repeat_minute BETWEEN 0 AND 1439),"
       " tz           VARCHAR(64)  NOT NULL DEFAULT '',"
+      " addressee    VARCHAR(64)  NOT NULL DEFAULT '',"
       " deliver_on_presence BOOLEAN NOT NULL DEFAULT FALSE,"
       " due_at       TIMESTAMPTZ  NOT NULL,"
       " expires_at   TIMESTAMPTZ,"
@@ -202,6 +204,13 @@ chatbot_deferred_ensure_schema(void)
       " ADD COLUMN IF NOT EXISTS repeat_minute SMALLINT NOT NULL DEFAULT 0"
       "   CHECK (repeat_minute BETWEEN 0 AND 1439),"
       " ADD COLUMN IF NOT EXISTS tz VARCHAR(64) NOT NULL DEFAULT ''", res);
+
+  // Who a reminder is spoken to when it is not the asker. Additive for
+  // the same reason: every old row was the asker's own.
+  (void)db_query(
+      "ALTER TABLE chat_deferred"
+      " ADD COLUMN IF NOT EXISTS addressee VARCHAR(64) NOT NULL DEFAULT ''",
+      res);
 
   if(db_query(DEFERRED_NEXT_FN_DDL, res) != SUCCESS || !res->ok)
     clam(CLAM_WARN, DEFERRED_CTX,
@@ -347,14 +356,14 @@ bool
 chatbot_deferred_insert(const char *bot_name, uint32_t ns_id, int64_t dossier,
     const method_msg_t *msg, const char *method_name, const char *source,
     deferred_kind_t kind, const char *body, const char *cmd_name,
-    const deferred_moment_t *when)
+    const char *addressee, const deferred_moment_t *when)
 {
   // Escaped in one array so the all-or-nothing guard and the release
   // are each one loop; E_COUNT keeps the two from drifting apart.
   enum
   {
     E_SENDER = 0, E_NICK, E_USER, E_HOST, E_VID, E_META, E_METH,
-    E_CHAN, E_BODY, E_CMD, E_BOT, E_TZ, E_COUNT,
+    E_CHAN, E_BODY, E_CMD, E_BOT, E_TZ, E_TO, E_COUNT,
   };
   char *e[E_COUNT];
   bool  ok    = FAIL;
@@ -372,6 +381,7 @@ chatbot_deferred_insert(const char *bot_name, uint32_t ns_id, int64_t dossier,
   e[E_CMD]    = db_escape(cmd_name != NULL ? cmd_name : "");
   e[E_BOT]    = db_escape(bot_name);
   e[E_TZ]     = db_escape(when->tz != NULL ? when->tz : "");
+  e[E_TO]     = db_escape(addressee != NULL ? addressee : "");
 
   for(size_t i = 0; i < E_COUNT; i++)
     if(e[i] == NULL)
@@ -420,15 +430,16 @@ chatbot_deferred_insert(const char *bot_name, uint32_t ns_id, int64_t dossier,
         " (ns_id, bot_name, dossier_id, source, kind, sender, nickname,"
         "  username, hostname, verified_id, metadata, method_name, channel,"
         "  body, cmd_name, repeat_secs, repeat_days, repeat_minute, tz,"
-        "  deliver_on_presence, due_at, expires_at)"
+        "  addressee, deliver_on_presence, due_at, expires_at)"
         " VALUES (%" PRIu32 ", '%s', %s, '%s', %d, '%s', '%s', '%s', '%s',"
         " '%s', '%s', '%s', '%s', '%s', '%s', %" PRIu32 ", %u, %u, '%s',"
-        " %s, %s, %s)",
+        " '%s', %s, %s, %s)",
         ns_id, e[E_BOT], dossier_cell, source, (int)kind, e[E_SENDER],
         e[E_NICK], e[E_USER], e[E_HOST], e[E_VID], e[E_META], e[E_METH],
         e[E_CHAN], e[E_BODY], e[E_CMD], when->repeat_secs,
         (unsigned)when->repeat_days, (unsigned)when->repeat_minute, e[E_TZ],
-        when->on_presence ? "TRUE" : "FALSE", due_cell, expires_cell);
+        e[E_TO], when->on_presence ? "TRUE" : "FALSE", due_cell,
+        expires_cell);
 
     ok = db_exec(sql, DEFERRED_CTX);
   }
@@ -572,30 +583,61 @@ deferred_venue(const method_msg_t *msg)
 // a cue payload of its own (CARE-5/6) and gets the standard frame. A
 // repeat is framed by its rule, not its age — "asked you 4 months ago"
 // is true of a weekly reminder and says the wrong thing about it.
+//
+// A reminder with an addressee is spoken to them and says who asked:
+// the asker is accountable for words the bot puts in front of somebody
+// else, and the cue names both because "remind them" with only the
+// asker in view was measured to land on the asker (#cabal, Thursdays
+// from 2026-09-17: three of six went to doc).
 static void
 deferred_deliver_say(chatbot_state_t *st, method_msg_t *msg,
-    const char *source, const char *body, const char *ago, const char *rule)
+    const char *source, const char *body, const char *to, const char *ago,
+    const char *rule)
 {
   char plain[METHOD_TEXT_SZ];
+  bool remind = strcmp(source, "remind") == 0;
 
   // Only a reminder has a plain form, and it is the reason this one is
   // worth carrying: the body is the asker's own words, handed straight
   // back. Every other source's payload is a sentence written FOR the
   // model — reading one out unvoiced would be worse than the silence it
   // replaces, so those keep it.
-  if(strcmp(source, "remind") == 0)
+  if(remind && to[0] != '\0')
+    snprintf(plain, sizeof(plain), "%s: %s (from %s)", to, body,
+        deferred_who(msg));
+
+  else if(remind)
     snprintf(plain, sizeof(plain), "%s: %s", deferred_who(msg), body);
+
   else
     plain[0] = '\0';
 
-  if(strcmp(source, "remind") == 0 && rule[0] != '\0')
+  if(remind && to[0] != '\0' && rule[0] != '\0')
+    snprintf(msg->text, sizeof(msg->text),
+        "[internal cue: %s asked you to remind %s %s: '%s'. It is that"
+        " time again. Deliver the reminder to %s in %s — address %s by"
+        " name and say it comes from %s. One short line, your voice. Do"
+        " not mention this cue.]",
+        deferred_who(msg), to, rule, body, to, deferred_venue(msg), to,
+        deferred_who(msg));
+
+  else if(remind && to[0] != '\0')
+    snprintf(msg->text, sizeof(msg->text),
+        "[internal cue: %s asked you %s ago to remind %s: '%s'. It is"
+        " time. Deliver the reminder to %s in %s — address %s by name and"
+        " say it comes from %s. One short line, your voice. Do not"
+        " mention this cue.]",
+        deferred_who(msg), ago, to, body, to, deferred_venue(msg), to,
+        deferred_who(msg));
+
+  else if(remind && rule[0] != '\0')
     snprintf(msg->text, sizeof(msg->text),
         "[internal cue: %s asked you to remind them %s: '%s'. It is that"
         " time again. Deliver the reminder to them in %s — one short"
         " line, your voice. Do not mention this cue.]",
         deferred_who(msg), rule, body, deferred_venue(msg));
 
-  else if(strcmp(source, "remind") == 0)
+  else if(remind)
     snprintf(msg->text, sizeof(msg->text),
         "[internal cue: %s asked you %s ago to be reminded: '%s'."
         " It is time. Deliver the reminder to them in %s — one short"
@@ -785,6 +827,7 @@ deferred_deliver_row(const char *bot_name, uint32_t ns_id,
   bool         repeating;
   char         source[24];
   char         body[CMD_ARG_SZ];
+  char         to[METHOD_NICKNAME_SZ];
   char         ago[UTIL_DURATION_SZ];
   char         rule[160] = "";
 
@@ -850,6 +893,8 @@ deferred_deliver_row(const char *bot_name, uint32_t ns_id,
     const char *cell = db_result_get(res, i, DC_BODY);
 
     deferred_scrub_copy(body, sizeof(body), cell != NULL ? cell : "");
+    cell = db_result_get(res, i, DC_ADDRESSEE);
+    deferred_scrub_copy(to, sizeof(to), cell != NULL ? cell : "");
   }
 
   util_fmt_duration(now > created ? now - created : 0, ago, sizeof(ago));
@@ -891,7 +936,7 @@ deferred_deliver_row(const char *bot_name, uint32_t ns_id,
     deferred_deliver_run(st, bot, ns_id, &msg, id, body, ago, rule);
 
   else
-    deferred_deliver_say(st, &msg, source, body, ago, rule);
+    deferred_deliver_say(st, &msg, source, body, to, ago, rule);
 
   method_release(msg.inst);
 }
@@ -1035,9 +1080,11 @@ chatbot_deferred_presence_scan(const char *bot_name, uint32_t ns_id,
 
   // `source` is projected for its class alone: the sighting path has
   // to know whether quiet hours apply to a row before it may claim it,
-  // and the cache is all it will have to go on.
+  // and the cache is all it will have to go on. A row with an addressee
+  // waits for THEM, so their name stands in for both of the asker's.
   snprintf(sql, sizeof(sql),
-      "SELECT id, nickname, sender, source FROM chat_deferred"
+      "SELECT id, COALESCE(NULLIF(addressee,''), nickname),"
+      " COALESCE(NULLIF(addressee,''), sender), source FROM chat_deferred"
       " WHERE ns_id = %" PRIu32 " AND %s AND delivered_at IS NULL"
       " AND deliver_on_presence AND due_at <= NOW()"
       " ORDER BY due_at ASC LIMIT %" PRIu32, ns_id, bot_pred, max);
@@ -1409,14 +1456,74 @@ static const cmd_arg_desc_t ad_remind[] = {
     NULL },
 };
 
+// The optional name in `remind [<nick>] <when> <message>`. The moment
+// grammar is closed, so the head is a name exactly when no moment
+// parses there and one parses a word on; a leading '@' makes it a name
+// even when it is also a moment word ("@back"). `me` and the asker's
+// own nick are the asker. Returns where the moment starts and fills
+// `to`, "" for the asker. Anything that is not a clean name hands back
+// the whole text, so the refusal the person sees is the moment's own.
+static const char *
+deferred_remind_target(const method_msg_t *msg, const char *text, char *to,
+    size_t cap)
+{
+  char        tz[WHEN_TZ_SZ];
+  when_t      w;
+  const char *rest;
+  const char *why;
+  const char *name = text[0] == '@' ? text + 1 : text;
+  const char *next;
+  size_t      len;
+
+  to[0] = '\0';
+
+  if(when_local_zone(tz, sizeof(tz)) != SUCCESS)
+    tz[0] = '\0';
+
+  if(name == text && when_parse(text, tz, &w, &rest, &why) == SUCCESS)
+    return(text);
+
+  len  = strcspn(name, " \t");
+  next = name + len + strspn(name + len, " \t");
+
+  if(len == 0 || len >= cap || next[0] == '\0'
+      || when_parse(next, tz, &w, &rest, &why) != SUCCESS)
+    return(text);
+
+  memcpy(to, name, len);
+  to[len] = '\0';
+
+  if(strcasecmp(to, "me") == 0 || strcasecmp(to, msg->nickname) == 0
+      || strcasecmp(to, msg->sender) == 0)
+    to[0] = '\0';
+
+  return(next);
+}
+
 static void
 cmd_remind(const cmd_ctx_t *ctx)
 {
   deferred_ask_t a;
+  const char    *moment;
+  char           to[METHOD_NICKNAME_SZ];
   char           when[256];
   char           ack[320];
 
-  if(deferred_ask_open(ctx, ctx->parsed->argv[0], &a) != SUCCESS)
+  moment = deferred_remind_target(ctx->msg, ctx->parsed->argv[0], to,
+      sizeof(to));
+
+  // Somebody else's reminder needs a room the two of them share: a DM
+  // has no third party in it, and the bot opening one at them unasked
+  // is contact nobody chose.
+  if(to[0] != '\0' && ctx->msg->channel[0] == '\0')
+  {
+    snprintf(ack, sizeof(ack),
+        "ask me that in a channel you share with %s", to);
+    cmd_reply(ctx, ack);
+    return;
+  }
+
+  if(deferred_ask_open(ctx, moment, &a) != SUCCESS)
     return;
 
   if(a.rest[0] == '\0')
@@ -1425,22 +1532,51 @@ cmd_remind(const cmd_ctx_t *ctx)
     return;
   }
 
+  // An interval aimed at somebody else is held to a slower floor than
+  // one you set yourself, because they did not ask to hear it. A weekly
+  // rule fires at most once a day and needs no floor.
+  if(to[0] != '\0' && a.when.kind == WHEN_EVERY)
+  {
+    uint64_t floor_secs = kv_get_bot_uint(bot_inst_name(ctx->bot),
+        "behavior.soul.deferred.target_repeat_min_secs");
+
+    if(a.when.secs < floor_secs)
+    {
+      char span[UTIL_DURATION_SZ];
+
+      util_fmt_duration((time_t)floor_secs, span, sizeof(span));
+      snprintf(ack, sizeof(ack),
+          "that's too often to remind somebody else — every %s at the"
+          " most", span);
+      cmd_reply(ctx, ack);
+      return;
+    }
+  }
+
   if(chatbot_deferred_insert(bot_inst_name(ctx->bot), a.ns->id,
       chatbot_resolve_dossier(a.st, ctx->msg),
       ctx->msg, a.method_name, "remind", DEFERRED_KIND_SAY,
-      a.rest, NULL, &a.moment) != SUCCESS)
+      a.rest, NULL, to, &a.moment) != SUCCESS)
   {
     cmd_reply(ctx, "failed to store the reminder");
     return;
   }
 
-  deferred_fmt_moment(&a, when, sizeof(when));
+  // 'back' is the one moment that changes with the addressee: it is
+  // they who must turn up, not the person asking.
+  if(to[0] != '\0' && a.when.kind == WHEN_BACK)
+    snprintf(when, sizeof(when), "when %s is next around", to);
+
+  else
+    deferred_fmt_moment(&a, when, sizeof(when));
 
   clam(CLAM_INFO, DEFERRED_CTX,
-      "bot=%s reminder set by %s in '%s': %s",
-      bot_inst_name(ctx->bot), ctx->msg->sender, ctx->msg->channel, when);
+      "bot=%s reminder set by %s for %s in '%s': %s",
+      bot_inst_name(ctx->bot), ctx->msg->sender,
+      to[0] != '\0' ? to : "themselves", ctx->msg->channel, when);
 
-  snprintf(ack, sizeof(ack), "noted — I'll remind you %s.", when);
+  snprintf(ack, sizeof(ack), "noted — I'll remind %s %s.",
+      to[0] != '\0' ? to : "you", when);
   cmd_reply(ctx, ack);
 }
 
@@ -1568,7 +1704,7 @@ cmd_in(const cmd_ctx_t *ctx)
 
   if(chatbot_deferred_insert(bot_inst_name(ctx->bot), a.ns->id,
       chatbot_resolve_dossier(a.st, ctx->msg),
-      ctx->msg, a.method_name, "in", DEFERRED_KIND_RUN, body, verb,
+      ctx->msg, a.method_name, "in", DEFERRED_KIND_RUN, body, verb, NULL,
       &a.moment) != SUCCESS)
   {
     cmd_reply(ctx, "failed to store it");
@@ -1605,6 +1741,8 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
     char        src  [24];
     char        venue[METHOD_CHANNEL_SZ];
     char        body [192];
+    char        to   [METHOD_NICKNAME_SZ];
+    char        addr [METHOD_NICKNAME_SZ + 16] = "";
     char        rule [160];
     const char *pres = db_result_get(res, i, 7);
     int64_t     secs = db_result_get_i64(res, i, 4, 0);
@@ -1634,6 +1772,7 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
     db_result_copy(src,   sizeof(src),   res, i, 1);
     db_result_copy(body,  sizeof(body),  res, i, 3);
     db_result_copy(venue, sizeof(venue), res, i, 5);
+    db_result_copy(to,    sizeof(to),    res, i, 12);
 
     if(with_who)
     {
@@ -1643,25 +1782,28 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
       snprintf(who, sizeof(who), CLR_CYAN "%s" CLR_RESET " ", nick);
     }
 
+    if(to[0] != '\0')
+      snprintf(addr, sizeof(addr), "for %s — ", to);
+
     snprintf(line, sizeof(line),
-        "  " CLR_BOLD "%s" CLR_RESET "  %s%s/%s  %s  %s: %s",
+        "  " CLR_BOLD "%s" CLR_RESET "  %s%s/%s  %s  %s: %s%s",
         id, who, src,
         db_result_get_i64(res, i, 2, DEFERRED_KIND_SAY) == DEFERRED_KIND_RUN
             ? "run" : "say",
-        when, venue[0] != '\0' ? venue : "DM", body);
+        when, venue[0] != '\0' ? venue : "DM", addr, body);
 
     cmd_reply(ctx, line);
   }
 }
 
-// Columns 0..11 are what deferred_render reads, the rule four from 8
+// Columns 0..12 are what deferred_render reads, the rule four from 8
 // in deferred_row_rule's order; every listing query below produces
 // exactly this shape.
 #define DEFERRED_LIST_COLS \
     "id, source, kind, body," \
     " GREATEST(0, EXTRACT(EPOCH FROM (due_at - NOW()))::BIGINT)," \
     " channel, COALESCE(NULLIF(nickname,''), sender), deliver_on_presence," \
-    " repeat_secs, repeat_days, repeat_minute, tz"
+    " repeat_secs, repeat_days, repeat_minute, tz, addressee"
 
 static void
 cmd_in_list(const cmd_ctx_t *ctx)
@@ -1929,6 +2071,9 @@ static const cmd_nl_t in_nl = {
 };
 
 static const cmd_nl_slot_t remind_slots[] = {
+  { .name  = "who",
+    .type  = CMD_NL_ARG_NICK,
+    .flags = CMD_NL_SLOT_OPTIONAL },
   { .name  = "when",
     .type  = CMD_NL_ARG_FREE,
     .flags = CMD_NL_SLOT_REQUIRED },
@@ -1946,8 +2091,11 @@ static const cmd_nl_example_t remind_examples[] = {
     .invocation = "/remind back look at the pull request" },
   { .utterance  = "remind me every monday at 3pm EST to water the plants",
     .invocation = "/remind every monday at 3pm EST water the plants" },
-  { .utterance  = "remind me tomorrow at 9am to call the dentist",
-    .invocation = "/remind tomorrow at 9am call the dentist" },
+  // The stanza renders within reply.c's 1024-byte scratch or the model
+  // never sees /remind at all; the addressee example took the place of
+  // a clock one, whose form the syntax line already spells out.
+  { .utterance  = "remind Adairen in 15 minutes to flush his notes",
+    .invocation = "/remind Adairen 15m flush your notes" },
 };
 
 static const cmd_nl_t remind_nl = {
@@ -1955,7 +2103,9 @@ static const cmd_nl_t remind_nl = {
   // above the sibling field.
   .when          = "Someone asks to be reminded of something after a"
                    " delay, or asks you to poke them later.",
-  .syntax        = "/remind <when> <message> — <when> is a delay (20m,"
+  .syntax        = "/remind [<nick>] <when> <message> — <nick> only when"
+                   " SOMEONE ELSE is to be reminded, the message then"
+                   " spoken to them. <when> is a delay (20m,"
                    " 2h), a clock time (at 3pm, tomorrow at 9am), a repeat"
                    " (every 2h, every weekday at 8am, every mon,thu at"
                    " 7pm), or 'back' (when they are next seen speaking)."
@@ -1971,7 +2121,7 @@ static const cmd_nl_t remind_nl = {
 static const cmd_decl_t remind_decl = {
   .module      = "chat",
   .name        = "remind",
-  .usage       = "remind <when> <message>",
+  .usage       = "remind [<nick>] <when> <message>",
   .description = "Set a reminder the bot delivers when it comes due",
   .help_long   =
       "Stores a reminder and delivers it in the bot's own voice once\n"
@@ -1996,7 +2146,15 @@ static const cmd_decl_t remind_decl = {
       "\n"
       "'back' waits out a quiet period first, since you are here when\n"
       "you ask (behavior.soul.deferred.back_quiet_secs, default 30\n"
-      "min), then delivers on the next thing you say.",
+      "min), then delivers on the next thing you say.\n"
+      "\n"
+      "Name someone first to remind them instead of you -\n"
+      "'remind jaerchom every thursday at 5pm the liquor store' - and\n"
+      "it is said to them, in the channel you asked in, as coming from\n"
+      "you. Only in a channel, never a DM. 'back' then waits for them.\n"
+      "Write @nick for a name that is also a time word (@back). An\n"
+      "interval repeat for someone else is held to\n"
+      "behavior.soul.deferred.target_repeat_min_secs (default 4h).",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
