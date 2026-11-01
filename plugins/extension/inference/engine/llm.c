@@ -2733,6 +2733,45 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
       req->completion_tokens, cause, req->service_name);
 }
 
+// A 200 whose answer was CUT OFF: the provider stopped at the token
+// cap with text already written, so the caller receives a reply that
+// ends mid-sentence and looks like a whole one. Nothing downstream can
+// tell — chat posts it as-is and only `!ask` reads finish_reason — so
+// this line is the only record that a cap was hit. The empty-content
+// case above is its sibling and keeps its own WARN; this one fires
+// only when there IS content.
+//
+// Thinking tokens spend from the same max_tokens as the visible reply,
+// so the effort in force is half the diagnosis, as it is above.
+static void
+llm_warn_length_chat(const llm_request_t *req, long http_status)
+{
+  const char *reff;
+  char        cap[16];
+
+  if(req->type != LLM_REQ_CHAT || http_status != 200
+      || req->assembled_len == 0
+      || strcmp(req->finish_reason, "length") != 0)
+    return;
+
+  reff = llm_effort_in_force(req);
+
+  // 0 means no bound was sent and the provider's own limit stopped it.
+  if(req->params.max_tokens != 0)
+    snprintf(cap, sizeof(cap), "%" PRIu32, req->params.max_tokens);
+  else
+    snprintf(cap, sizeof(cap), "(unset)");
+
+  clam(CLAM_WARN, "llm",
+      "model %s (service %s) hit its token cap — the reply was cut off"
+      " after %zu bytes: max_tokens=%s completion_tokens=%u"
+      " prompt_tokens=%u reasoning_effort=%s. Thinking spends from the"
+      " same budget; raise the caller's max_tokens or lower the effort",
+      req->model_name, req->service_name, req->assembled_len, cap,
+      req->completion_tokens, req->prompt_tokens,
+      reff != NULL ? reff : "(omitted)");
+}
+
 // Deliver the final chat/embed callback and release the request.
 static void
 llm_deliver_chat(llm_request_t *req, bool ok, long http_status,
@@ -2748,6 +2787,7 @@ llm_deliver_chat(llm_request_t *req, bool ok, long http_status,
     llm_model_params_flush_staged(req);
 
   llm_warn_empty_chat(req, http_status);
+  llm_warn_length_chat(req, http_status);
 
   llm_delivery_take(req, &d);
 
