@@ -51,6 +51,7 @@ subdir('service/rawg')
 subdir('service/oddsapi')
 subdir('service/wordnik')
 subdir('service/wikimedia')
+subdir('service/nylottery')
 # reachyapi defines reachyapi_include, so it must precede both of its
 # consumers: the command surface and the method driver.
 subdir('service/reachyapi')
