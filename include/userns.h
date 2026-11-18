@@ -316,6 +316,8 @@ typedef enum
 typedef tmfa_presence_t (*userns_tmfa_presence_cb_t)(const char *bot,
     const char *kind, const char *key, void *data);
 
+#define USERNS_TMFA_SWEEP_SEC 300 // min seconds between sweeps
+
 // True at most once per USERNS_TMFA_SWEEP_SEC per namespace — the
 // caller that gets true owes one userns_tmfa_sweep().
 bool userns_tmfa_sweep_due(userns_t *ns);
@@ -442,7 +444,6 @@ void userns_cache_ensure(userns_t *ns);
 // counts are tiny (USERNS_TMFA_MAX per user), exact-match scan only.
 #define USERNS_TMFA_MAX          8    // temp MFAs per user; stalest evicted
 #define USERNS_TMFA_PERSIST_SEC  60   // min seconds between last_seen writes
-#define USERNS_TMFA_SWEEP_SEC    300  // min seconds between sweeps
 #define USERNS_TMFA_BOT_SZ       64   // == BOT_NAME_SZ
 #define USERNS_TMFA_KIND_SZ      64   // == METHOD_NAME_SZ
 

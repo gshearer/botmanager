@@ -664,6 +664,11 @@ static uint32_t         bot_method_free_count  = 0;
 
 static uint32_t         bot_stat_discoveries   = 0;
 
+// The identify sweep's own clock (bot_restore() .. bot_exit()). Activity
+// alone cannot be the clock: a channel quiet for longer than a bot's
+// identtimeout would age out every login in it, present or not.
+static task_handle_t    bot_identity_clock     = TASK_HANDLE_NONE;
+
 #endif // BOT_REGISTRY_INTERNAL
 
 #ifdef BOT_CMD_INTERNAL

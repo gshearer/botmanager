@@ -1619,6 +1619,33 @@ bot_identity_sweep_maybe(userns_t *ns)
     clam(CLAM_WARN, "bot", "identify sweep for '%s' not queued", ns->name);
 }
 
+// The clock's half of the claim: already on a worker, so it sweeps in
+// place rather than queueing a second task.
+static void
+bot_identity_clock_ns(const char *name, void *data)
+{
+  userns_t *ns;
+
+  (void)data;
+
+  ns = userns_find(name);
+
+  if(ns != NULL && userns_tmfa_sweep_due(ns))
+    userns_tmfa_sweep(ns, bot_identity_presence, NULL);
+}
+
+// Presence refreshes but never revives, so a sweep has to reach a silent
+// login before its window closes. Ticking at half the claim interval
+// bounds the gap between sweeps at 1.5x USERNS_TMFA_SWEEP_SEC whoever
+// else is or is not talking.
+static void
+bot_identity_clock_task(task_t *t)
+{
+  t->state = TASK_ENDED;
+
+  userns_iterate(bot_identity_clock_ns, NULL);
+}
+
 void
 bot_identity_seen(bot_inst_t *inst, method_inst_t *method,
     const char *metadata)
@@ -2972,6 +2999,18 @@ bot_restore(void)
   char     auto_names[64][BOT_NAME_SZ];
   uint32_t started;
 
+  // Ahead of the restore, so a bot added by hand after a failed one is
+  // still swept.
+  if(bot_identity_clock == TASK_HANDLE_NONE)
+  {
+    bot_identity_clock = task_add_periodic("identify-clock", TASK_ANY, 150,
+        USERNS_TMFA_SWEEP_SEC * 1000 / 2, bot_identity_clock_task, NULL);
+
+    if(bot_identity_clock == TASK_HANDLE_NONE)
+      clam(CLAM_WARN, "bot_restore", "identify clock not queued — a "
+          "login in a quiet channel will idle out while present");
+  }
+
   if(bot_restore_instances(auto_names, &auto_count, &restored) != SUCCESS)
     return(FAIL);
 
@@ -3032,6 +3071,9 @@ bot_exit(void)
       bot_count, bot_method_free_count);
 
   bot_ready = false;
+
+  task_cancel(bot_identity_clock);
+  bot_identity_clock = TASK_HANDLE_NONE;
 
   // Destroy all instances. Always remove the head.
   while(bot_list != NULL)
