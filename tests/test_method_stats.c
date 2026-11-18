@@ -33,6 +33,16 @@
 static method_inst_t *inst;
 static bool           readers_stop;   // __atomic access only
 
+// Any non-NULL address: NULL is how core marks a retired instance.
+static void *
+stub_create(const char *inst_name)
+{
+  static int stub_state;
+
+  (void)inst_name;
+  return(&stub_state);
+}
+
 static bool
 stub_send(void *handle, const char *target, const char *text)
 {
@@ -43,8 +53,9 @@ stub_send(void *handle, const char *target, const char *text)
 }
 
 static const method_driver_t stub_driver = {
-  .name = "tstats",
-  .send = stub_send,
+  .name   = "tstats",
+  .create = stub_create,
+  .send   = stub_send,
 };
 
 static void *

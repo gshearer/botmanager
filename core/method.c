@@ -107,6 +107,16 @@ method_register(const method_driver_t *drv, const char *name)
     return(NULL);
   }
 
+  // create() is required because a NULL handle has exactly one meaning:
+  // method_unregister() has retired the instance, and every driver call
+  // refuses it (method_get_handle).
+  if(drv->create == NULL)
+  {
+    clam(CLAM_WARN, "method_register",
+        "driver '%s' has no create() for '%s'", drv->name, name);
+    return(NULL);
+  }
+
   pthread_mutex_lock(&method_mutex);
 
   // Check for duplicate name.
@@ -131,19 +141,15 @@ method_register(const method_driver_t *drv, const char *name)
   // path below frees directly: nothing has seen the instance yet.
   inst->refs = 2;
 
-  // Call driver create() if provided.
-  if(drv->create != NULL)
-  {
-    inst->handle = drv->create(name);
+  inst->handle = drv->create(name);
 
-    if(inst->handle == NULL)
-    {
-      pthread_mutex_unlock(&method_mutex);
-      clam(CLAM_WARN, "method_register",
-          "driver create() failed for '%s'", name);
-      mem_free(inst);
-      return(NULL);
-    }
+  if(inst->handle == NULL)
+  {
+    pthread_mutex_unlock(&method_mutex);
+    clam(CLAM_WARN, "method_register",
+        "driver create() failed for '%s'", name);
+    mem_free(inst);
+    return(NULL);
   }
 
   // Prepend to list.
@@ -328,6 +334,11 @@ method_inst_type(const method_inst_t *inst)
   return(method_type_bit(inst->driver->name));
 }
 
+// NULL once method_unregister() has retired the instance. Every driver
+// call in this file reads the handle here exactly once, refuses NULL, and
+// hands that copy on: a caller still holding a reference (a delivery
+// mid-fan-out, a bot turn) can outlive the retirement, and a second read
+// is the one that sees it.
 void *
 method_get_handle(const method_inst_t *inst)
 {
@@ -343,39 +354,60 @@ void
 method_list_channel(method_inst_t *inst, const char *channel,
     method_chan_member_cb_t cb, void *data)
 {
+  void *handle;
+
   if(inst == NULL || channel == NULL || cb == NULL)
     return;
 
   if(inst->driver->list_channel == NULL)
     return;
 
-  inst->driver->list_channel(inst->handle, channel, cb, data);
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return;
+
+  inst->driver->list_channel(handle, channel, cb, data);
 }
 
 void
 method_list_joined_channels(method_inst_t *inst,
     method_joined_channel_cb_t cb, void *data)
 {
+  void *handle;
+
   if(inst == NULL || cb == NULL)
     return;
 
   if(inst->driver->list_joined_channels == NULL)
     return;
 
-  inst->driver->list_joined_channels(inst->handle, cb, data);
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return;
+
+  inst->driver->list_joined_channels(handle, cb, data);
 }
 
 // Get the bot's own identity on a method instance.
 bool
 method_get_self(method_inst_t *inst, char *buf, size_t buf_sz)
 {
+  void *handle;
+
   if(inst == NULL || buf == NULL || buf_sz == 0)
     return(FAIL);
 
   if(inst->driver->get_self == NULL)
     return(FAIL);
 
-  return(inst->driver->get_self(inst->handle, buf, buf_sz));
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
+  return(inst->driver->get_self(handle, buf, buf_sz));
 }
 
 // Participant removal
@@ -386,6 +418,8 @@ method_eject_t
 method_eject_probe(method_inst_t *inst, const char *channel,
     const char *target)
 {
+  void *handle;
+
   if(inst == NULL || inst->driver == NULL || channel == NULL ||
       target == NULL)
     return(METHOD_EJECT_NONE);
@@ -393,7 +427,12 @@ method_eject_probe(method_inst_t *inst, const char *channel,
   if(inst->driver->eject_probe == NULL)
     return(METHOD_EJECT_NONE);
 
-  return(inst->driver->eject_probe(inst->handle, channel, target));
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(METHOD_EJECT_NONE);
+
+  return(inst->driver->eject_probe(handle, channel, target));
 }
 
 // Issue the removal. Success means the request reached the platform, not
@@ -402,7 +441,8 @@ bool
 method_eject(method_inst_t *inst, const char *channel, const char *target,
     method_eject_t force, const char *reason)
 {
-  bool rc;
+  void *handle;
+  bool  rc;
 
   if(inst == NULL || inst->driver == NULL || channel == NULL ||
       target == NULL)
@@ -411,7 +451,12 @@ method_eject(method_inst_t *inst, const char *channel, const char *target,
   if(inst->driver->eject == NULL)
     return(FAIL);
 
-  rc = inst->driver->eject(inst->handle, channel, target, force,
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
+  rc = inst->driver->eject(handle, channel, target, force,
       reason != NULL ? reason : "");
 
   // The driver may clamp `force` down to what it can actually do, and it
@@ -434,9 +479,15 @@ async_rc_t
 method_capture_async(method_inst_t *inst, method_image_cb_t cb, void *data)
 {
   method_capture_t *cap;
+  void             *handle;
 
   if(inst == NULL || cb == NULL || inst->driver == NULL
-      || inst->driver->capture == NULL || inst->handle == NULL)
+      || inst->driver->capture == NULL)
+    return(ASYNC_FAILED_UNDELIVERED);
+
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
     return(ASYNC_FAILED_UNDELIVERED);
 
   cap = mem_alloc("method", "capture", sizeof(*cap));
@@ -450,7 +501,7 @@ method_capture_async(method_inst_t *inst, method_image_cb_t cb, void *data)
   method_capture_head = cap;
   pthread_mutex_unlock(&method_capture_mutex);
 
-  if(inst->driver->capture(inst->handle, cap))
+  if(inst->driver->capture(handle, cap))
     return(ASYNC_AIRBORNE);
 
   // Refused, so by contract the driver never touched `cap` and it is
@@ -762,13 +813,20 @@ method_deliver(method_inst_t *inst, method_msg_t *msg)
 bool
 method_connect(method_inst_t *inst)
 {
+  void *handle;
+
   if(inst == NULL)
     return(FAIL);
 
   if(inst->driver->connect == NULL)
     return(SUCCESS);
 
-  return(inst->driver->connect(inst->handle));
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
+  return(inst->driver->connect(handle));
 }
 
 // Outbound messaging
@@ -778,6 +836,7 @@ method_send(method_inst_t *inst, const char *target, const char *text)
 {
   char           buf[METHOD_TEXT_SZ];
   method_state_t state;
+  void          *handle;
   bool           rc;
 
   if(inst == NULL || target == NULL || text == NULL)
@@ -804,9 +863,14 @@ method_send(method_inst_t *inst, const char *target, const char *text)
     return(FAIL);
   }
 
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
   color_translate(buf, sizeof(buf), text, inst->driver->colors);
 
-  rc = inst->driver->send(inst->handle, target, buf);
+  rc = inst->driver->send(handle, target, buf);
 
   if(rc == SUCCESS)
     __atomic_add_fetch(&inst->msg_out, 1, __ATOMIC_RELAXED);
@@ -823,6 +887,7 @@ method_send_emote(method_inst_t *inst, const char *target, const char *text)
 {
   char           buf[METHOD_TEXT_SZ];
   method_state_t state;
+  void          *handle;
   bool           rc;
 
   if(inst == NULL || target == NULL || text == NULL)
@@ -839,10 +904,15 @@ method_send_emote(method_inst_t *inst, const char *target, const char *text)
     return(FAIL);
   }
 
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
   color_translate(buf, sizeof(buf), text, inst->driver->colors);
 
   if(inst->driver->send_emote != NULL)
-    rc = inst->driver->send_emote(inst->handle, target, buf);
+    rc = inst->driver->send_emote(handle, target, buf);
 
   else if(inst->driver->send != NULL)
   {
@@ -853,7 +923,7 @@ method_send_emote(method_inst_t *inst, const char *target, const char *text)
 
     snprintf(wrapped, sizeof(wrapped), "*%.*s*",
         (int)(sizeof(wrapped) - 3), buf);
-    rc = inst->driver->send(inst->handle, target, wrapped);
+    rc = inst->driver->send(handle, target, wrapped);
   }
 
   else
@@ -884,13 +954,20 @@ bool
 method_get_context(method_inst_t *inst, const char *sender,
     char *ctx, size_t ctx_sz)
 {
+  void *handle;
+
   if(inst == NULL || sender == NULL || ctx == NULL || ctx_sz == 0)
     return(FAIL);
 
   if(inst->driver->get_context == NULL)
     return(FAIL);
 
-  return(inst->driver->get_context(inst->handle, sender, ctx, ctx_sz));
+  handle = method_get_handle(inst);
+
+  if(handle == NULL)
+    return(FAIL);
+
+  return(inst->driver->get_context(handle, sender, ctx, ctx_sz));
 }
 
 bool
@@ -918,7 +995,7 @@ method_identity_present(method_inst_t *inst, const char *key)
 
   // A retired instance holds no handle (method_unregister); that is a
   // roster nobody can vouch for, so it answers absent.
-  handle = inst->handle;
+  handle = method_get_handle(inst);
 
   if(handle == NULL)
     return(false);

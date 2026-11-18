@@ -208,6 +208,8 @@ typedef struct
   method_cap_t caps;            // optional capability bitmask (METHOD_CAP_*)
   const color_table_t *colors;  // abstract-to-native color mapping
 
+  // REQUIRED, and must return non-NULL: method_register refuses a driver
+  // without it, because a NULL handle means the instance is retired.
   void *(*create)(const char *inst_name);
   void (*destroy)(void *handle);
 
@@ -527,7 +529,13 @@ struct method_inst
 {
   char                    name[METHOD_NAME_SZ];
   const method_driver_t  *driver;
-  void                   *handle;    // driver-specific state
+  void * _Atomic          handle;    // driver-specific state; NULL once
+                                     // method_unregister retires it, while
+                                     // a delivery may still hold the
+                                     // instance. Read it ONCE per driver
+                                     // call (method_get_handle) and refuse
+                                     // NULL: a second read can be the
+                                     // retirement
   _Atomic method_state_t  state;     // method_set_state writes this on a
                                      // driver thread holding no lock, so the
                                      // locked readers race it exactly as much
