@@ -643,8 +643,9 @@ text_dispatch_summary(const cmd_ctx_t *ctx, bot_inst_t *bot)
 void
 text_identity_observe(bot_inst_t *inst, const method_msg_t *msg)
 {
-  userns_t *ns;
-  const char *mfa_user;
+  userns_t   *ns;
+  const char *seen_user;
+  char        ubuf[USERNS_USER_SZ];
 
   if(inst == NULL || msg == NULL || msg->metadata[0] == '\0')
     return;
@@ -652,28 +653,30 @@ text_identity_observe(bot_inst_t *inst, const method_msg_t *msg)
   // Attempt user discovery from the method metadata (e.g. nick!user@host).
   bot_discover_user(inst, msg->metadata);
 
-  // MFA matching: refresh existing sessions and autoidentify new ones.
   ns = bot_get_userns(inst);
 
   if(ns == NULL)
     return;
 
-  mfa_user = userns_mfa_match(ns, msg->metadata);
+  // Any witnessed line whose identity key holds a temporary MFA
+  // refreshes it, and the lazy expiry (with its one-time notice) fires
+  // here too. Its answer is also who the line is from when no
+  // permanent pattern says so: a user who only ever logs in with
+  // !identify is seen through the login, or never.
+  if(!bot_identity_resolve(inst, msg->inst, msg->sender, msg->metadata,
+      ubuf, sizeof(ubuf)))
+    ubuf[0] = '\0';
 
-  // Update persistent last-seen tracking in the user namespace.
-  if(mfa_user != NULL)
-    userns_user_touch_lastseen(ns, mfa_user,
+  // A permanent pattern is a sighting with or without autoidentify, so
+  // it is asked first and the login only fills in when it says nothing.
+  seen_user = userns_mfa_match(ns, msg->metadata);
+
+  if(seen_user == NULL && ubuf[0] != '\0')
+    seen_user = ubuf;
+
+  if(seen_user != NULL)
+    userns_user_touch_lastseen(ns, seen_user,
         method_inst_kind(msg->inst), msg->metadata);
-
-  // Called for its side effects, not its answer: any witnessed line
-  // whose metadata exactly matches a temporary MFA refreshes it, and
-  // the lazy expiry (with its one-time notice) fires here too.
-  {
-    char ubuf[USERNS_USER_SZ];
-
-    (void)bot_identity_resolve(inst, msg->inst, msg->sender,
-        msg->metadata, ubuf, sizeof(ubuf));
-  }
 }
 
 // ------------------------------------------------------------------ //
