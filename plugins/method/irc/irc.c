@@ -1599,18 +1599,44 @@ irc_witness(irc_state_t *st, const irc_parsed_msg_t *p)
     bot_identity_seen(bot, st->inst, p->prefix);
 }
 
+// A message addressed to our own nick. Private scope is where a command
+// carrying a secret is confined (`identify <user> <password>` is
+// CMD_SCOPE_PRIVATE), and the raw log is written before anything knows
+// which command a line holds — so the raw log withholds all of its text.
+static bool
+irc_line_is_private_to_us(const irc_state_t *st, const irc_parsed_msg_t *p)
+{
+  size_t tlen;
+
+  if(strcmp(p->command, "PRIVMSG") != 0 && strcmp(p->command, "NOTICE") != 0)
+    return(false);
+
+  tlen = strcspn(p->params, " ");
+
+  return(tlen > 0 && tlen == strnlen(st->cur_nick, IRC_NICK_SZ) &&
+      strncasecmp(p->params, st->cur_nick, tlen) == 0);
+}
+
 static void
 irc_handle_line(irc_state_t *st, const char *line)
 {
   irc_parsed_msg_t p;
   size_t i;
 
-  clam(CLAM_DEBUG3, "irc", "<< %s", line);
-
   // A line the parser refused was not the line the server sent; the
   // parser has already said which field did not fit.
   if(irc_parse_line(line, &p) != SUCCESS)
+  {
+    clam(CLAM_DEBUG3, "irc", "<< %s", line);
     return;
+  }
+
+  if(irc_line_is_private_to_us(st, &p))
+    clam(CLAM_DEBUG3, "irc", "<< :%s %s %s :<%zu bytes withheld>",
+        p.prefix, p.command, p.params, strlen(p.trailing));
+
+  else
+    clam(CLAM_DEBUG3, "irc", "<< %s", line);
 
   irc_witness(st, &p);
 
