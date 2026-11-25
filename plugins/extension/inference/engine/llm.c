@@ -792,10 +792,23 @@ llm_services_reload(void)
 
     if(!kv_exists(key))
       kv_register(key, KV_STR, "", NULL, NULL,
-          "Optional OpenAI-compat 'reasoning_effort' sent on every chat"
-          " request to this service (none|low|medium|high). Empty = omit."
-          " Set 'none' for thinking models (e.g. Gemini) so the token"
-          " budget funds the answer, not hidden reasoning.");
+          "Default OpenAI-compat 'reasoning_effort' for chat requests to"
+          " this service (none|minimal|low|medium|high|xhigh|max). A"
+          " consumer's own effort KV overrides it. Empty = omit the field."
+          " Thinking spends from max_tokens, so a thinking default needs"
+          " a cap that funds it.");
+
+    // Default reply cap for the same service. Every consumer (chat
+    // replies, !ask, fact extraction, the persona flourish, knowledge
+    // digests) carries its own max_tokens KV whose 0 means "defer here";
+    // this is the ceiling for any request that names none.
+    snprintf(key, sizeof(key), "llm.service.%s.max_tokens", s.name);
+
+    if(!kv_exists(key))
+      kv_register(key, KV_UINT32, "0", NULL, NULL,
+          "Default max_tokens for chat requests to this service, used when"
+          " the consumer sets none of its own. 0 = send no cap and let the"
+          " server decide. Thinking counts against it.");
 
     // Optional per-service 'priority' knob (DGX-14). vLLM under
     // --scheduling-policy priority orders its waiting queue by the
@@ -1354,17 +1367,18 @@ llm_clam_prompt_content(const char *what, size_t idx, size_t n,
 
 static void
 llm_clam_prompt_chat(const char *model_name,
-    const llm_chat_params_t *params,
+    const llm_chat_params_t *params, const char *effort,
     const llm_message_t *msgs, size_t n_msgs)
 {
   clam(CLAM_DEBUG5, "llm",
       "prompt chat submit model=%s n_messages=%zu temp=%.3f"
-      " max_tokens=%u timeout=%us stream=%d effort=%s",
+      " max_tokens=%u timeout=%us stream=%d effort=%s%s",
       model_name, n_msgs,
       (double)params->temperature, params->max_tokens,
       params->timeout_secs, (int)params->stream,
-      params->effort != LLM_EFFORT_UNSET
-          ? llm_effort_wire(params->effort) : "(unset)");
+      effort != NULL ? effort : "(omitted)",
+      params->effort == LLM_EFFORT_UNSET && effort != NULL
+          ? " (service)" : "");
 
   for(size_t i = 0; i < n_msgs; i++)
   {
@@ -1821,6 +1835,33 @@ llm_service_effort(const char *service_name)
   val = kv_get_str(key);
 
   return((val != NULL && val[0] != '\0') ? val : NULL);
+}
+
+static uint32_t
+llm_service_max_tokens(const char *service_name)
+{
+  char key[KV_KEY_SZ];
+
+  if(service_name == NULL || service_name[0] == '\0')
+    return(0);
+
+  snprintf(key, sizeof(key), "llm.service.%s.max_tokens", service_name);
+
+  return((uint32_t)kv_get_uint(key));
+}
+
+uint32_t
+llm_max_tokens_in_force(const char *model, uint32_t requested)
+{
+  llm_model_t m;
+
+  if(requested != 0)
+    return(requested);
+
+  if(model == NULL || llm_models_snapshot(model, &m) != SUCCESS)
+    return(0);
+
+  return(llm_service_max_tokens(m.service_name));
 }
 
 // The effort this request will actually send, or NULL to omit the field.
@@ -3425,7 +3466,13 @@ llm_chat_submit(const char *model_name,
   if(req->params.temperature == 0.0f && m.default_temp > 0.0f)
     req->params.temperature = m.default_temp;
 
-  llm_clam_prompt_chat(model_name, &req->params, messages, n_messages);
+  // Resolved here, once, so the body, the cut-off WARN and the prompt
+  // log all report the cap that was actually sent.
+  if(req->params.max_tokens == 0)
+    req->params.max_tokens = llm_service_max_tokens(m.service_name);
+
+  llm_clam_prompt_chat(model_name, &req->params,
+      llm_effort_in_force(req), messages, n_messages);
 
   if(llm_build_chat_prefix(req, messages, n_messages) != SUCCESS
       || llm_compose_body(req) != SUCCESS)

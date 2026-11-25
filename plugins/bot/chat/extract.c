@@ -843,7 +843,10 @@ extract_dispatch(const char *bot_name, uint32_t ns_id,
 
   memset(&params, 0, sizeof(params));
   params.temperature  = 0.2f;
-  params.max_tokens   = 1024;
+  params.max_tokens   = (uint32_t)kv_get_bot_uint(bot_name,
+      "behavior.fact_extract.max_tokens");
+  params.effort       = chatbot_bot_effort(bot_name,
+      "behavior.fact_extract.reasoning_effort");
   params.stream       = false;
 
   messages[0].role    = LLM_ROLE_SYSTEM;

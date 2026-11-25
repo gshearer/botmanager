@@ -31,12 +31,6 @@
   " as a draft to reword — take what happened from it and write your"   \
   " own line about it, borrowing none of its phrasing."
 
-// A line, not an essay. The model is answering with one sentence; this
-// is the ceiling that keeps a runaway from paying for a paragraph
-// nobody reads, and a truncation here is still delivered — a clipped
-// joke beats a dropped one.
-#define PERSONA_REPLY_MAX_TOKENS  120
-
 // A flourish is not worth the reply pipeline's patience. Well under
 // llm.timeout_secs (300): the human is sitting in a channel waiting for
 // a coin to land, and the caller's own line is already good.
@@ -305,7 +299,10 @@ chatbot_persona_reply(void *handle, const cmd_ctx_t *ctx,
   messages[1].content = user;
 
   memset(&params, 0, sizeof(params));
-  params.max_tokens   = PERSONA_REPLY_MAX_TOKENS;
+  params.max_tokens   = (uint32_t)kv_get_bot_uint(botname,
+      "behavior.persona_reply.max_tokens");
+  params.effort       = chatbot_bot_effort(botname,
+      "behavior.persona_reply.reasoning_effort");
   params.timeout_secs = PERSONA_REPLY_TIMEOUT_SECS;
 
   launched = (llm_chat_submit(model, &params, messages, 2, persona_done,

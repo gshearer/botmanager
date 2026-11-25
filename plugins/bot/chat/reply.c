@@ -3504,7 +3504,8 @@ assemble_prompt(chatbot_req_t *r, const mem_fact_t *facts, size_t nf,
   bool emit_images;
   bool public_reply;
 
-  cap = chatbot_prompt_budget(r->chat_model, r->max_tokens);
+  cap = chatbot_prompt_budget(r->chat_model,
+      llm_max_tokens_in_force(r->chat_model, r->max_tokens));
 
   r->system_prompt = mem_alloc("chatbot", "sysprompt", cap);
 
@@ -4048,23 +4049,18 @@ reply_max_lines(const char *botname, bool vision)
   return(n);
 }
 
-// The bot's configured reply effort, or UNSET when the key is empty (the
-// service's own llm.service.<name>.reasoning_effort then decides, which is
-// where this setting has always lived). A typo is named HERE rather than
-// sent: the provider would answer it with a 400 the reply path reports as
-// a bare failure, with nothing pointing at the KV that caused it.
-static llm_effort_t
-reply_bot_effort(const char *botname)
+llm_effort_t
+chatbot_bot_effort(const char *botname, const char *suffix)
 {
-  const char  *val = kv_get_bot_str(botname, "reasoning_effort");
+  const char  *val = kv_get_bot_str(botname, suffix);
   llm_effort_t e;
 
   if(llm_effort_from_str(val, &e) != SUCCESS)
   {
     clam(CLAM_WARN, "chatbot",
-        "bot %s: reasoning_effort '%s' is not a known value"
+        "bot %s: %s '%s' is not a known value"
         " (none|minimal|low|medium|high|xhigh|max) — ignored; the service"
-        " value stands", botname, val);
+        " value stands", botname, suffix, val);
     return(LLM_EFFORT_UNSET);
   }
 
@@ -4385,7 +4381,7 @@ chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
   // site below falls back to its compiled default rather than dropping
   // the clause.
   r->base = chatbot_base_load();
-  r->effort     = reply_bot_effort(botname);
+  r->effort     = chatbot_bot_effort(botname, "reasoning_effort");
 
   // The interpret cue's second submit keeps the allowlist empty: no
   // COMMANDS block is rendered into its prompt and reply_nl_bridge
@@ -4602,8 +4598,13 @@ vision_plain_submit(chatbot_req_t *r)
   messages[1].blocks   = user_blocks;
   messages[1].n_blocks = 2;
 
-  r->max_tokens = r->plain_max_chars / CHATBOT_BYTES_PER_TOKEN
-      + CHATBOT_VISION_PLAIN_SLACK_TOKENS;
+  // Its own consumer, not the reply's: a thinking reply effort spends a
+  // caption-sized cap before the sentence starts. The line is cut at
+  // plain_max_chars on delivery, so the cap only has to fund the thinking.
+  r->max_tokens = (uint32_t)kv_get_bot_uint(botname,
+      "behavior.image_vision.plain_max_tokens");
+  r->effort     = chatbot_bot_effort(botname,
+      "behavior.image_vision.plain_reasoning_effort");
 
   params.temperature = r->temperature;
   params.max_tokens  = r->max_tokens;
@@ -4711,7 +4712,7 @@ chatbot_reply_submit_vision(chatbot_state_t *st, const method_msg_t *msg,
     r->base        = chatbot_base_load();
     r->temperature = (float)kv_get_bot_uint(botname,
         "speak_temperature") / 100.0f;
-    r->effort      = reply_bot_effort(botname);
+    r->effort      = chatbot_bot_effort(botname, "reasoning_effort");
 
     inflight_bump(st, +1);
     vision_plain_submit(r);
@@ -4835,7 +4836,7 @@ chatbot_reply_submit_vision(chatbot_state_t *st, const method_msg_t *msg,
   // site below falls back to its compiled default rather than dropping
   // the clause.
   r->base = chatbot_base_load();
-  r->effort     = reply_bot_effort(botname);
+  r->effort     = chatbot_bot_effort(botname, "reasoning_effort");
 
   // NL bridge stays available on the vision path (no reason to block
   // a follow-up command the model might emit).

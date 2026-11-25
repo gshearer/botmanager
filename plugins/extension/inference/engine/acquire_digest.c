@@ -259,6 +259,7 @@ acquire_digest_submit(const char *topic_name,
     acquire_digest_cb_t cb, void *user_data)
 {
   const char *model;
+  const char *effort;
   uint32_t truncate_chars;
   char *user_prompt;
   acquire_digest_ctx_t *ctx;
@@ -274,13 +275,16 @@ acquire_digest_submit(const char *topic_name,
   if(body == NULL || body_len == 0)
     return(FAIL);
 
-  model = kv_get_str("llm.default_chat_model");
+  model = kv_get_str("acquire.digest_model");
+
+  if(model == NULL || model[0] == '\0')
+    model = kv_get_str("llm.default_chat_model");
 
   if(model == NULL || model[0] == '\0' || !llm_model_exists(model))
   {
     clam(CLAM_WARN, ACQUIRE_CTX,
-        "digest topic='%s': llm.default_chat_model is unset or"
-        " unregistered",
+        "digest topic='%s': neither acquire.digest_model nor"
+        " llm.default_chat_model names a registered model",
         topic_name);
     return(FAIL);
   }
@@ -314,8 +318,19 @@ acquire_digest_submit(const char *topic_name,
 
   memset(&params, 0, sizeof(params));
   params.temperature = 0.2f;    // deterministic summaries
-  params.max_tokens  = 512;     // covers ~600-char summary comfortably
+  params.max_tokens  = (uint32_t)kv_get_uint("acquire.digest_max_tokens");
   params.stream      = false;
+
+  effort = kv_get_str("acquire.digest_reasoning_effort");
+
+  if(llm_effort_from_str(effort, &params.effort) != SUCCESS)
+  {
+    clam(CLAM_WARN, ACQUIRE_CTX,
+        "acquire.digest_reasoning_effort '%s' is not a known value"
+        " (none|minimal|low|medium|high|xhigh|max) — ignored; the service"
+        " value stands", effort);
+    params.effort = LLM_EFFORT_UNSET;
+  }
 
   messages[0].role    = LLM_ROLE_SYSTEM;
   messages[0].content = acquire_digest_system_prompt;

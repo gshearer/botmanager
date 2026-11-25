@@ -43,12 +43,6 @@
 // COMMANDS preamble at roughly 500 bytes; the rest are a paragraph.
 #define CHATBOT_BASE_RENDER_SZ  2048
 
-// Room above the plain caption's character budget for the model to
-// finish its sentence. The budget is what the instruction asks for and
-// what llm_done enforces; this only stops max_tokens from being the
-// thing that cuts the line off.
-#define CHATBOT_VISION_PLAIN_SLACK_TOKENS  32
-
 // …except in the interpret cue, where the block shares one METHOD_TEXT_SZ
 // message with the premise AND the command's own output. The head buffer
 // there is 1536 and carries `[internal cue: ` + premise
@@ -727,6 +721,12 @@ bool chatbot_show_verbs_register(void);
 // deadline is cleared here (lazily, on next read) so an idle bot
 // re-opens without a scheduled task.
 bool chatbot_mute_active(const char *botname);
+
+// A per-bot reasoning-effort KV (`suffix` under bot.<name>.), or UNSET when
+// it is empty, so the service's llm.service.<name>.reasoning_effort decides.
+// A typo is named here rather than sent: the provider would answer it with
+// a 400 the caller reports as a bare failure.
+llm_effort_t chatbot_bot_effort(const char *botname, const char *suffix);
 
 // ---- chatbot.c ----
 

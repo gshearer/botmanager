@@ -220,7 +220,7 @@ typedef struct
 typedef struct
 {
   float        temperature;    // 0 = model default
-  uint32_t     max_tokens;     // 0 = model default (no upper bound sent)
+  uint32_t     max_tokens;     // 0 = llm.service.<name>.max_tokens, then none sent
   uint32_t     timeout_secs;   // 0 = KV default (llm.timeout_secs)
   bool         stream;         // true -> chunk_cb is called per content delta
   llm_effort_t effort;         // UNSET = the service's reasoning_effort decides
@@ -803,6 +803,34 @@ llm_model_max_context(const char *name, uint32_t *out)
     __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
   }
   return(fn(name, out));
+}
+
+// The max_tokens a request to this model will carry: `requested` when it
+// is non-zero, otherwise the model's service default
+// (llm.service.<name>.max_tokens), otherwise 0 — no cap is sent. A caller
+// that sizes something against its reply budget asks here rather than
+// restating the fallback, so it agrees with what goes on the wire.
+static inline uint32_t
+llm_max_tokens_in_force(const char *model, uint32_t requested)
+{
+  typedef uint32_t (*fn_t)(const char *, uint32_t);
+  static fn_t cached = NULL;
+  fn_t        fn     = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+
+  if(fn == NULL)
+  {
+    union { void *obj; fn_t fn; } u;
+
+    u.obj = plugin_dlsym_cached("inference", "llm_max_tokens_in_force", (void **)&cached);
+    if(u.obj == NULL)
+    {
+      clam(CLAM_FATAL, "inference", "dlsym failed: llm_max_tokens_in_force");
+      abort();
+    }
+    fn = u.fn;
+    __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+  }
+  return(fn(model, requested));
 }
 
 // SUCCESS with *out filled if this model has been seen since *out.since;

@@ -185,6 +185,15 @@ acquire_register_kv(void)
       acquire_kv_changed, NULL,
       "Max page bytes sent to the digest LLM. Higher = richer"
       " summaries at higher cost; lower = faster. Default 6000.");
+  kv_register("acquire.digest_model", KV_STR, "", NULL, NULL,
+      "Chat model that digests fetched pages. Empty ="
+      " llm.default_chat_model.");
+  kv_register("acquire.digest_reasoning_effort", KV_STR, "", NULL, NULL,
+      "Reasoning effort for page digests (none|minimal|low|medium|high|"
+      "xhigh|max). Empty = the digest model's service default.");
+  kv_register("acquire.digest_max_tokens", KV_UINT32, "0", NULL, NULL,
+      "max_tokens for one page digest, thinking included. 0 = the digest"
+      " model's service default (llm.service.<name>.max_tokens).");
 
   // A6 — reactive path knobs.
   kv_register("acquire.max_reactive_per_hour", KV_UINT32, "10",

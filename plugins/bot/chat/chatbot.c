@@ -127,17 +127,15 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     NULL, &chat_model_nl },
   { "speak_temperature", KV_UINT32, "70",
     "Sampling temperature, stored as int * 100 (e.g. 70 = 0.70)", NULL },
-  { "max_reply_tokens", KV_UINT32, "256",
-    "Upper bound on reply length in tokens", NULL },
+  { "max_reply_tokens", KV_UINT32, "0",
+    "Upper bound on reply length in tokens, thinking included. 0 = the"
+    " chat model's service default (llm.service.<name>.max_tokens).", NULL },
   { "reasoning_effort", KV_STR, "",
     "Reasoning effort for this bot's REPLIES (none|minimal|low|medium|"
-    "high|xhigh|max). Empty falls through to the service's own"
-    " llm.service.<name>.reasoning_effort, which is where it has always"
-    " lived — set this only when one bot's model needs a different value"
-    " from the rest of its service. Applies to replies ONLY: fact"
-    " extraction, the persona flourish and knowledge digests keep the"
-    " service value on purpose (they are background or one-line work and"
-    " a raised effort buys them nothing).", NULL },
+    "high|xhigh|max). Empty = the chat model's service default"
+    " (llm.service.<name>.reasoning_effort). Replies only: fact"
+    " extraction, the persona flourish and the plain image caption each"
+    " carry their own reasoning_effort KV.", NULL },
   { "corpus", KV_STR, "",
     "Knowledge corpora to retrieve from, semicolon-separated, each"
     " optionally weighted as name:weight (e.g."
@@ -433,6 +431,19 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " LLM-produced facts are rejected.", NULL },
   { "behavior.fact_extract.batch_cap", KV_UINT32, "20",
     "Maximum conversation_log rows pulled per extraction sweep.", NULL },
+  { "behavior.fact_extract.reasoning_effort", KV_STR, "",
+    "Reasoning effort for fact extraction (none|minimal|low|medium|high|"
+    "xhigh|max). Empty = the chat model's service default.", NULL },
+  { "behavior.fact_extract.max_tokens", KV_UINT32, "0",
+    "max_tokens for one extraction call, thinking included. 0 = the chat"
+    " model's service default (llm.service.<name>.max_tokens).", NULL },
+  { "behavior.persona_reply.reasoning_effort", KV_STR, "",
+    "Reasoning effort for the one-line persona flourish a command asks"
+    " for (none|minimal|low|medium|high|xhigh|max). Empty = the chat"
+    " model's service default.", NULL },
+  { "behavior.persona_reply.max_tokens", KV_UINT32, "0",
+    "max_tokens for the persona flourish, thinking included. 0 = the chat"
+    " model's service default. The line is still cut to one message.", NULL },
   { "behavior.fact_extract.hwm", KV_UINT64, "0",
     "High-water mark: largest conversation_log.id already processed"
     " by the extractor. Advanced on each successful sweep.", NULL },
@@ -530,6 +541,14 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " gets when its image_vision.in_voice is false. The model is asked"
     " for one sentence inside this and the answer is folded to one line"
     " and cut at the last word that fits.", NULL },
+  { "behavior.image_vision.plain_reasoning_effort", KV_STR, "",
+    "Reasoning effort for the PLAIN vision caption (none|minimal|low|"
+    "medium|high|xhigh|max). Empty = the vision model's service default;"
+    " the reply's reasoning_effort does not apply here.", NULL },
+  { "behavior.image_vision.plain_max_tokens", KV_UINT32, "0",
+    "max_tokens for the PLAIN vision caption, thinking included. 0 = the"
+    " vision model's service default. The caption is cut at"
+    " plain_max_chars regardless.", NULL },
   { "behavior.image_vision.max_lines", KV_UINT32, "3",
     "Lines a voiced vision reply may put on the wire. 0 inherits"
     " behavior.max_reply_lines. Vision is where the persona is at its"
