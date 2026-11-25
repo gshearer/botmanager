@@ -52,7 +52,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // charge — the tuning every service already carries.
   { "plugin.ask.effort",       KV_STR, "",
     "Default reasoning_effort for !ask when no -e is given"
-    " (none|minimal|low|medium|high|xhigh). Empty = send nothing and let"
+    " (none|minimal|low|medium|high|xhigh|max). Empty = send nothing and let"
     " the service's own llm.service.<name>.reasoning_effort decide" },
   { "plugin.ask.effort_allow", KV_STR, "*",
     "Absolute allowlist of reasoning_effort values !ask may be asked for"
@@ -1171,7 +1171,7 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   if(llm_effort_from_str(want_effort, &effort) != SUCCESS)
   {
     snprintf(reply, sizeof(reply),
-        "unknown effort '%s' — one of: none minimal low medium high xhigh",
+        "unknown effort '%s' — one of: none minimal low medium high xhigh max",
         want_effort);
     cmd_reply(ctx, reply);
     return;
@@ -1782,7 +1782,7 @@ static const char ask_cmd_help[] =
     "Either flag may appear anywhere in the line; everything left over is\n"
     "the query, so a question may safely begin with a dash.\n"
     "\n"
-    "Effort is one of none, minimal, low, medium, high, xhigh — but each\n"
+    "Effort is one of none, minimal, low, medium, high, xhigh, max — but each\n"
     "model declares which of those it accepts, and the set is NOT a range:\n"
     "a model offering low and high does not thereby offer medium. Read the\n"
     "set before you are refused by it:\n"

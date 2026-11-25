@@ -4063,7 +4063,7 @@ reply_bot_effort(const char *botname)
   {
     clam(CLAM_WARN, "chatbot",
         "bot %s: reasoning_effort '%s' is not a known value"
-        " (none|minimal|low|medium|high|xhigh) — ignored; the service"
+        " (none|minimal|low|medium|high|xhigh|max) — ignored; the service"
         " value stands", botname, val);
     return(LLM_EFFORT_UNSET);
   }

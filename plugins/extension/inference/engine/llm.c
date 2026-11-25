@@ -906,7 +906,7 @@ llm_models_reload(void)
       if(!kv_exists(mkey))
         kv_register(mkey, KV_STR, "", NULL, NULL,
             "Reasoning-effort values this model ACCEPTS, comma-separated"
-            " (none|minimal|low|medium|high|xhigh). Declared by hand, never"
+            " (none|minimal|low|medium|high|xhigh|max). Declared by hand, never"
             " probed — a provider returns quota exhaustion in the same 400"
             " shape as a real rejection. Empty means undeclared, which is"
             " NOT 'none allowed': an undeclared model accepts whatever the"

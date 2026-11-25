@@ -66,7 +66,8 @@ typedef enum
 //
 // ⛔ These are TAGS, not a scale. There is no order here and there cannot be
 // one: measured 2026-08-23, RadixArk/Qwen3.8-27B-NVFP4 accepts `xhigh` and
-// REJECTS `high`, `minimal` exists only on Google and `xhigh` only on vLLM.
+// REJECTS `high`, `minimal` exists only on Google and `xhigh` only on vLLM;
+// `max` is DeepSeek-V4.1's top budget (100) on TensorFold, measured 11-25.
 // Never compare two of these with < or >, and never clamp against them — a
 // bound on effort is a membership test. LLM.md carries the measured table.
 //
@@ -80,17 +81,18 @@ typedef enum
   LLM_EFFORT_LOW,
   LLM_EFFORT_MEDIUM,
   LLM_EFFORT_HIGH,
-  LLM_EFFORT_XHIGH
+  LLM_EFFORT_XHIGH,
+  LLM_EFFORT_MAX
 } llm_effort_t;
 
 // Wire spelling, or "" for UNSET. Both directions live here rather than
-// behind a dlsym shim: it is a seven-entry table with no state, and a shim
+// behind a dlsym shim: it is an eight-entry table with no state, and a shim
 // around one would be a thin wrapper.
 static inline const char *
 llm_effort_wire(llm_effort_t e)
 {
   static const char *const names[] = {
-    "", "none", "minimal", "low", "medium", "high", "xhigh"
+    "", "none", "minimal", "low", "medium", "high", "xhigh", "max"
   };
 
   return((size_t)e < sizeof names / sizeof names[0] ? names[e] : "");
@@ -160,7 +162,7 @@ llm_effort_from_str(const char *s, llm_effort_t *out)
     return(SUCCESS);
   }
 
-  for(int e = LLM_EFFORT_NONE; e <= LLM_EFFORT_XHIGH; e++)
+  for(int e = LLM_EFFORT_NONE; e <= LLM_EFFORT_MAX; e++)
     if(strcasecmp(s, llm_effort_wire((llm_effort_t)e)) == 0)
     {
       *out = (llm_effort_t)e;

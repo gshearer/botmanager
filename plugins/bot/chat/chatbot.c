@@ -131,7 +131,7 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Upper bound on reply length in tokens", NULL },
   { "reasoning_effort", KV_STR, "",
     "Reasoning effort for this bot's REPLIES (none|minimal|low|medium|"
-    "high|xhigh). Empty falls through to the service's own"
+    "high|xhigh|max). Empty falls through to the service's own"
     " llm.service.<name>.reasoning_effort, which is where it has always"
     " lived — set this only when one bot's model needs a different value"
     " from the rest of its service. Applies to replies ONLY: fact"
