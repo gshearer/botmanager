@@ -2909,10 +2909,24 @@ prompt_emit_knowledge_row(char *buf, size_t pos, size_t cap,
   char safe_sec[KNOWLEDGE_SECTION_SZ];
   char safe_txt[KNOWLEDGE_CHUNK_TEXT_SZ];
   char safe_url[KNOWLEDGE_SOURCE_URL_SZ];
+  char when[48];
+  char day[16];
+  struct tm tm;
   time_t now = time(NULL);
 
   if(pos >= cap)
     return pos;
+
+  // The row's age, which the model had no way to know: a 2023 article
+  // digested this morning read as this morning's news (STALE-3). The
+  // source's own date when it gave one; otherwise the day it was found,
+  // labelled as such so it cannot pass for a publication date.
+  when[0] = '\0';
+
+  if(gmtime_r(c->published != 0 ? &c->published : &c->created, &tm) != NULL
+      && strftime(day, sizeof(day), "%Y-%m-%d", &tm) > 0)
+    snprintf(when, sizeof(when), c->published != 0
+        ? "(published %s) " : "(undated, found %s) ", day);
 
   sanitize_copy(safe_sec, sizeof(safe_sec), c->section_heading);
   sanitize_copy(safe_txt, sizeof(safe_txt), c->text);
@@ -2926,11 +2940,11 @@ prompt_emit_knowledge_row(char *buf, size_t pos, size_t cap,
 
   if(safe_sec[0] != '\0' || tag[0] != '\0')
     pos += snprintf(buf + pos, cap - pos,
-        "- [%s%s] %s%s\n", tag, safe_sec, safe_txt, url_suffix);
+        "- [%s%s] %s%s%s\n", tag, safe_sec, when, safe_txt, url_suffix);
 
   else
     pos += snprintf(buf + pos, cap - pos,
-        "- %s%s\n", safe_txt, url_suffix);
+        "- %s%s%s\n", when, safe_txt, url_suffix);
 
   // One line per chunk that actually reached the prompt — the rows the
   // byte budget cut never appear, because this traces the PROMPT and
@@ -2940,9 +2954,10 @@ prompt_emit_knowledge_row(char *buf, size_t pos, size_t cap,
   // the block itself. A pin's cos is 0: it was never ranked.
   clam(CLAM_DEBUG, "rag",
       "trace=kinject target=%s corpus=%s cos=%.3f id=%" PRId64
-      " age=%lldd%s head='%.90s'",
+      " age=%lldd pub=%lldd%s head='%.90s'",
       r->reply_target, c->corpus, (double)c->score, c->id,
       (long long)((now - c->created) / 86400),
+      c->published != 0 ? (long long)((now - c->published) / 86400) : -1LL,
       tag[0] != '\0' ? " pinned" : "", safe_txt);
 
   return pos;
@@ -2979,8 +2994,21 @@ prompt_emit_knowledge(char *buf, size_t pos, size_t cap,
       ? (size_t)r->knowledge_max_chars
       : cap;
 
-  pos += snprintf(buf + pos, cap - pos,
-      "<<<KNOWLEDGE (corpora: %s)>>>\n", r->knowledge_corpus);
+  // Today, in the same UTC calendar the rows' dates are in: nothing
+  // else in the prompt says what day it is, and a date is only an age
+  // against one.
+  {
+    char      today[16] = "unknown";
+    struct tm tm;
+    time_t    now = time(NULL);
+
+    if(gmtime_r(&now, &tm) != NULL)
+      (void)strftime(today, sizeof(today), "%Y-%m-%d", &tm);
+
+    pos += snprintf(buf + pos, cap - pos,
+        "<<<KNOWLEDGE (corpora: %s; today is %s)>>>\n",
+        r->knowledge_corpus, today);
+  }
 
   n_emitted = 0;
 
