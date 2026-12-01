@@ -26,14 +26,17 @@
 // because the same results also feed the acquisition engine, which files the
 // URL as knowledge_chunks.source_url and cites it into the model's prompt — a
 // corpus of opaque redirects would outlive whatever made them resolvable.
+// A redirect hides where it leads, so a printed short link is tagged with
+// the target's registrable domain: "<short> [bbc.co.uk]".
 #define SEARXNG_CMD_INTERNAL
 #include "searxng_cmd.h"
-
-#include "shorturl_api.h"
 
 #include "bot.h"        // bot_inst_name, bot_kv_contributor_register
 #include "kv.h"
 
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <libpsl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,13 +224,89 @@ searxng_cmd_result_link(const searxng_cmd_req_t *r, const sxng_result_t *rr)
   return(rr->url);
 }
 
+// The site a link leads to, as the registrable domain a reader recognises —
+// "bbc.co.uk", not "news.bbc.co.uk". The public suffix list decides where that
+// boundary falls, because no rule about dots can (foo.github.io is its own
+// site). An IP literal is kept whole, since the list would cut 1.2.3.4 to
+// "3.4", and so is a host the list cannot place. False when the host cannot
+// be read whole: half a domain is worse than none.
+static bool
+searxng_cmd_domain_of(const char *url, char *out, size_t cap)
+{
+  const char     *p = strstr(url, "://");
+  const char     *end;
+  const char     *stop;
+  const char     *reg;
+  char            host[SXNG_CMD_HOST_SZ];
+  size_t          n;
+  struct in_addr  v4;
+
+  if(p == NULL)
+    return(false);
+
+  p  += 3;
+  end = p + strcspn(p, "/?#");
+
+  // Userinfo ends at the LAST '@' of the authority.
+  for(const char *q = p; q < end; q++)
+    if(*q == '@')
+      p = q + 1;
+
+  if(*p == '[')                                    // IPv6 literal, kept whole
+  {
+    if((stop = memchr(p, ']', (size_t)(end - p))) == NULL)
+      return(false);
+
+    stop++;
+  }
+
+  else if((stop = memchr(p, ':', (size_t)(end - p))) == NULL)
+    stop = end;                                    // no port
+
+  n = (size_t)(stop - p);
+
+  if(n > 0 && p[n - 1] == '.')                     // FQDN root dot
+    n--;
+
+  if(n == 0 || n >= sizeof(host))
+    return(false);
+
+  for(size_t i = 0; i < n; i++)
+    host[i] = (char)tolower((unsigned char)p[i]);
+
+  host[n] = '\0';
+
+  reg = NULL;
+
+  if(host[0] != '[' && inet_pton(AF_INET, host, &v4) != 1)
+    reg = psl_registrable_domain(psl_builtin(), host);
+
+  return(strlcpy(out, reg != NULL ? reg : host, cap) < cap);
+}
+
 // The form a link is printed in. su_shorten leaves a slot empty for anything
 // it declined or could not mint, and that is not an error: shortening is
-// decoration, so the original is simply printed instead.
+// decoration, so the original is simply printed instead. A short link hides
+// where it goes, so it carries the target's domain in brackets — an original
+// already shows its own. The result is `shown` or `original`; `shown` is
+// overwritten by the next call.
 static const char *
-searxng_cmd_printed(const char *original, const char *shortlink)
+searxng_cmd_printed(char *shown, size_t cap, const char *original,
+    const char *shortlink)
 {
-  return(shortlink[0] != '\0' ? shortlink : original);
+  char domain[SXNG_CMD_HOST_SZ];
+
+  if(shortlink[0] == '\0')
+    return(original);
+
+  if(!searxng_cmd_domain_of(original, domain, sizeof(domain)))
+    return(shortlink);
+
+  // Precisions from the declarations: the slot is a row of a 2-D array the
+  // compiler sizes as the whole array once this is inlined.
+  snprintf(shown, cap, "%.*s [%.*s]", SU_SHORT_URL_SZ - 1, shortlink,
+      SXNG_CMD_HOST_SZ - 1, domain);
+  return(shown);
 }
 
 // Offer a URL we just printed to whoever grabs titles (today: urlgrabber),
@@ -274,6 +353,7 @@ searxng_cmd_done(const sxng_response_t *resp)
   char               line[SEARXNG_CMD_REPLY_SZ];
   const char        *link[SXNG_CMD_LINKS_MAX];
   char               shortlink[SXNG_CMD_LINKS_MAX][SU_SHORT_URL_SZ];
+  char               shown[SXNG_CMD_SHOWN_SZ];
 
   ctx.msg = &r->msg;
 
@@ -331,7 +411,7 @@ searxng_cmd_done(const sxng_response_t *resp)
           SXNG_CMD_HEADLINE_HEAD,
           rr->title[0] != '\0' ? rr->title : "(untitled)",
           SXNG_CMD_HEADLINE_TAIL,
-          searxng_cmd_printed(link[i], shortlink[i]));
+          searxng_cmd_printed(shown, sizeof(shown), link[i], shortlink[i]));
       cmd_reply(&ctx, line);
       continue;
     }
@@ -344,7 +424,7 @@ searxng_cmd_done(const sxng_response_t *resp)
     if(!r->verbose)
     {
       snprintf(line, sizeof(line), "%.*s", SXNG_CMD_LINE_BODY,
-          searxng_cmd_printed(link[i], shortlink[i]));
+          searxng_cmd_printed(shown, sizeof(shown), link[i], shortlink[i]));
       cmd_reply(&ctx, line);
       continue;
     }
@@ -355,7 +435,8 @@ searxng_cmd_done(const sxng_response_t *resp)
     cmd_reply(&ctx, line);
 
     snprintf(line, sizeof(line), "   %.*s",
-        SXNG_CMD_LINE_BODY, searxng_cmd_printed(link[i], shortlink[i]));
+        SXNG_CMD_LINE_BODY,
+        searxng_cmd_printed(shown, sizeof(shown), link[i], shortlink[i]));
     cmd_reply(&ctx, line);
 
     if(rr->snippet[0] != '\0')
@@ -366,7 +447,7 @@ searxng_cmd_done(const sxng_response_t *resp)
     }
 
     searxng_cmd_emit_extras(&ctx, rr,
-        searxng_cmd_printed(rr->extras.image.src,
+        searxng_cmd_printed(shown, sizeof(shown), rr->extras.image.src,
             shortlink[SXNG_MAX_RESULTS + i]));
   }
 

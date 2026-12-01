@@ -18,6 +18,7 @@
 #include "userns.h"
 
 #include "searxng_api.h"
+#include "shorturl_api.h"
 
 #define SEARXNG_CMD_CTX        "searxng"
 #define SEARXNG_CMD_REPLY_SZ   640
@@ -33,6 +34,16 @@ typedef struct
   bool            verbose;    // -v: full metadata; default: URLs only
   bool            headlines;  // bare !news: "N. Title — source" per line
 } searxng_cmd_req_t;
+
+// A host name is at most 253 bytes on the wire; this is that plus the NUL.
+#define SXNG_CMD_HOST_SZ       256
+
+// A printed short link: "<short> [<domain>]" and the NUL.
+#define SXNG_CMD_SHOWN_SZ      (SU_SHORT_URL_SZ + SXNG_CMD_HOST_SZ + 3)
+
+static bool searxng_cmd_domain_of(const char *url, char *out, size_t cap);
+static const char *searxng_cmd_printed(char *shown, size_t cap,
+    const char *original, const char *shortlink);
 
 static bool searxng_cmd_init(void);
 static void searxng_cmd_deinit(void);
