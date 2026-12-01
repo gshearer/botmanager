@@ -90,11 +90,13 @@ typedef enum
 // knowledge_ensure_tables() is, or Postgres refuses to infer it.
 #define KNOWLEDGE_INSERT_CHUNK_SQL \
     "WITH cand AS (SELECT '%s'::text AS corpus, '%s'::text AS source_url," \
-    "                     '%s'::text AS section_heading, '%s'::text AS text)," \
+    "                     '%s'::text AS section_heading, '%s'::text AS text," \
+    "                     %s::timestamptz AS published)," \
     "     ins AS (" \
     "       INSERT INTO knowledge_chunks" \
-    "         (corpus, source_url, section_heading, text)" \
-    "       SELECT corpus, source_url, section_heading, text FROM cand" \
+    "         (corpus, source_url, section_heading, text, published)" \
+    "       SELECT corpus, source_url, section_heading, text, published" \
+    "         FROM cand" \
     "       ON CONFLICT (corpus, source_url, section_heading, md5(text))" \
     "         DO NOTHING" \
     "       RETURNING id)" \
@@ -109,13 +111,14 @@ typedef enum
     "    AND NOT EXISTS (SELECT 1 FROM ins)" \
     "  LIMIT 1"
 
+// `published` is the source's own publication time, 0 = unknown (NULL).
 knowledge_chunk_rc_t knowledge_insert_chunk_raw(const char *corpus,
     const char *source_url, const char *section_heading, const char *text,
-    int64_t *out_id);
+    time_t published, int64_t *out_id);
 
 knowledge_chunk_rc_t knowledge_insert_chunk(const char *corpus,
     const char *source_url, const char *section_heading, const char *text,
-    int64_t *out_id);
+    time_t published, int64_t *out_id);
 
 void knowledge_corpus_mark_page_chunked(const char *corpus);
 bool knowledge_corpus_is_page_chunked(const char *corpus);

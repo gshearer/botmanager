@@ -260,7 +260,7 @@ kw_emit_chunk(kw_ingest_t *ing, const char *start, const char *end)
 
   id = 0;
   rc = knowledge_insert_chunk_raw(ing->corpus, ing->source_url,
-      ing->heading, text, &id);
+      ing->heading, text, 0, &id);
 
   if(rc == KNOWLEDGE_CHUNK_FAILED)
     return;

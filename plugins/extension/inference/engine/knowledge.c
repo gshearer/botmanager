@@ -382,6 +382,12 @@ knowledge_ensure_tables(void)
       " created         TIMESTAMPTZ  NOT NULL DEFAULT NOW()"
       ")");
 
+  // Publication time, which `created` is not: a 2023 article digested
+  // today has a 2026 `created`. NULL = the source did not say.
+  knowledge_run_ddl(
+      "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS"
+      " published TIMESTAMPTZ");
+
   knowledge_run_ddl(
       "CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_corpus"
       " ON knowledge_chunks(corpus)");
@@ -1118,8 +1124,10 @@ knowledge_corpus_iterate(knowledge_corpus_iter_cb_t cb, void *user)
 
 knowledge_chunk_rc_t
 knowledge_insert_chunk_raw(const char *corpus, const char *source_url,
-    const char *section_heading, const char *text, int64_t *out_id)
+    const char *section_heading, const char *text, time_t published,
+    int64_t *out_id)
 {
+  char pub[48];
   char *e_corp;
   size_t sql_sz;
   db_result_t *res;
@@ -1155,8 +1163,14 @@ knowledge_insert_chunk_raw(const char *corpus, const char *source_url,
       + strlen(e_txt) + 1024;
   sql = mem_alloc("knowledge", "chunk_sql", sql_sz);
 
+  if(published != 0)
+    snprintf(pub, sizeof(pub), "to_timestamp(%lld)", (long long)published);
+
+  else
+    strlcpy(pub, "NULL", sizeof(pub));
+
   snprintf(sql, sql_sz, KNOWLEDGE_INSERT_CHUNK_SQL,
-      e_corp, e_url, e_sec, e_txt);
+      e_corp, e_url, e_sec, e_txt, pub);
 
   res = db_result_alloc();
   ok = (db_query(sql, res) == SUCCESS) && res->ok && res->rows == 1;
@@ -1369,13 +1383,14 @@ knowledge_page_supersede(const char *corpus, const char *source_url,
 
 knowledge_chunk_rc_t
 knowledge_insert_chunk(const char *corpus, const char *source_url,
-    const char *section_heading, const char *text, int64_t *out_id)
+    const char *section_heading, const char *text, time_t published,
+    int64_t *out_id)
 {
   knowledge_chunk_rc_t rc;
   int64_t new_id = 0;
   char model[KNOWLEDGE_EMBED_MODEL_SZ];
   rc = knowledge_insert_chunk_raw(corpus, source_url, section_heading,
-      text, &new_id);
+      text, published, &new_id);
 
   if(rc == KNOWLEDGE_CHUNK_FAILED)
     return(rc);
@@ -1745,11 +1760,15 @@ knowledge_parse_chunk_row(const db_result_t *r, uint32_t row,
 
   v = db_result_get(r, row, 5);
   if(v != NULL) c->created = (time_t)strtoll(v, NULL, 10);
+
+  v = db_result_get(r, row, 6);
+  if(v != NULL) c->published = (time_t)strtoll(v, NULL, 10);
 }
 
 #define KNOWLEDGE_CHUNK_SELECT_COLS \
     "id, corpus, source_url, section_heading, text," \
-    " EXTRACT(EPOCH FROM created)::bigint"
+    " EXTRACT(EPOCH FROM created)::bigint," \
+    " COALESCE(EXTRACT(EPOCH FROM published)::bigint, 0)"
 
 // Deliver in RANKING order, which is not the order the SELECT returns
 // them in. It matters because the consumer's byte budget fills from the

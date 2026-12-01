@@ -63,6 +63,7 @@ typedef struct
   char  subject    [ACQUIRE_SUBJECT_SZ];
   char  dest_corpus[ACQUIRE_CORPUS_NAME_SZ];
   char  page_url   [ACQUIRE_FEED_URL_SZ];
+  time_t published;                      // 0 = the feed did not say
 } acq_feed_emit_ctx_t;
 
 // Forward decls.
@@ -72,10 +73,11 @@ static void acq_feed_rss_process(acq_feed_ctx_t *f,
     const char *body, size_t len);
 static void acq_feed_html_process(acq_feed_ctx_t *f,
     const char *body, size_t len);
+static time_t acq_feed_item_published(xmlNodePtr item, bool is_atom);
 static void acq_feed_emit_item(const char *bot, const char *topic,
     const char *keywords_csv, const char *subject,
     const char *dest_corpus, const char *page_url,
-    const char *body, size_t body_len);
+    const char *body, size_t body_len, time_t published);
 static void acq_feed_digest_done(const acquire_digest_response_t *resp);
 
 // FNV-1a 64-bit hash. Used for both body-level change detection and
@@ -701,6 +703,29 @@ acq_feed_xml_link(xmlNodePtr item, bool is_atom,
   return(out[0] != '\0');
 }
 
+// When the item says it was published: RSS <pubDate> (or Dublin Core
+// <dc:date>), Atom <published> and then <updated>. 0 when none parses.
+static time_t
+acq_feed_item_published(xmlNodePtr item, bool is_atom)
+{
+  static const char *const rss[]  = { "pubDate", "date" };
+  static const char *const atom[] = { "published", "updated" };
+  const char *const       *names  = is_atom ? atom : rss;
+  char                     val[64];
+
+  for(size_t i = 0; i < 2; i++)
+  {
+    xmlNodePtr n = acq_feed_xml_find_child(item, names[i]);
+    time_t     t;
+
+    if(n != NULL && acq_feed_xml_text(n, val, sizeof(val))
+        && (t = acq_date_parse(val)) != 0)
+      return(t);
+  }
+
+  return(0);
+}
+
 // Dispatch one RSS / Atom item: extract title + body, check the
 // per-feed dedup ring, hand off to the digester for novel items.
 // is_atom selects the element-name set (Atom vs RSS 2.0).
@@ -718,6 +743,9 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
   size_t body_len;
   uint64_t guid_h;
   bool   seen;
+  time_t published;
+  time_t now;
+  uint32_t max_age;
   xmlNodePtr  title_n;
   xmlNodePtr  desc_n;
   xmlNodePtr  guid_n;
@@ -827,6 +855,24 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
   }
   pthread_rwlock_unlock(&acquire_entries_lock);
 
+  // An item older than the corpus admits is refused here, before the
+  // digest spends a model call on it. Its guid is already on the ring,
+  // so the next fetch does not weigh it again.
+  published = acq_feed_item_published(item, is_atom);
+  now       = time(NULL);
+
+  pthread_mutex_lock(&acquire_cfg_mutex);
+  max_age = acquire_cfg.max_age_days;
+  pthread_mutex_unlock(&acquire_cfg_mutex);
+
+  if(acq_is_stale(published, now, max_age))
+  {
+    clam(CLAM_DEBUG, ACQUIRE_CTX,
+        "feed item skipped reason=stale age=%lldd url='%s' title='%s'",
+        (long long)((now - published) / 86400), f->url, title);
+    return;
+  }
+
   // Build body = title + "\n\n" + stripped-description. Empty title
   // still hands off; the digester's relevance pass is the gate.
   body_len = 0;
@@ -854,7 +900,7 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
   acq_feed_emit_item(f->bot_name, f->topic_name, f->keywords_csv,
       title[0] ? title : f->topic_name,
       f->dest_corpus, link[0] ? link : f->url,
-      body, body_len);
+      body, body_len, published);
 
   (*out_n_new)++;
 }
@@ -1045,7 +1091,7 @@ acq_feed_html_process(acq_feed_ctx_t *f, const char *body, size_t len)
   acq_feed_emit_item(f->bot_name, f->topic_name, f->keywords_csv,
       title[0] ? title : f->topic_name,
       f->dest_corpus, f->url,
-      stripped, strip_len);
+      stripped, strip_len, 0);
 
   pthread_mutex_lock(&acquire_stat_mutex);
   acquire_stats.total_feed_new_items++;
@@ -1075,7 +1121,7 @@ static void
 acq_feed_emit_item(const char *bot, const char *topic,
     const char *keywords_csv, const char *subject,
     const char *dest_corpus, const char *page_url,
-    const char *body, size_t body_len)
+    const char *body, size_t body_len, time_t published)
 {
   acq_feed_emit_ctx_t *emit;
 
@@ -1086,6 +1132,7 @@ acq_feed_emit_item(const char *bot, const char *topic,
   snprintf(emit->subject,     sizeof(emit->subject),     "%s", subject);
   snprintf(emit->dest_corpus, sizeof(emit->dest_corpus), "%s", dest_corpus);
   snprintf(emit->page_url,    sizeof(emit->page_url),    "%s", page_url);
+  emit->published = published;
 
   if(acquire_digest_submit(topic, keywords_csv, body, body_len,
       acq_feed_digest_done, emit) != SUCCESS)
@@ -1141,7 +1188,7 @@ acq_feed_digest_done(const acquire_digest_response_t *resp)
   // chunk's page label — the one caller that has one.
   (void)acq_ingest_digest_result(emit->bot_name, emit->topic_name,
       emit->subject, emit->dest_corpus, true, resp,
-      NULL, 0, emit->subject, emit->page_url);
+      NULL, 0, emit->subject, emit->page_url, emit->published);
 
   mem_free(emit);
 }

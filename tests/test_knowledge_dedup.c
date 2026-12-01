@@ -267,7 +267,8 @@ script_build(char *buf, size_t cap)
       " source_url TEXT NOT NULL DEFAULT '',"
       " section_heading TEXT NOT NULL DEFAULT '',"
       " text TEXT NOT NULL,"
-      " created TIMESTAMPTZ NOT NULL DEFAULT NOW());\n"
+      " created TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
+      " published TIMESTAMPTZ);\n"
       "CREATE TEMP TABLE knowledge_chunk_embeddings ("
       " chunk_id BIGINT PRIMARY KEY"
       "   REFERENCES knowledge_chunks(id) ON DELETE CASCADE,"
@@ -287,7 +288,7 @@ script_build(char *buf, size_t cap)
     if(ok)
       ok = script_addf(buf, cap, &pos, KNOWLEDGE_INSERT_CHUNK_SQL "\n\\gset r_\n",
           dedup_cases[i].corpus, dedup_cases[i].source_url,
-          dedup_cases[i].heading, dedup_cases[i].text);
+          dedup_cases[i].heading, dedup_cases[i].text, "NULL");
 
     if(ok)
       ok = script_addf(buf, cap, &pos,

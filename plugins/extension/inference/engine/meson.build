@@ -12,6 +12,7 @@ inference_sources = [
   'acquire.c',
   'acquire_html.c',
   'acquire_strip.c',
+  'acquire_date.c',
   'acquire_cmd.c',
   'acquire_reactive.c',
   'acquire_skip.c',

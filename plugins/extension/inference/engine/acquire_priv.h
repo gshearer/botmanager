@@ -363,6 +363,10 @@ typedef struct
   uint32_t  page_min_usable_bytes;
   uint32_t  host_skip_failures;
   uint32_t  host_skip_days;
+
+  // A dated article older than this is not fetched into the corpus as
+  // news; 0 = no limit. An undated one is always admitted.
+  uint32_t  max_age_days;
 } acquire_cfg_t;
 
 // One extracted image slot. Populated inside the scanner; later copied
@@ -458,6 +462,16 @@ void acq_job_release_source(acq_job_ctx_t *ctx);
 // refused the submit — and the caller then owns `ctx` still and falls
 // through to the search path. True means the job has been handed over.
 bool acq_wiki_try(acq_job_ctx_t *ctx);
+
+// Publication time, epoch seconds UTC, 0 = unknown (acquire_date.c, pure).
+// acq_date_parse reads one RFC 822 or ISO 8601 value. acq_page_published
+// reads a fetched page — <meta> first, then JSON-LD, then a date in the URL
+// path — and refuses one more than a day after `now`. acq_is_stale is false
+// for an unknown date and for max_age_days 0.
+time_t acq_date_parse(const char *s);
+time_t acq_page_published(const char *html, size_t len, const char *url,
+    time_t now);
+bool acq_is_stale(time_t published, time_t now, uint32_t max_age_days);
 
 // Shared helpers (defined in acq_html.c).
 size_t acq_strip_html(const char *in, size_t in_len,
@@ -609,6 +623,6 @@ bool acq_ingest_digest_result(const char *bot_name,
     const char *dest_corpus, bool is_proactive,
     const acquire_digest_response_t *resp,
     const acq_image_extract_t *images, size_t n_images,
-    const char *page_label, const char *page_url);
+    const char *page_label, const char *page_url, time_t published);
 
 #endif // BM_ACQUIRE_PRIV_H

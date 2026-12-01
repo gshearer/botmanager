@@ -258,6 +258,19 @@ test_acq_strip = executable('test_acq_strip',
   link_with : [test_harness],
 )
 
+# When an article was published: the RSS/Atom/ISO shapes a feed writes,
+# the page markup a link preview reads, and the URL path. Pure, so the one
+# file links alone.
+test_acq_date = executable('test_acq_date',
+  'test_acq_date.c',
+  '../plugins/extension/inference/engine/acquire_date.c',
+  include_directories : [include_directories('.'), inc_include,
+                         include_directories(
+                             '../plugins/extension/inference/engine'),
+                         include_directories('../plugins/service/searxng')],
+  link_with : [test_harness],
+)
+
 # Acquisition's page-skip rules: the host cut from a search result, the
 # verdict a fetch earns, and the shipped regex. Pure, so the one file
 # links alone; the learning itself is SQL and is checked against the DB.
@@ -653,6 +666,7 @@ test('knowledge_rank', test_knowledge_rank)
 test('knowledge_corpus', test_knowledge_corpus)
 test('acq_strip', test_acq_strip)
 test('acq_skip', test_acq_skip)
+test('acq_date', test_acq_date)
 test('knowledge_dedup', test_knowledge_dedup)
 test('kv_bot', test_kv_bot)
 test('set_bot', test_set_bot)

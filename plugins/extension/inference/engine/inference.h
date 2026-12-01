@@ -404,7 +404,8 @@ typedef struct
   char     section_heading[KNOWLEDGE_SECTION_SZ];
   char     text[KNOWLEDGE_CHUNK_TEXT_SZ];
   float    score;
-  time_t   created;
+  time_t   created;     // when the row was written
+  time_t   published;   // when the source says it was published; 0 = unknown
 } knowledge_chunk_t;
 
 typedef struct

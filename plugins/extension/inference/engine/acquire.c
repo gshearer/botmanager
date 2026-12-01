@@ -112,6 +112,7 @@ acquire_load_config(void)
   c.page_min_usable_bytes = (uint32_t)kv_get_uint("acquire.page_min_usable_bytes");
   c.host_skip_failures    = (uint32_t)kv_get_uint("acquire.host_skip_failures");
   c.host_skip_days        = (uint32_t)kv_get_uint("acquire.host_skip_days");
+  c.max_age_days          = (uint32_t)kv_get_uint("acquire.max_age_days");
 
   if(c.host_skip_failures > ACQUIRE_HOST_SKIP_FAILURES_MAX)
     c.host_skip_failures = ACQUIRE_HOST_SKIP_FAILURES_MAX;
@@ -283,6 +284,11 @@ acquire_register_kv(void)
       " acquisition skips that host. Failures are 401, 403, 451 or a"
       " page under acquire.page_min_usable_bytes. 0 = never learn;"
       " clamped to 32. See: show acquire hosts.");
+  kv_register("acquire.max_age_days", KV_UINT32, "30",
+      acquire_kv_changed, NULL,
+      "Days old a dated article may be and still be digested into a"
+      " bot's corpus — from a feed item's pubDate or the page's own"
+      " published time. Undated pages are always admitted. 0 = no limit.");
   kv_register("acquire.host_skip_days", KV_UINT32, "7",
       acquire_kv_changed, NULL,
       "Days a learned host stays skipped, clamped to 365. Afterwards its"

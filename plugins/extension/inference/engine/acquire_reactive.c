@@ -233,6 +233,7 @@ typedef struct
   char                 page_url[KNOWLEDGE_IMAGE_URL_SZ];
   acq_image_extract_t *images;      // NULL when extraction disabled / empty
   size_t               n_images;
+  time_t               published;   // read off the raw page; 0 = unknown
 } acq_source_ctx_t;
 
 static void
@@ -370,6 +371,8 @@ acq_reactive_curl_done(const curl_response_t *cresp)
   char *stripped;
   uint32_t img_cap;
   uint32_t min_usable;
+  uint32_t max_age;
+  time_t   now;
   size_t   strip_len;
   acq_fetch_verdict_t verdict;
 
@@ -377,6 +380,7 @@ acq_reactive_curl_done(const curl_response_t *cresp)
   imgs_on    = acquire_cfg.images_enabled;
   img_cap    = acquire_cfg.image_max_per_page;
   min_usable = acquire_cfg.page_min_usable_bytes;
+  max_age    = acquire_cfg.max_age_days;
   pthread_mutex_unlock(&acquire_cfg_mutex);
 
   if(cresp->curl_code != 0 || cresp->status != 200
@@ -400,6 +404,24 @@ acq_reactive_curl_done(const curl_response_t *cresp)
     }
 
     acq_skip_note(src->page_url, verdict, cresp->status);
+    acq_source_release(src);
+    return;
+  }
+
+  // The search engines in front of us carry no publication date, so the
+  // page is asked, off the raw body because the stripper drops <head>.
+  // A search finds a 2021 write-up as readily as this morning's; one
+  // older than the corpus admits is refused before the digest is spent.
+  now            = time(NULL);
+  src->published = acq_page_published(cresp->body, cresp->body_len,
+      src->page_url, now);
+
+  if(acq_is_stale(src->published, now, max_age))
+  {
+    clam(CLAM_DEBUG, ACQUIRE_CTX,
+        "%s page skipped reason=stale age=%lldd bot=%s topic=%s url='%s'",
+        acq_ctx_mode(ctx), (long long)((now - src->published) / 86400),
+        ctx->bot_name, ctx->topic_name, src->page_url);
     acq_source_release(src);
     return;
   }
@@ -497,7 +519,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
     const char *subject, const char *dest_corpus, bool is_proactive,
     const acquire_digest_response_t *resp,
     const acq_image_extract_t *images, size_t n_images,
-    const char *page_label, const char *page_url)
+    const char *page_label, const char *page_url, time_t published)
 {
   const char          *mode;
   char                 canon[KNOWLEDGE_IMAGE_URL_SZ];
@@ -536,7 +558,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   // different URLs are different sites. Passing NULL here left every
   // acquired row anonymous and both distinctions unmakeable.
   rc = knowledge_insert_chunk(dest_corpus, canon, section,
-      resp->summary, &id);
+      resp->summary, published, &id);
 
   if(rc == KNOWLEDGE_CHUNK_FAILED)
   {
@@ -624,7 +646,8 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
 
       memset(&chunk, 0, sizeof(chunk));
       chunk.id      = id;
-      chunk.created = time(NULL);
+      chunk.created   = time(NULL);
+      chunk.published = published;
       strlcpy(chunk.corpus,          dest_corpus,   sizeof(chunk.corpus));
       strlcpy(chunk.source_url,      canon,         sizeof(chunk.source_url));
       strlcpy(chunk.section_heading, section,       sizeof(chunk.section_heading));
@@ -679,7 +702,8 @@ acq_reactive_digest_done(const acquire_digest_response_t *resp)
 
   if(acq_ingest_digest_result(ctx->bot_name, ctx->topic_name, ctx->subject,
       ctx->dest_corpus, ctx->is_proactive, resp,
-      src->images, src->n_images, NULL, src->page_url) == SUCCESS)
+      src->images, src->n_images, NULL, src->page_url,
+      src->published) == SUCCESS)
   {
     pthread_mutex_lock(&ctx->lock);
     ctx->n_inserted++;

@@ -454,7 +454,7 @@ acq_wiki_digest_done(const acquire_digest_response_t *resp)
   // come from is exactly what the plaintext endpoint leaves behind.
   if(acq_ingest_digest_result(job->bot_name, job->topic_name, job->subject,
       job->dest_corpus, job->is_proactive, resp, NULL, 0, w->title,
-      w->url) == SUCCESS)
+      w->url, 0) == SUCCESS)
   {
     pthread_mutex_lock(&job->lock);
     job->n_inserted++;
