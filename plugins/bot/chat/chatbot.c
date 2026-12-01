@@ -478,6 +478,10 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Minimum acquire-relevance to consider for volunteering."
     " Strictly above acquire.relevance_threshold so mediocre hits"
     " never drive unsolicited speech.", NULL },
+  { "behavior.volunteer.max_age_hours", KV_UINT32, "48",
+    "Volunteer only news the source dates within this many hours."
+    " An undated page is never volunteered: it is what let years-old"
+    " stories be told as new. 0 disables the gate.", NULL },
   { "behavior.volunteer.max_per_hour", KV_UINT32, "3",
     "Cap on successful volunteer posts per rolling hour, summed"
     " across all channels the bot is joined to.", NULL },

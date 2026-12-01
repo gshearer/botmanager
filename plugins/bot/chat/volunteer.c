@@ -407,6 +407,7 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
   uint32_t subj_cd;
   bool dup_chunk;
   uint32_t floor;
+  uint32_t max_age_h;
 
   // (a) Master switch.
   if(kv_get_bot_uint(bot_name, "behavior.volunteer.enabled") == 0)
@@ -425,6 +426,33 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
         "volunteer skip bot=%s reason=relevance (%u < %u)",
         bot_name, relevance, floor);
     return(false);
+  }
+
+  // (b0) Freshness. Every dedup below is in memory and short, and a
+  // search re-finds the same years-old write-up under a new URL, so it
+  // arrives as a new chunk each time: hedgehogg told one 2023 story eight
+  // times over two months. Only the source's own date can say a story is
+  // news, so an undated one is never volunteered (STALE-2).
+  max_age_h = (uint32_t)kv_get_bot_uint(bot_name,
+      "behavior.volunteer.max_age_hours");
+  if(max_age_h > 0)
+  {
+    if(job->chunk.published == 0)
+    {
+      clam(CLAM_DEBUG, "chatbot",
+          "volunteer skip bot=%s chunk=%" PRId64 " reason=undated",
+          bot_name, job->chunk.id);
+      return(false);
+    }
+
+    if(now - job->chunk.published > (time_t)max_age_h * 3600)
+    {
+      clam(CLAM_DEBUG, "chatbot",
+          "volunteer skip bot=%s chunk=%" PRId64 " reason=stale age=%lldh",
+          bot_name, job->chunk.id,
+          (long long)((now - job->chunk.published) / 3600));
+      return(false);
+    }
   }
 
   // (b1) Chunk-id ring — cheapest content gate. Fires when acquire
