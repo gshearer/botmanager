@@ -1679,6 +1679,23 @@ bool chatbot_pricewatch_run(soul_sched_t *sched, uint32_t chore,
 // /show bot <name> watchlist. Called from chatbot_cmds_register.
 bool chatbot_pricewatch_register(void);
 
+// ---- reception.c — how the room took what the bot said ----
+
+// Idempotent DDL for chat_reception. Called from chatbot_plugin_start
+// after memory_ensure_schema (the conversation_log FK target must exist).
+void chatbot_reception_ensure_schema(void);
+
+// One sweep: count the reaction to each channel turn whose window has
+// closed and have the judge model score it. Speaks nothing, and no
+// prompt reads what it stores. Returns true when a judge call is
+// airborne — the chore's latch then belongs to the completion path.
+// Blocking (sync db_query) — runs on the tick's worker thread only.
+bool chatbot_reception_run(soul_sched_t *sched, uint32_t chore,
+    chatbot_state_t *st, const char *bot_name, uint32_t ns_id);
+
+// Register /show bot <name> reception. Called from chatbot_cmds_register.
+bool chatbot_reception_register(void);
+
 // ---- remember.c — the conversation-speed fact write path (FACT-3) ----
 
 // Register /remember and /forget. Called from chatbot_cmds_register.

@@ -70,6 +70,10 @@
 // sweep whatever the watchlist holds.
 #define SOUL_PW_INTERVAL_DEFAULT_SECS   300
 
+// A turn is not ready to be judged until its ten-minute reaction window
+// closes, so sweeping oftener than that finds nothing new.
+#define SOUL_RECEPTION_INTERVAL_DEFAULT_SECS 600
+
 // How many subjects a bot watches for at once. The cache is a hint, not
 // a queue: whatever does not fit is simply offered on the next tick, and
 // the claim in the DB is what decides who gets delivered.
@@ -108,6 +112,8 @@ static bool soul_chore_followups(soul_sched_t *, uint32_t,
     chatbot_state_t *, bot_inst_t *);
 static bool soul_chore_pricewatch(soul_sched_t *, uint32_t,
     chatbot_state_t *, bot_inst_t *);
+static bool soul_chore_reception(soul_sched_t *, uint32_t,
+    chatbot_state_t *, bot_inst_t *);
 
 static const soul_chore_t soul_chores[] = {
   { "deferred",   NULL,         0,                              soul_chore_deferred   },
@@ -116,6 +122,7 @@ static const soul_chore_t soul_chores[] = {
   { SOUL_CHORE_OCCASIONS,  SOUL_CHORE_OCCASIONS,  SOUL_OCC_INTERVAL_DEFAULT_SECS, soul_chore_occasions  },
   { SOUL_CHORE_FOLLOWUPS,  SOUL_CHORE_FOLLOWUPS,  SOUL_FUP_INTERVAL_DEFAULT_SECS, soul_chore_followups  },
   { SOUL_CHORE_PRICEWATCH, SOUL_CHORE_PRICEWATCH, SOUL_PW_INTERVAL_DEFAULT_SECS,  soul_chore_pricewatch },
+  { "reception",  "reception",  SOUL_RECEPTION_INTERVAL_DEFAULT_SECS, soul_chore_reception },
 };
 
 #define SOUL_CHORE_COUNT (sizeof(soul_chores) / sizeof(soul_chores[0]))
@@ -1544,6 +1551,15 @@ soul_chore_pricewatch(soul_sched_t *s, uint32_t chore, chatbot_state_t *st,
   (void)bot;
 
   return(chatbot_pricewatch_run(s, chore, s->bot_name, s->ns_id));
+}
+
+static bool
+soul_chore_reception(soul_sched_t *s, uint32_t chore, chatbot_state_t *st,
+    bot_inst_t *bot)
+{
+  (void)bot;
+
+  return(chatbot_reception_run(s, chore, st, s->bot_name, s->ns_id));
 }
 
 // ---------- the tick ----------

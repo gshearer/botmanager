@@ -280,6 +280,26 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " driver offering the bulk-ticker snapshot will do; a name nothing"
     " answers to idles the chore with a warning and costs nothing else.",
     NULL },
+  { "behavior.soul.reception.enabled", KV_BOOL, "false",
+    "Reception: record how the room reacted to each channel line the bot"
+    " spoke, and have a model score it against the bot's personality"
+    " file. Measurement only — the bot never sees the result. Read it"
+    " with 'show bot <name> reception'.", NULL },
+  { "behavior.soul.reception.interval_secs", KV_UINT32, "600",
+    "Seconds between reception sweeps (min 5).", NULL },
+  { "behavior.soul.reception.model", KV_STR, "",
+    "Chat model that judges reception. Name a different one from"
+    " chat_model, or the bot is grading itself. Empty = count reactions"
+    " and judge nothing.", NULL },
+  { "behavior.soul.reception.reasoning_effort", KV_STR, "",
+    "Reasoning effort for the judge (none|minimal|low|medium|high|xhigh|"
+    "max). Empty = the judge model's service default.", NULL },
+  { "behavior.soul.reception.max_tokens", KV_UINT32, "0",
+    "max_tokens for one verdict, thinking included. 0 = the judge model's"
+    " service default (llm.service.<name>.max_tokens).", NULL },
+  { "behavior.soul.reception.max_per_sweep", KV_UINT32, "6",
+    "Most turns one sweep records, judged one at a time. 0 idles the"
+    " chore.", NULL },
   // --- behavior.soul.budget.* / .quiet.* — the voice governor (CARE-3)
   // One gate for every chore: how often the bot may speak unprompted,
   // and when it must not. Weather used to carry its own hourly cap and
@@ -3054,6 +3074,7 @@ chatbot_plugin_start(void)
   chatbot_deferred_ensure_schema();
   soul_voice_ensure_schema();
   chatbot_pricewatch_ensure_schema();
+  chatbot_reception_ensure_schema();
   // Identity scoring is plugin-local and protocol-agnostic: protocol
   // plugins emit the four-field identity tuple on method_msg_t and
   // identity.c scores it uniformly. No registry, no cross-plugin

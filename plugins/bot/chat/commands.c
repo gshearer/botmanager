@@ -272,6 +272,9 @@ chatbot_cmds_register(void)
   if(chatbot_pricewatch_register() != SUCCESS)
     goto fail_pricewatch;
 
+  if(chatbot_reception_register() != SUCCESS)
+    goto fail_reception;
+
   if(chatbot_remember_register() != SUCCESS)
     goto fail_remember;
 
@@ -290,6 +293,7 @@ chatbot_cmds_register(void)
 fail_look:
 fail_optout:
 fail_remember:
+fail_reception:
 fail_pricewatch:
 fail_deferred:
 fail_refresh_prompts:
