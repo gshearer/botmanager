@@ -8,6 +8,7 @@
 #include "db.h"
 #include "hold.h"
 #include "inference.h"
+#include "method.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -40,6 +41,101 @@ typedef struct
 // the hard clamp on the over-fetch, so `recall_top_k` at its own maximum
 // simply stops over-fetching rather than overrunning anything.
 #define MEMORY_RECALL_SCRATCH 64
+
+// mem_venue_t as SQL conditions over conversation_log x, built once per
+// retrieval because the recall scan runs after the caller has gone.
+#define MEMORY_SCOPE_KINDS_SZ 1024
+#define MEMORY_SCOPE_SZ       (MEMORY_SCOPE_KINDS_SZ + 4 * MEM_MSG_CHANNEL_SZ \
+                               + 4 * MEM_MSG_METHOD_SZ + 256)
+
+typedef struct
+{
+  char recall[MEMORY_SCOPE_SZ];    // the speaker's own lines
+  char mention[MEMORY_SCOPE_SZ];   // other people's lines about them
+} memory_scope_t;
+
+// Collects ",'<kind>'" for every method whose rooms are public. Speech is
+// not: it was said to whoever was in earshot. A kind that does not fit
+// is left out, which makes its lines private.
+static void
+memory_scope_kind_cb(const char *name, const char *kind,
+    method_state_t state, uint64_t msg_in, uint64_t msg_out,
+    uint32_t sub_count, time_t connected_at, void *data)
+{
+  char          *list = data;
+  size_t         used = strlen(list);
+  method_inst_t *m    = method_find(name);
+  char          *esc;
+
+  (void)state;
+  (void)msg_in;
+  (void)msg_out;
+  (void)sub_count;
+  (void)connected_at;
+
+  if(m == NULL)
+    return;
+
+  if((method_inst_caps(m) & METHOD_CAP_SPOKEN) == 0
+      && (esc = db_escape(kind)) != NULL)
+  {
+    int n = snprintf(list + used, MEMORY_SCOPE_KINDS_SZ - used, ",'%s'", esc);
+
+    if(n < 0 || (size_t)n >= MEMORY_SCOPE_KINDS_SZ - used)
+      list[used] = '\0';
+
+    mem_free(esc);
+  }
+
+  method_release(m);
+}
+
+// Every arm that cannot build a condition leaves "FALSE": recalling
+// nothing is the answer when the venue cannot be judged.
+static void
+memory_scope_build(const mem_venue_t *v, memory_scope_t *out)
+{
+  char  kinds[MEMORY_SCOPE_KINDS_SZ] = "";
+  char  shown[MEMORY_SCOPE_SZ];
+  char *meth;
+  char *chan;
+  int   n;
+
+  strlcpy(out->recall,  "FALSE", sizeof(out->recall));
+  strlcpy(out->mention, "FALSE", sizeof(out->mention));
+
+  if(v == NULL || v->method == NULL || v->channel == NULL)
+    return;
+
+  meth = db_escape(v->method);
+  chan = db_escape(v->channel);
+
+  if(meth != NULL && chan != NULL)
+  {
+    method_iterate_instances(memory_scope_kind_cb, kinds);
+
+    strlcpy(shown, "FALSE", sizeof(shown));
+
+    if(v->shown_since > 0)
+      snprintf(shown, sizeof(shown), MEM_ROW_SHOWN_SQL, meth, chan,
+          (int64_t)v->shown_since);
+
+    n = snprintf(out->recall, sizeof(out->recall), MEM_SCOPE_RECALL_SQL,
+        kinds, meth, chan, shown);
+
+    if(n < 0 || (size_t)n >= sizeof(out->recall))
+      strlcpy(out->recall, "FALSE", sizeof(out->recall));
+
+    n = snprintf(out->mention, sizeof(out->mention), MEM_SCOPE_MENTION_SQL,
+        kinds, shown);
+
+    if(n < 0 || (size_t)n >= sizeof(out->mention))
+      strlcpy(out->mention, "FALSE", sizeof(out->mention));
+  }
+
+  if(meth != NULL) mem_free(meth);
+  if(chan != NULL) mem_free(chan);
+}
 
 // In-place insertion into a top-K buffer (sorted descending).
 static void
@@ -168,9 +264,15 @@ memory_build_in_list(char *out, size_t out_sz,
   out[w]   = '\0';
 }
 
-#define MEMORY_MSG_SELECT_COLS \
-    "id, ns_id, COALESCE(user_id, 0), COALESCE(dossier_id, 0), bot_name," \
-    " method, channel, kind, text, EXTRACT(EPOCH FROM ts)::bigint"
+// A retrieved row, with its speaker. An EXCHANGE_OUT row carries the
+// ADDRESSEE's dossier, so the bot's own name is the speaker there.
+#define MEMORY_MSG_SELECT \
+    "SELECT x.id, x.ns_id, COALESCE(x.user_id, 0)," \
+    " COALESCE(x.dossier_id, 0), x.bot_name, x.method, x.channel, x.kind," \
+    " x.text, EXTRACT(EPOCH FROM x.ts)::bigint," \
+    " CASE WHEN x.kind = 2 THEN x.bot_name" \
+    "      ELSE COALESCE(d.display_label, '') END" \
+    " FROM conversation_log x LEFT JOIN dossier d ON d.id = x.dossier_id"
 
 static void
 memory_parse_msg_row(const db_result_t *r, uint32_t row, mem_msg_t *m)
@@ -188,6 +290,7 @@ memory_parse_msg_row(const db_result_t *r, uint32_t row, mem_msg_t *m)
   v = db_result_get(r, row, 7); if(v) m->kind = (mem_msg_kind_t)strtol(v, NULL, 10);
   v = db_result_get(r, row, 8); if(v) snprintf(m->text,     sizeof(m->text),     "%s", v);
   v = db_result_get(r, row, 9); if(v) m->ts = (time_t)strtoll(v, NULL, 10);
+  v = db_result_get(r, row, 10); if(v) strlcpy(m->speaker, v, sizeof(m->speaker));
 }
 
 // Hydrate cosine hits into full conversation_log rows and deliver them.
@@ -215,8 +318,7 @@ memory_deliver_hits(const memory_hit_t *msg_hits, size_t n_msgs,
     // array, then emit in hit order so the caller sees best-match-first
     // and carries the cosine that earned each row its place.
     snprintf(sql, sizeof(sql),
-        "SELECT " MEMORY_MSG_SELECT_COLS
-        " FROM conversation_log WHERE id IN %s", in_list);
+        MEMORY_MSG_SELECT " WHERE x.id IN %s", in_list);
 
     res = db_result_alloc();
 
@@ -319,12 +421,9 @@ memory_msgs_from_ids(int ns_id, const memory_hit_t *hits, size_t n_hits,
   memory_build_in_list(in_list, sizeof(in_list), hits, n_hits);
 
   snprintf(sql, sizeof(sql),
-      "SELECT id, COALESCE(user_id,0), COALESCE(dossier_id,0),"
-      " bot_name, method, channel, kind, text,"
-      " EXTRACT(EPOCH FROM ts)::bigint"
-      " FROM conversation_log"
-      " WHERE ns_id = %d AND id IN %s"
-      " ORDER BY ts DESC LIMIT %zu",
+      MEMORY_MSG_SELECT
+      " WHERE x.ns_id = %d AND x.id IN %s"
+      " ORDER BY x.ts DESC LIMIT %zu",
       ns_id, in_list, cap);
 
   res = db_result_alloc();
@@ -335,20 +434,8 @@ memory_msgs_from_ids(int ns_id, const memory_hit_t *hits, size_t n_hits,
     for(uint32_t i = 0; i < res->rows && n < cap; i++)
     {
       mem_msg_t *m = &out[n++];
-      const char *v;
 
-      memset(m, 0, sizeof(*m));
-      m->ns_id = ns_id;
-      v = db_result_get(res, i, 0); if(v) m->id           = strtoll(v, NULL, 10);
-      v = db_result_get(res, i, 1); if(v) m->user_id_or_0 = (int)strtol(v, NULL, 10);
-      v = db_result_get(res, i, 2); if(v) m->dossier_id   = strtoll(v, NULL, 10);
-      v = db_result_get(res, i, 3); if(v) snprintf(m->bot_name, sizeof(m->bot_name), "%s", v);
-      v = db_result_get(res, i, 4); if(v) snprintf(m->method,   sizeof(m->method),   "%s", v);
-      v = db_result_get(res, i, 5); if(v) snprintf(m->channel,  sizeof(m->channel),  "%s", v);
-      v = db_result_get(res, i, 6); if(v) m->kind = (mem_msg_kind_t)strtol(v, NULL, 10);
-      v = db_result_get(res, i, 7); if(v) snprintf(m->text,     sizeof(m->text),     "%s", v);
-      v = db_result_get(res, i, 8); if(v) m->ts = (time_t)strtoll(v, NULL, 10);
-
+      memory_parse_msg_row(res, i, m);
       m->score = memory_hit_score(hits, n_hits, m->id);
     }
   }
@@ -518,27 +605,21 @@ memory_merge_msgs(const mem_msg_t *a, size_t na,
   dst = mem_alloc("memory", "rag_merged_msgs",
       sizeof(*dst) * cap);
 
+  // Same row, or the same utterance logged as a different row: every bot
+  // in a room logs its own copy of a line, and a name mention and a
+  // recall hit reach here from independent queries.
   n = 0;
-  for(size_t i = 0; i < na; i++)
-    dst[n++] = a[i];
 
-  // Same row, or the same utterance logged as a different row: a name
-  // mention and a recall hit reach here from independent queries, so
-  // without the text test one restated line injects twice.
-  for(size_t j = 0; j < nb; j++)
+  for(size_t j = 0; j < cap; j++)
   {
-    bool dup = false;
-    for(size_t i = 0; i < n; i++)
-    {
-      if(dst[i].id == b[j].id
-          || memory_text_norm_eq(dst[i].text, b[j].text))
-      {
-        dup = true;
-        break;
-      }
-    }
+    const mem_msg_t *m   = j < na ? &a[j] : &b[j - na];
+    bool             dup = false;
+
+    for(size_t i = 0; i < n && !dup; i++)
+      dup = dst[i].id == m->id || memory_text_norm_eq(dst[i].text, m->text);
+
     if(!dup)
-      dst[n++] = b[j];
+      dst[n++] = *m;
   }
 
   *out   = dst;
@@ -586,8 +667,9 @@ memory_merge_msgs(const mem_msg_t *a, size_t na,
 static void
 memory_recall_scan_convo(int ns_id, int64_t dossier_id,
     const char *model, uint32_t dim, const float *qvec,
-    uint32_t top_k, uint32_t min_cos_x100, const char *exclude_esc,
-    bool drop_echoes, memory_hit_t *out, size_t *n_out)
+    uint32_t top_k, uint32_t min_cos_x100, const char *scope,
+    const char *exclude_esc, bool drop_echoes, memory_hit_t *out,
+    size_t *n_out)
 {
   char  *join;
   size_t join_sz;
@@ -603,15 +685,16 @@ memory_recall_scan_convo(int ns_id, int64_t dossier_id,
         " AND NOT (x.kind = %d AND x.text LIKE '%%?%%')",
         (int)MEM_MSG_EXCHANGE_IN);
 
-  join_sz = 320 + (exclude_esc != NULL ? strlen(exclude_esc) : 0);
+  join_sz = 320 + strlen(scope)
+      + (exclude_esc != NULL ? strlen(exclude_esc) : 0);
 
   join = mem_alloc("memory", "rag_recall_join", join_sz);
 
   snprintf(join, join_sz,
       "FROM conversation_embeddings e JOIN conversation_log x"
       " ON e.msg_id = x.id"
-      " WHERE x.ns_id = %d AND x.dossier_id = %" PRId64 "%s%s%s%s",
-      ns_id, dossier_id,
+      " WHERE x.ns_id = %d AND x.dossier_id = %" PRId64 " AND %s%s%s%s%s",
+      ns_id, dossier_id, scope,
       exclude_esc != NULL ? " AND x.text <> '" : "",
       exclude_esc != NULL ? exclude_esc      : "",
       exclude_esc != NULL ? "'"              : "",
@@ -829,11 +912,11 @@ memory_get_toward_facts(int64_t dossier_id,
 // once will repeat it indefinitely. See CHATBOT.md "Emotes" section.
 static size_t
 memory_get_mention_msgs(int ns_id, int64_t dossier_id,
-    mem_msg_t *out, size_t cap)
+    const memory_scope_t *scope, mem_msg_t *out, size_t cap)
 {
   db_result_t *res;
   size_t n;
-  char sql[1024];
+  char sql[MEMORY_SCOPE_SZ + 1024];
   char kind_filter[64];
   mem_cfg_t cfg;
 
@@ -846,41 +929,22 @@ memory_get_mention_msgs(int ns_id, int64_t dossier_id,
     kind_filter[0] = '\0';
   else
     snprintf(kind_filter, sizeof(kind_filter),
-        " AND kind <> %d", (int)MEM_MSG_EXCHANGE_OUT);
+        " AND x.kind <> %d", (int)MEM_MSG_EXCHANGE_OUT);
 
   snprintf(sql, sizeof(sql),
-      "SELECT id, COALESCE(user_id,0), COALESCE(dossier_id,0),"
-      " bot_name, method, channel, kind, text,"
-      " EXTRACT(EPOCH FROM ts)::bigint"
-      " FROM conversation_log"
-      " WHERE ns_id = %d"
-      "   AND referenced_dossiers @> '[%" PRId64 "]'::jsonb"
-      "%s"
-      " ORDER BY ts DESC LIMIT %zu",
-      ns_id, dossier_id, kind_filter, cap);
+      MEMORY_MSG_SELECT
+      " WHERE x.ns_id = %d"
+      "   AND x.referenced_dossiers @> '[%" PRId64 "]'::jsonb"
+      "%s AND %s"
+      " ORDER BY x.ts DESC LIMIT %zu",
+      ns_id, dossier_id, kind_filter, scope->mention, cap);
 
   res = db_result_alloc();
   n = 0;
-  if(db_query(sql, res) == SUCCESS && res->ok)
-  {
-    for(uint32_t i = 0; i < res->rows && n < cap; i++)
-    {
-      mem_msg_t *m = &out[n++];
-      const char *v;
 
-      memset(m, 0, sizeof(*m));
-      m->ns_id = ns_id;
-      v = db_result_get(res, i, 0); if(v) m->id           = strtoll(v, NULL, 10);
-      v = db_result_get(res, i, 1); if(v) m->user_id_or_0 = (int)strtol(v, NULL, 10);
-      v = db_result_get(res, i, 2); if(v) m->dossier_id   = strtoll(v, NULL, 10);
-      v = db_result_get(res, i, 3); if(v) snprintf(m->bot_name, sizeof(m->bot_name), "%s", v);
-      v = db_result_get(res, i, 4); if(v) snprintf(m->method,   sizeof(m->method),   "%s", v);
-      v = db_result_get(res, i, 5); if(v) snprintf(m->channel,  sizeof(m->channel),  "%s", v);
-      v = db_result_get(res, i, 6); if(v) m->kind = (mem_msg_kind_t)strtol(v, NULL, 10);
-      v = db_result_get(res, i, 7); if(v) snprintf(m->text,     sizeof(m->text),     "%s", v);
-      v = db_result_get(res, i, 8); if(v) m->ts = (time_t)strtoll(v, NULL, 10);
-    }
-  }
+  if(db_query(sql, res) == SUCCESS && res->ok)
+    for(uint32_t i = 0; i < res->rows && n < cap; i++)
+      memory_parse_msg_row(res, i, &out[n++]);
 
   else if(res->error[0] != '\0')
     clam(CLAM_WARN, "memory", "get_mention_msgs: %s", res->error);
@@ -905,6 +969,7 @@ typedef struct
   uint32_t              top_k;
   uint32_t              min_cos_x100;
   char                  model[MEM_EMBED_MODEL_SZ];
+  memory_scope_t        scope;
   memory_retrieve_cb_t  cb;
   void                 *user;
 
@@ -985,7 +1050,7 @@ memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
   n_hits = 0;
   memory_recall_scan_convo(c->ns_id, c->dossier_id, c->model,
       resp->dim, resp->vectors[0], fetch_k, c->min_cos_x100,
-      c->query_esc, c->drop_echoes, hits, &n_hits);
+      c->scope.recall, c->query_esc, c->drop_echoes, hits, &n_hits);
 
   n_recall = memory_msgs_from_ids(c->ns_id, hits, n_hits,
       recall_msgs, MEMORY_RECALL_SCRATCH);
@@ -1019,8 +1084,9 @@ memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
 //       `query` (when query is non-empty and an embed model is set)
 // and delivers them via cb. See MEMSTORE.md for the retrieval contract.
 bool
-memory_retrieve_dossier(int ns_id, int64_t dossier_id, const char *query,
-    uint32_t top_k, memory_retrieve_cb_t cb, void *user)
+memory_retrieve_dossier(int ns_id, int64_t dossier_id,
+    const mem_venue_t *venue, const char *query, uint32_t top_k,
+    memory_retrieve_cb_t cb, void *user)
 {
   const char *inputs[1] = { query };
   memory_retrieve_dossier_ctx_t *rc;
@@ -1036,6 +1102,7 @@ memory_retrieve_dossier(int ns_id, int64_t dossier_id, const char *query,
   uint32_t msg_cap;
   mem_dossier_fact_t *own_pf;
   mem_msg_t *msgs;
+  memory_scope_t scope;
   uint32_t cap;
   mem_cfg_t cfg;
 
@@ -1067,6 +1134,8 @@ memory_retrieve_dossier(int ns_id, int64_t dossier_id, const char *query,
     cb(NULL, 0, NULL, 0, user);
     return(SUCCESS);
   }
+
+  memory_scope_build(venue, &scope);
 
   cap = top_k ? top_k : cfg.rag_top_k;
   if(cap == 0 || cap > 64) cap = 8;
@@ -1102,7 +1171,7 @@ memory_retrieve_dossier(int ns_id, int64_t dossier_id, const char *query,
   if(msg_cap > 0)
   {
     msgs = mem_alloc("memory", "rag_mention_msgs", sizeof(*msgs) * msg_cap);
-    n_msgs = memory_get_mention_msgs(ns_id, dossier_id, msgs, msg_cap);
+    n_msgs = memory_get_mention_msgs(ns_id, dossier_id, &scope, msgs, msg_cap);
   }
 
   mem_free(own_pf);
@@ -1140,6 +1209,7 @@ memory_retrieve_dossier(int ns_id, int64_t dossier_id, const char *query,
   rc->dossier_id     = dossier_id;
   rc->top_k          = recall_k;
   rc->min_cos_x100   = cfg.recall_min_cosine_x100;
+  rc->scope          = scope;
   rc->cb             = cb;
   rc->user           = user;
   rc->query_esc      = db_escape(query);

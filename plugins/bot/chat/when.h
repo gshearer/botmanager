@@ -4,6 +4,7 @@
 #include "common.h"
 
 #include <stddef.h>
+#include <time.h>
 
 // The moment a person asks for, read off the head of what they typed:
 // "15m", "at 3pm", "tomorrow at 9am", "every monday at 3:00 PM EST",
@@ -87,6 +88,15 @@ void when_describe_repeat(const when_t *w, const char *local_tz, char *dst,
 
 // Minutes past midnight as "3:00 PM".
 void when_fmt_minute(uint16_t minute, char *dst, size_t cap);
+
+// `now` in the daemon's own zone, for telling a model what time it is:
+// "Wednesday, December 2, 2026, 4:10 PM EST".
+void when_fmt_now(time_t now, char *dst, size_t cap);
+
+// How long before `now` a moment was, by the daemon's calendar, with its
+// date once that is further back than yesterday: "earlier today",
+// "yesterday", "2 weeks ago (Nov 18)". The year is there when it differs.
+void when_fmt_ago(time_t then, time_t now, char *dst, size_t cap);
 
 #ifdef WHEN_INTERNAL
 

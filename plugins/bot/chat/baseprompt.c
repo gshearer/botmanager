@@ -31,6 +31,8 @@ static const struct
   { "images",            NULL              },
   { "context-guard",     NULL              },
   { "policy-reminder",   NULL              },
+  { "now",               "$NOW"            },
+  { "recalled",          "$SENDER"         },
   { "situation",         NULL              },
   { "direct-address",    "$SENDER"         },
   { "action-at-bot",     "$SENDER $EMOTE"  },

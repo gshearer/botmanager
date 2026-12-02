@@ -56,9 +56,10 @@ cmd_show_memstore(const cmd_ctx_t *ctx)
   cmd_reply(ctx, buf);
 
   snprintf(buf, sizeof(buf),
-      "  log_retention_days=%u half_life_days=%u min_conf=%.2f",
-      cfg.log_retention_days, cfg.fact_decay_half_life_days,
-      (double)cfg.min_fact_confidence);
+      "  log_retention_days=%u%s half_life_days=%u min_conf=%.2f",
+      cfg.log_retention_days,
+      cfg.log_retention_days == 0 ? " (keep forever)" : "",
+      cfg.fact_decay_half_life_days, (double)cfg.min_fact_confidence);
   cmd_reply(ctx, buf);
 
   snprintf(buf, sizeof(buf),

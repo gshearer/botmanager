@@ -6,6 +6,8 @@
 #include "when.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
 #define LOCAL "America/New_York"
 
@@ -149,10 +151,43 @@ static const struct
                    .tz = LOCAL }, "" },
 };
 
+// Against 2026-12-02 16:10 in LOCAL. The age is counted in calendar days
+// there, so 23:50 the night before is yesterday and not "16 hours".
+#define AGO_NOW ((time_t)1796245800)
+
+static const struct
+{
+  const char *name;
+  time_t      then;
+  const char *want;
+} ago_cases[] = {
+  { "same day",           AGO_NOW - 3600,          "earlier today" },
+  { "ahead of the clock", AGO_NOW + 60,            "earlier today" },
+  { "last night",         AGO_NOW - 58800,         "yesterday" },
+  { "days",               AGO_NOW - 3 * 86400,     "3 days ago (Nov 29)" },
+  { "weeks",              AGO_NOW - 14 * 86400,    "2 weeks ago (Nov 18)" },
+  { "months, over the clock change", AGO_NOW - 106 * 86400,
+                                                   "3 months ago (Aug 18)" },
+  { "another year",       AGO_NOW - 400 * 86400,   "13 months ago (Oct 28 2025)" },
+};
+
 int
 main(void)
 {
   char got[256];
+
+  setenv("TZ", LOCAL, 1);
+  tzset();
+
+  when_fmt_now(AGO_NOW, got, sizeof(got));
+  test_check_str("now", "local", "Wednesday, December 2, 2026, 4:10 PM EST",
+      got);
+
+  for(size_t i = 0; i < sizeof(ago_cases) / sizeof(ago_cases[0]); i++)
+  {
+    when_fmt_ago(ago_cases[i].then, AGO_NOW, got, sizeof(got));
+    test_check_str("ago", ago_cases[i].name, ago_cases[i].want, got);
+  }
 
   for(size_t i = 0; i < sizeof(parse_cases) / sizeof(parse_cases[0]); i++)
   {

@@ -23,6 +23,7 @@
 #              [[room-spoken]], chosen by the method, not by the bot
 #   $LINES     the reply's line budget, when the bot has one set
 #   $CHARS     the plain caption's character budget
+#   $NOW       the date and time where the daemon runs
 
 
 [[nick]]
@@ -55,6 +56,21 @@ published, or that it is undated and when it was found, and the block
 opens with today's date. An item is exactly as old as its date says, so
 never call something new, recent or "just" happened unless its date is
 within the last day or two, and treat an undated item as of unknown age.
+
+
+[[now]]
+It is now $NOW.
+
+
+# Heads the old chat lines retrieval found for this turn. Each is printed
+# as "- who, how long ago (date): what they said". The last sentence is
+# here because a dated line invites the model to quote the date back.
+[[recalled]]
+These are old lines from the chat log, not part of the current
+conversation. They were picked automatically because they resemble what
+$SENDER just said, or because they mention $SENDER. Some will have
+nothing to do with it: ignore those. Use one only if it helps, the way a
+person remembers something, and don't recite dates or mention a log.
 
 
 [[policy-reminder]]

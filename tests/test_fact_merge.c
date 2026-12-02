@@ -1,6 +1,7 @@
 // botmanager — MIT
-// Cases for the FACT-1 merge ladder: the statement MEM_MERGE_OBSERVE
-// sends, replayed against Postgres inside a rolled-back transaction.
+// Cases for the rules memory.h states as SQL — the FACT-1 merge ladder,
+// who may hear a recalled line, and log expiry — replayed against
+// Postgres inside a rolled-back transaction.
 // The ladder is memory.c's internal, and this replays it exactly as
 // memory.c sends it — so the suite opens the same door memory.c does
 // rather than widening the header's public surface for a test.
@@ -13,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 // The ladder is SQL — a CASE table Postgres evaluates, not C — so the
@@ -117,6 +119,51 @@ static const struct
     "Philadelphia", "user_stated", 1.00,
     "West Chester", "admin_seed", 0.60,
     "West Chester", "admin_seed", "0.60", false },
+};
+
+// One row per kind of place a line can have been said. `fresh` is in the
+// dialogue already when the reply is in #cabal.
+#define SCOPE_ROWS_SQL \
+    "INSERT INTO conversation_log (id, method, channel, ts) VALUES" \
+    " (1, 'irc', '#cabal', NOW() - INTERVAL '40 days')," \
+    " (2, 'irc', '', NOW() - INTERVAL '40 days')," \
+    " (3, 'reachy', 'voice', NOW() - INTERVAL '40 days')," \
+    " (4, 'unregistered', '#somewhere', NOW() - INTERVAL '40 days')," \
+    " (5, 'irc', '#cabal', NOW());\n"
+
+// A private line reaching a public room is the failure that matters, and
+// nothing at runtime would report it.
+static const struct
+{
+  const char *name;
+  const char *kinds;       // the public methods, as memory_rag.c lists them
+  const char *method;
+  const char *channel;
+  bool        shown;       // the dialogue covers the last hour
+  const char *want_recall;
+  const char *want_mention;
+} scope_cases[] = {
+  { "a channel sees only channels", ",'irc'", "irc", "#other", false,
+    "1,5", "1,5" },
+  { "what the dialogue shows is not recalled", ",'irc'", "irc", "#cabal", true,
+    "1", "1" },
+  { "a direct message adds direct messages", ",'irc'", "irc", "", false,
+    "1,2,5", "1,5" },
+  { "speech adds speech", ",'irc'", "reachy", "voice", false,
+    "1,3,5", "1,5" },
+  { "no public method, nothing public", "", "irc", "#cabal", false,
+    "1,5", "" },
+};
+
+// Days kept, and the ids left after the sweep's own statement.
+static const struct
+{
+  const char *name;
+  unsigned    days;
+  const char *want;
+} expire_cases[] = {
+  { "older rows go", 30, "5" },
+  { "younger rows stay", 41, "1,2,3,4,5" },
 };
 
 // Values are pasted into the shell command line, so each is held to a
@@ -296,6 +343,37 @@ script_build(char *buf, size_t cap)
           merge_cases[i].name);
   }
 
+  ok = ok && script_addf(buf, cap, &pos,
+      "CREATE TEMP TABLE conversation_log (id BIGINT, method VARCHAR(64),"
+      " channel VARCHAR(128), ts TIMESTAMPTZ);\n" SCOPE_ROWS_SQL);
+
+  for(size_t i = 0; ok && i < sizeof(scope_cases) / sizeof(scope_cases[0]); i++)
+  {
+    char shown[256] = "FALSE";
+
+    if(scope_cases[i].shown)
+      snprintf(shown, sizeof(shown), MEM_ROW_SHOWN_SQL, scope_cases[i].method,
+          scope_cases[i].channel, (int64_t)time(NULL) - 3600);
+
+    ok = script_addf(buf, cap, &pos,
+        "SELECT '%s|' || COALESCE(string_agg(x.id::text, ',' ORDER BY x.id)"
+        " FILTER (WHERE " MEM_SCOPE_RECALL_SQL "), '') || '|' ||"
+        " COALESCE(string_agg(x.id::text, ',' ORDER BY x.id)"
+        " FILTER (WHERE " MEM_SCOPE_MENTION_SQL "), '')"
+        " FROM conversation_log x;\n",
+        scope_cases[i].name, scope_cases[i].kinds, scope_cases[i].method,
+        scope_cases[i].channel, shown, scope_cases[i].kinds, shown);
+  }
+
+  for(size_t i = 0; ok && i < sizeof(expire_cases) / sizeof(expire_cases[0]);
+      i++)
+    ok = script_addf(buf, cap, &pos,
+        "DELETE FROM conversation_log;\n" SCOPE_ROWS_SQL
+        MEM_LOG_EXPIRE_SQL ";\n"
+        "SELECT '%s|' || string_agg(id::text, ',' ORDER BY id)"
+        " FROM conversation_log;\n",
+        expire_cases[i].days, expire_cases[i].name);
+
   return(ok && script_addf(buf, cap, &pos, "ROLLBACK;\n"));
 }
 
@@ -362,7 +440,10 @@ fixture_write(const char *sql)
 int
 main(void)
 {
-  const size_t ncases = sizeof(merge_cases) / sizeof(merge_cases[0]);
+  const size_t nmerge  = sizeof(merge_cases) / sizeof(merge_cases[0]);
+  const size_t nscope  = sizeof(scope_cases) / sizeof(scope_cases[0]);
+  const size_t nexpire = sizeof(expire_cases) / sizeof(expire_cases[0]);
+  const size_t ncases  = nmerge + nscope + nexpire;
   db_conf_t    conf;
   char         cmd[CONF_VAL_SZ * 6];
   char         run[sizeof(cmd) + sizeof(fixture_path) + 32];
@@ -418,7 +499,27 @@ main(void)
 
     nf = line_split(line, field, sizeof(field) / sizeof(field[0]));
 
-    if(nf != 5)
+    if(row >= nmerge && row < nmerge + nscope && nf == 3)
+    {
+      size_t i = row++ - nmerge;
+
+      test_check_str("recall scope", scope_cases[i].name,
+          scope_cases[i].want_recall, field[1]);
+      test_check_str("mention scope", scope_cases[i].name,
+          scope_cases[i].want_mention, field[2]);
+      continue;
+    }
+
+    if(row >= nmerge + nscope && nf == 2)
+    {
+      size_t i = row++ - nmerge - nscope;
+
+      test_check_str("log expiry", expire_cases[i].name,
+          expire_cases[i].want, field[1]);
+      continue;
+    }
+
+    if(row >= nmerge || nf != 5)
     {
       fprintf(stderr, "FAIL fact_merge: unreadable row \"%s\"\n", field[0]);
       pclose(p);

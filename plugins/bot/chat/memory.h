@@ -114,6 +114,7 @@ typedef struct
 #define MEM_MSG_CHANNEL_SZ  128
 #define MEM_MSG_TEXT_SZ     4096
 #define MEM_MSG_REFS_MAX    8
+#define MEM_TURN_SPEAKER_SZ 128      // dossier.display_label VARCHAR(128)
 
 typedef struct
 {
@@ -137,6 +138,9 @@ typedef struct
   // semantic-retrieval path. 0.0 on every other path (log writes, name-
   // mention fetches), where the field is meaningless.
   float           score;
+  // Who said it, set only on a retrieved row: the bot's name on its own
+  // reply, else the speaker's dossier label ("" when unresolved).
+  char            speaker[MEM_TURN_SPEAKER_SZ];
 } mem_msg_t;
 
 // Per-line truncation cap on each recent-own-replies excerpt spliced
@@ -163,7 +167,6 @@ typedef struct
 // The text cap is well under mem_msg_t's: an outbound line is bounded
 // by the wire budget the method enforces, and a history entry long
 // enough to overrun this adds nothing a reply needs.
-#define MEM_TURN_SPEAKER_SZ  128      // dossier.display_label VARCHAR(128)
 #define MEM_TURN_TEXT_SZ     1024
 
 typedef struct
@@ -313,14 +316,29 @@ typedef void (*memory_retrieve_cb_t)(const mem_fact_t *facts, size_t n_facts,
 bool memory_retrieve_ns(int ns_id, const char *query,
     uint32_t top_k, memory_retrieve_cb_t cb, void *user);
 
+// Where the reply will be heard, which decides what may be recalled into
+// it. A line from a public room may surface anywhere; a direct message,
+// or speech a microphone picked up, only to the person who said it and
+// only where they said it (method and channel both). A method nothing
+// has registered counts as private.
+typedef struct
+{
+  const char *method;        // method_inst_kind()
+  const char *channel;       // "" in a direct message
+  time_t      shown_since;   // lines in this very room from here on are
+                             // already in the prompt as dialogue; 0 = none
+} mem_venue_t;
+
+// `venue` is read before the call returns and not kept.
 bool memory_retrieve_dossier(int ns_id, int64_t dossier_id,
-    const char *query, uint32_t top_k, memory_retrieve_cb_t cb,
-    void *user);
+    const mem_venue_t *venue, const char *query, uint32_t top_k,
+    memory_retrieve_cb_t cb, void *user);
 
 // Decay + stats
 
 // Delete facts whose decayed confidence has dropped below
-// memory.min_fact_confidence. Rows with source='admin_seed' are skipped.
+// memory.min_fact_confidence (source='admin_seed' is skipped), and log
+// rows older than memory.log_retention_days unless that is 0.
 void memory_decay_sweep(void);
 
 void memory_get_stats(memory_stats_t *out);
@@ -372,7 +390,6 @@ bool memory_test_inject_embedding(int64_t id, const char *model,
 #include <pthread.h>
 
 // Defaults (applied before KV load).
-#define MEM_DEF_LOG_RETENTION_DAYS       30
 #define MEM_DEF_FACT_DECAY_HALF_LIFE     30
 #define MEM_DEF_MIN_FACT_CONFIDENCE_X100 60   // stored as float 0.60
 #define MEM_DEF_RAG_TOP_K                8
@@ -422,6 +439,34 @@ bool memory_test_inject_embedding(int64_t id, const char *model,
 // Buffer sizes used across helpers.
 #define MEM_SQL_SZ      4096
 #define MEM_ERR_SZ      256
+
+// What recall may read, as printf templates over conversation_log x, so
+// the rule tests/test_fact_merge.c replays is the one production sends.
+// PUBLIC takes a ",'kind'" list of the methods whose rooms are public; it
+// is appended to NULL so that no methods at all match nothing. SAME_ROOM
+// takes a method and a channel, db_escape'd, and SHOWN the epoch second
+// the dialogue starts at too. RECALL is for the speaker's own lines and
+// MENTION for other people's; each ends in a SHOWN, or FALSE.
+#define MEM_ROW_PUBLIC_SQL \
+    "(x.channel <> '' AND x.method IN (NULL%s))"
+
+#define MEM_ROW_SAME_ROOM_SQL \
+    "(x.method = '%s' AND x.channel = '%s')"
+
+#define MEM_ROW_SHOWN_SQL \
+    "(" MEM_ROW_SAME_ROOM_SQL " AND x.ts >= to_timestamp(%" PRId64 "))"
+
+#define MEM_SCOPE_RECALL_SQL \
+    "(" MEM_ROW_PUBLIC_SQL " OR " MEM_ROW_SAME_ROOM_SQL ") AND NOT %s"
+
+#define MEM_SCOPE_MENTION_SQL \
+    MEM_ROW_PUBLIC_SQL " AND NOT %s"
+
+// conversation_embeddings and chat_reception cascade from the log, so
+// this one statement is the whole of log retention. Argument: days.
+#define MEM_LOG_EXPIRE_SQL \
+    "DELETE FROM conversation_log" \
+    " WHERE ts < NOW() - make_interval(days => %u)"
 
 // MEM_MERGE_OBSERVE's decision table, as SQL. Every fragment references
 // COLUMNS only — never an interpolated value — so these are literals the
@@ -488,7 +533,7 @@ typedef struct
 {
   bool     enabled;
   bool     witness_embeds;
-  uint32_t log_retention_days;
+  uint32_t log_retention_days;          // 0 = keep forever
   uint32_t fact_decay_half_life_days;
   float    min_fact_confidence;
   uint32_t rag_top_k;

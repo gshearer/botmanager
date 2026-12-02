@@ -1,10 +1,12 @@
 // botmanager — MIT
-// The moment a person asks for, read off the head of what they typed.
+// The moment a person asks for, read off the head of what they typed, and
+// the words for one that has passed.
 
 #define WHEN_INTERNAL
 #include "when.h"
 
 #include <ctype.h>
+#include <inttypes.h>
 #include <unistd.h>
 
 // ---------- words ----------
@@ -801,6 +803,75 @@ when_fmt_minute(uint16_t minute, char *dst, size_t cap)
 
   snprintf(dst, cap, "%u:%02u %s", h12, (unsigned)(minute % 60),
       h < 12 ? "AM" : "PM");
+}
+
+void
+when_fmt_now(time_t now, char *dst, size_t cap)
+{
+  struct tm tm;
+  char      day[48];
+  char      clock[16];
+  char      zone[16];
+
+  localtime_r(&now, &tm);
+  strftime(day, sizeof(day), "%A, %B", &tm);
+  strftime(zone, sizeof(zone), "%Z", &tm);
+  when_fmt_minute((uint16_t)(tm.tm_hour * 60 + tm.tm_min), clock,
+      sizeof(clock));
+
+  snprintf(dst, cap, "%s %d, %d, %s %s", day, tm.tm_mday,
+      tm.tm_year + 1900, clock, zone);
+}
+
+// Days from 1970 to the calendar day `tm` falls on, whatever its zone.
+static int64_t
+when_day_number(const struct tm *tm)
+{
+  struct tm d = { .tm_year = tm->tm_year, .tm_mon = tm->tm_mon,
+                  .tm_mday = tm->tm_mday };
+
+  return((int64_t)timegm(&d) / 86400);
+}
+
+void
+when_fmt_ago(time_t then, time_t now, char *dst, size_t cap)
+{
+  struct tm   a;
+  struct tm   b;
+  char        date[24];
+  const char *unit;
+  int64_t     days;
+  int64_t     n;
+
+  localtime_r(&then, &a);
+  localtime_r(&now, &b);
+  days = when_day_number(&b) - when_day_number(&a);
+
+  if(days <= 0)
+  {
+    strlcpy(dst, "earlier today", cap);
+    return;
+  }
+
+  if(days == 1)
+  {
+    strlcpy(dst, "yesterday", cap);
+    return;
+  }
+
+  if(days < 14)       { n = days;       unit = "days";   }
+  else if(days < 60)  { n = days / 7;   unit = "weeks";  }
+  else if(days < 730) { n = days / 30;  unit = "months"; }
+  else                { n = days / 365; unit = "years";  }
+
+  strftime(date, sizeof(date), "%b", &a);
+
+  if(a.tm_year == b.tm_year)
+    snprintf(dst, cap, "%" PRId64 " %s ago (%s %d)", n, unit, date, a.tm_mday);
+
+  else
+    snprintf(dst, cap, "%" PRId64 " %s ago (%s %d %d)", n, unit, date,
+        a.tm_mday, a.tm_year + 1900);
 }
 
 // "day", "weekday", "Monday", "Monday and Thursday", "Monday,

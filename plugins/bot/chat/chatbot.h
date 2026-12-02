@@ -1141,6 +1141,10 @@ bool chatbot_floor_take(chatbot_floor_t *f, const char *channel, time_t now,
 // identical ones and eat the history a row at a time with nothing to see.
 #define CHATBOT_HISTORY_TRIM_WINDOW_SECS   120
 
+// Recalled rows one prompt can show: memory_retrieve_dossier() delivers at
+// most 32 mention rows and 64 recalled ones.
+#define CHATBOT_RECALLED_ROWS_MAX          96
+
 typedef struct
 {
   bool  is_own;
@@ -1380,6 +1384,7 @@ typedef struct
   // req_free. NULL / 0 when history is disabled or the room is new.
   chatbot_turn_t    *turns;
   size_t             n_turns;
+  time_t             turns_since;   // when the dialogue starts; 0 = none
 
   // CV-13 — Trigram-Jaccard percent (0..99) required to drop an
   // outgoing line as a near-repeat of any recent_replies entry. The

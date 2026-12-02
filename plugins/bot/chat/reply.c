@@ -7,6 +7,7 @@
 #include "clam.h"
 #include "curl.h"
 #include "inference.h"
+#include "when.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -2994,9 +2995,8 @@ prompt_emit_knowledge(char *buf, size_t pos, size_t cap,
       ? (size_t)r->knowledge_max_chars
       : cap;
 
-  // Today, in the same UTC calendar the rows' dates are in: nothing
-  // else in the prompt says what day it is, and a date is only an age
-  // against one.
+  // Today, in the same UTC calendar the rows' dates are in. It says so
+  // because [[now]] is local time, and in the evening the two differ.
   {
     char      today[16] = "unknown";
     struct tm tm;
@@ -3006,7 +3006,7 @@ prompt_emit_knowledge(char *buf, size_t pos, size_t cap,
       (void)strftime(today, sizeof(today), "%Y-%m-%d", &tm);
 
     pos += snprintf(buf + pos, cap - pos,
-        "<<<KNOWLEDGE (corpora: %s; today is %s)>>>\n",
+        "<<<KNOWLEDGE (corpora: %s; today is %s UTC)>>>\n",
         r->knowledge_corpus, today);
   }
 
@@ -3184,98 +3184,6 @@ prompt_emit_nl_commands(char *buf, size_t pos, size_t cap,
   return pos + n;
 }
 
-// Emit the RECALLED block and trace what survived into it.
-//
-// ⚠ This is NOT the conversation, and it was labelled RECENT
-// CONVERSATION until 2026-09-06, which cost a session: the rows are
-// retrieval output — namespace-wide, ordered by cosine and by mention
-// rather than by time, with the bot's own replies filtered out — so a
-// line from another channel three weeks ago rendered under a heading
-// that told the model it had just been said. The dialogue is real
-// user/assistant turns now (see req_load_history); this block is what
-// was dredged up from outside that window, and the fence says so.
-//
-// The rows arrive already merged: name-mention rows fetched by plain SQL
-// and semantic-recall rows fetched by cosine are one undifferentiated
-// array by the time they get here, and the block renders them
-// identically on purpose — the model is told what was said, not how it
-// was found. `mem_msg_t.score` is the only thing that still tells the
-// two apart (non-zero == cosine), which is why the trace below is the
-// only place the distinction is observable at all. EMBED-TRUTH §8 —
-// whether any of this improves the reply — cannot be judged without it.
-static size_t
-prompt_emit_recalled(char *buf, size_t pos, size_t cap,
-    const chatbot_req_t *r, const mem_msg_t *msgs, size_t nm)
-{
-  size_t block_start;
-  size_t block_cap_bytes;
-  size_t n_emitted;
-  size_t n_recall;
-  char safe_msg[2048];
-
-  // Trace the empty case too, and before the early return. "Retrieval
-  // contributed nothing to this reply" is a result, not an absence of
-  // one — it is how EMBED-TRUTH-1 Part B tells an invalid A/B pair
-  // (both arms identical by construction) from a working one. A silent
-  // early return would make that indistinguishable from a broken trace.
-  if(nm == 0 || pos >= cap)
-  {
-    clam(CLAM_DEBUG, "rag",
-        "trace=block target=%s rows=0/%zu recall=0 mention=0 bytes=0 cap=%u",
-        r->reply_target, nm, r->memory_max_chars);
-
-    return pos;
-  }
-
-  block_start = pos;
-
-  // 0 means unbounded: the block is then capped only by the prompt
-  // buffer, which is the behaviour every reply had before this budget
-  // was enforced.
-  block_cap_bytes = r->memory_max_chars > 0
-      ? (size_t)r->memory_max_chars
-      : (size_t)-1;
-
-  pos += snprintf(buf + pos, cap - pos,
-      "<<<RECALLED FROM EARLIER CONVERSATIONS>>>\n");
-
-  n_emitted = 0;
-  n_recall  = 0;
-
-  for(size_t i = 0; i < nm && pos < cap; i++)
-  {
-    if(pos - block_start >= block_cap_bytes)
-      break;
-
-    sanitize_copy(safe_msg, sizeof(safe_msg), msgs[i].text);
-    pos += snprintf(buf + pos, cap - pos, "- %s\n", safe_msg);
-
-    n_emitted++;
-    if(msgs[i].score > 0.0f)
-      n_recall++;
-
-    // One line per row that actually reached the prompt. Rows the
-    // budget cut never appear, which is the point: this traces the
-    // prompt, not the retrieval.
-    clam(CLAM_DEBUG, "rag",
-        "trace=inject target=%s src=%s cos=%.3f id=%" PRId64 " text='%.120s'",
-        r->reply_target,
-        msgs[i].score > 0.0f ? "recall" : "mention",
-        (double)msgs[i].score, msgs[i].id, safe_msg);
-  }
-
-  if(pos < cap)
-    pos += snprintf(buf + pos, cap - pos, "<<<END RECALLED>>>\n\n");
-
-  clam(CLAM_DEBUG, "rag",
-      "trace=block target=%s rows=%zu/%zu recall=%zu mention=%zu"
-      " bytes=%zu cap=%u",
-      r->reply_target, n_emitted, nm, n_recall, n_emitted - n_recall,
-      pos - block_start, r->memory_max_chars);
-
-  return pos;
-}
-
 // Emit one base-prompt block, or `fallback` when the base file could not
 // be loaded. `sep` is what follows the body — a paragraph block wants a
 // blank line after it, a note before the user's turn wants one newline —
@@ -3297,6 +3205,137 @@ prompt_emit_base(char *buf, size_t pos, size_t cap, const chatbot_req_t *r,
     text = rendered;
 
   return(pos + (size_t)snprintf(buf + pos, cap - pos, "%s%s", text, sep));
+}
+
+// What time it is. Nothing else in the prompt says, and every "how long
+// ago" below is only a length against it. Last before the blocks that
+// change every turn, so a prefix cache keeps everything above it.
+static size_t
+prompt_emit_now(char *buf, size_t pos, size_t cap, const chatbot_req_t *r)
+{
+  char                     now[96];
+  char                     fb[sizeof(now) + 16];
+  const chatbot_base_tok_t toks[] = {
+    { "$NOW", now  },
+    { NULL,   NULL },
+  };
+
+  when_fmt_now(time(NULL), now, sizeof(now));
+  snprintf(fb, sizeof(fb), "It is now %s.", now);
+
+  return(prompt_emit_base(buf, pos, cap, r, "now", toks, fb, "\n\n"));
+}
+
+// Emit the RECALLED block and trace what survived into it.
+//
+// ⚠ This is NOT the conversation, and it was labelled RECENT
+// CONVERSATION until 2026-09-06, which cost a session: the rows are
+// retrieval output — namespace-wide, chosen by cosine and by mention
+// rather than by time, with the bot's own replies filtered out. The
+// dialogue is real user/assistant turns (see req_load_history) and
+// retrieval leaves its lines out, so nothing here is also there.
+//
+// Each row says who and how long ago, and [[recalled]] says how the rows
+// were picked: until 2026-12-02 they were bare text, so a stranger's
+// August line read like something the sender had just said. Name-mention
+// rows and cosine rows are still one list, oldest first — the speaker is
+// what tells them apart. `mem_msg_t.score` (non-zero == cosine) is for
+// the trace only.
+//
+// ⚠ The speaker is NOT written "<nick>", as a dialogue turn's is. Angle
+// brackets just below the COMMANDS block taught ds41 to write
+// "<remind 20m ...>" for "/remind 20m ...", which dispatches nothing.
+static size_t
+prompt_emit_recalled(char *buf, size_t pos, size_t cap,
+    const chatbot_req_t *r, const mem_msg_t *msgs, size_t nm)
+{
+  const mem_msg_t *keep[CHATBOT_RECALLED_ROWS_MAX];
+  size_t           block_start;
+  size_t           n_keep   = 0;
+  size_t           n_recall = 0;
+  size_t           spent    = 0;
+  time_t           now      = time(NULL);
+  char             safe_msg[2048];
+
+  // Trace the empty case too, and before the early return. "Retrieval
+  // contributed nothing to this reply" is a result, not an absence of
+  // one — it is how EMBED-TRUTH-1 Part B tells an invalid A/B pair
+  // (both arms identical by construction) from a working one. A silent
+  // early return would make that indistinguishable from a broken trace.
+  if(nm == 0 || pos >= cap)
+  {
+    clam(CLAM_DEBUG, "rag",
+        "trace=block target=%s rows=0/%zu recall=0 mention=0 bytes=0 cap=%u",
+        r->reply_target, nm, r->memory_max_chars);
+
+    return pos;
+  }
+
+  // The budget buys lines and not the prose around them. 0 means
+  // unbounded: the block is then capped only by the prompt buffer. Rows
+  // are taken in the order retrieval ranked them and shown by age.
+  for(size_t i = 0; i < nm && n_keep < CHATBOT_RECALLED_ROWS_MAX
+      && (r->memory_max_chars == 0 || spent < r->memory_max_chars); i++)
+  {
+    size_t at = n_keep++;
+
+    for(; at > 0 && keep[at - 1]->ts > msgs[i].ts; at--)
+      keep[at] = keep[at - 1];
+
+    keep[at] = &msgs[i];
+    spent   += strnlen(msgs[i].text, sizeof(safe_msg) - 1);
+  }
+
+  block_start = pos;
+  pos += snprintf(buf + pos, cap - pos, "<<<RECALLED FROM THE CHAT LOG>>>\n");
+
+  {
+    const chatbot_base_tok_t toks[] = {
+      { "$SENDER", r->sender },
+      { NULL,      NULL      },
+    };
+
+    pos = prompt_emit_base(buf, pos, cap, r, "recalled", toks,
+        "These are old lines from the chat log, not part of the current"
+        " conversation, picked automatically. Some will have nothing to do"
+        " with it: ignore those.", "\n");
+  }
+
+  for(size_t i = 0; i < n_keep && pos < cap; i++)
+  {
+    const mem_msg_t *m = keep[i];
+    char             ago[48];
+    char             who[MEM_TURN_SPEAKER_SZ];
+
+    when_fmt_ago(m->ts, now, ago, sizeof(ago));
+    sanitize_copy(who, sizeof(who), m->speaker);
+    sanitize_copy(safe_msg, sizeof(safe_msg), m->text);
+    pos += snprintf(buf + pos, cap - pos, "- %s, %s: %s\n",
+        who[0] != '\0' ? who : "someone", ago, safe_msg);
+
+    if(m->score > 0.0f)
+      n_recall++;
+
+    // One line per row that actually reached the prompt. Rows the
+    // budget cut never appear, which is the point: this traces the
+    // prompt, not the retrieval.
+    clam(CLAM_DEBUG, "rag",
+        "trace=inject target=%s src=%s cos=%.3f id=%" PRId64
+        " room=%s/%s text='%.120s'",
+        r->reply_target, m->score > 0.0f ? "recall" : "mention",
+        (double)m->score, m->id, m->method, m->channel, safe_msg);
+  }
+
+  if(pos < cap)
+    pos += snprintf(buf + pos, cap - pos, "<<<END RECALLED>>>\n\n");
+
+  clam(CLAM_DEBUG, "rag",
+      "trace=block target=%s rows=%zu/%zu recall=%zu mention=%zu"
+      " bytes=%zu cap=%u",
+      r->reply_target, n_keep, nm, n_recall, n_keep - n_recall,
+      pos - block_start, r->memory_max_chars);
+
+  return pos;
 }
 
 // What is happening TO this bot at this instant, asked of whatever
@@ -3632,6 +3671,7 @@ assemble_prompt(chatbot_req_t *r, const mem_fact_t *facts, size_t nf,
   pos = prompt_emit_nl_commands(buf, pos, work_cap, r);
 
   // 4. Conversation snippets, sanitized.
+  pos = prompt_emit_now(buf, pos, work_cap, r);
   pos = prompt_emit_recalled(buf, pos, work_cap, r, msgs, nm);
 
   // 4b. Knowledge chunks — external corpus RAG.
@@ -4143,6 +4183,8 @@ req_load_history(chatbot_req_t *r, const char *botname)
   n = memory_recent_turns(botname, method_inst_kind(r->method),
       r->channel, r->ns_id, max_age, rows, cap);
 
+  r->turns_since = n > 0 ? rows[0].ts : 0;
+
   floor_ts = time(NULL) - CHATBOT_HISTORY_TRIM_WINDOW_SECS;
 
   while(n > 0 && rows[n - 1].kind != MEM_MSG_EXCHANGE_OUT
@@ -4539,6 +4581,8 @@ chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
   // rest of the pipeline.
   top_k = 0;
   if(memory_retrieve_dossier((int)r->ns_id, r->dossier_id,
+        &(mem_venue_t){ .method = method_inst_kind(r->method),
+            .channel = r->channel, .shown_since = r->turns_since },
         r->text, top_k, retrieve_cb, r) != SUCCESS)
   {
     clam(CLAM_WARN, "chatbot",
@@ -4939,6 +4983,8 @@ chatbot_reply_submit_vision(chatbot_state_t *st, const method_msg_t *msg,
 
   top_k = 0;
   if(memory_retrieve_dossier((int)r->ns_id, r->dossier_id,
+        &(mem_venue_t){ .method = method_inst_kind(r->method),
+            .channel = r->channel, .shown_since = r->turns_since },
         r->text, top_k, retrieve_cb, r) != SUCCESS)
   {
     clam(CLAM_WARN, "chatbot",

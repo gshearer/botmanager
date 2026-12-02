@@ -205,9 +205,6 @@ memory_load_config(void)
   snprintf(c.embed_exclude_regex, sizeof(c.embed_exclude_regex), "%s",
       xr ? xr : "");
 
-  if(c.log_retention_days == 0)
-    c.log_retention_days = MEM_DEF_LOG_RETENTION_DAYS;
-
   if(c.fact_decay_half_life_days == 0)
     c.fact_decay_half_life_days = MEM_DEF_FACT_DECAY_HALF_LIFE;
 
@@ -239,6 +236,8 @@ memory_load_config(void)
   // way every knob above is: 0 is a meaningful value here, meaning
   // "disable the content filter", the same escape hatch
   // memory.recall_min_cosine uses. Clamping would remove it.
+  // log_retention_days is the same: 0 is "never delete", and it is also
+  // what a key that could not be read yields.
   // recall_top_k joined that family in EMBED-TRUTH-1: it used to clamp
   // to MEM_DEF_RECALL_TOP_K, which made the `recall_k > 0` arm of
   // memory_retrieve_dossier() unreachable and left no way to switch
@@ -280,8 +279,11 @@ memory_register_kv(void)
       " recall to return anything but noise. ⚠ It widens what the bot"
       " can recall about people who never spoke to it — a privacy"
       " posture, not just a tuning knob.");
-  kv_register("memory.log_retention_days", KV_UINT32, "30",
-      memory_kv_changed, NULL, "Days to retain conversation_log rows");
+  kv_register("memory.log_retention_days", KV_UINT32, "0",
+      memory_kv_changed, NULL,
+      "Days of conversation to keep. Older lines are deleted by the decay"
+      " sweep, with their recall vectors and reception scores, and cannot"
+      " be brought back. 0 keeps everything.");
   kv_register("memory.fact_decay_half_life_days", KV_UINT32, "30",
       memory_kv_changed, NULL, "Fact-confidence half-life in days");
   kv_register("memory.min_fact_confidence", KV_FLOAT, "0.6",
@@ -1501,6 +1503,30 @@ cleanup:
 
 // Decay sweep
 
+static void
+memory_log_expire(uint32_t days)
+{
+  db_result_t *res;
+  char         sql[256];
+
+  if(days == 0)
+    return;
+
+  snprintf(sql, sizeof(sql), MEM_LOG_EXPIRE_SQL, days);
+
+  res = db_result_alloc();
+
+  if(db_query(sql, res) != SUCCESS || !res->ok)
+    clam(CLAM_WARN, "memory", "log expiry: %s", res->error);
+
+  else if(res->rows_affected > 0)
+    clam(CLAM_INFO, "memory",
+        "log expiry removed %u line(s) older than %u day(s)",
+        res->rows_affected, days);
+
+  db_result_free(res);
+}
+
 void
 memory_decay_sweep(void)
 {
@@ -1542,6 +1568,8 @@ memory_decay_sweep(void)
   }
 
   db_result_free(res);
+
+  memory_log_expire(cfg.log_retention_days);
 
   memory_last_sweep = time(NULL);
   memory_stat_bump_sweeps();
@@ -1586,7 +1614,6 @@ memory_init(void)
 
   memset(&memory_cfg, 0, sizeof(memory_cfg));
   memory_cfg.enabled                    = true;
-  memory_cfg.log_retention_days         = MEM_DEF_LOG_RETENTION_DAYS;
   memory_cfg.fact_decay_half_life_days  = MEM_DEF_FACT_DECAY_HALF_LIFE;
   memory_cfg.min_fact_confidence        = 0.6f;
   memory_cfg.rag_top_k                  = MEM_DEF_RAG_TOP_K;
