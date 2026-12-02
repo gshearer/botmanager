@@ -89,7 +89,7 @@ atk_dot_speak(const atk_dot_due_t *d, const atk_tunables_t *t,
     atk_db_player_get(d->round_id, d->source, &src_row);
     atk_db_player_get(d->round_id, d->victim, &vic_row);
 
-    atk_bot_remember_death(method_inst_kind(inst), d->channel,
+    atk_bot_remember_death(method_inst_kind(inst), d->channel, d->host,
         src_row.bot, d->source_nick, vic_row.bot, d->victim_nick);
   }
 

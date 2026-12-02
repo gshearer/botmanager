@@ -171,6 +171,10 @@
 // and CHATBOT_SITUATION_SZ has to hold both.
 #define ATK_CHATTER_SHOW    8
 
+// How long after the last blow a fight is still going on, to a bot that
+// is only watching it.
+#define ATK_WATCH_IDLE_SECS 600
+
 // One un-expanded move, as a character sheet writes it. The arithmetic
 // that fixes this number, and that ATK_LINE_SZ above is sized from:
 //
@@ -543,6 +547,7 @@ typedef struct
   char           victim_nick[ATK_NICK_SZ];
   char           source [ATK_USER_SZ];
   char           source_nick[ATK_NICK_SZ];
+  char           host   [ATK_BOT_SZ];  // the bot whose pit this is
   // The class the source was dealt, joined off their round row: an
   // affliction ticks in the voice of whoever left it. Empty when that
   // combatant's row is gone, and the neutral lines answer instead.
@@ -1268,10 +1273,10 @@ bool atk_bot_account(const userns_t *ns, const char *botname,
 bool atk_commands_register(void);
 void atk_commands_unregister(void);
 
-// Tell whichever of the two combatants is a bot how the fight ended.
-// `slayer_bot` / `fallen_bot` are the `bot` marks off the two player
-// rows, empty for a person, and either or both may be empty — the call
-// is a no-op then, which is the common case.
+// Tell the bots that saw a fight end how it ended: each combatant that is
+// one, and `host_bot`, whose pit it is and who only watched. `slayer_bot`
+// / `fallen_bot` are the `bot` marks off the two player rows, empty for a
+// person. A host that fought is told once, as a combatant.
 //
 // ⚠ ONE call per DEATH, and nothing per turn: this writes to a mind's
 // conversation memory and its retrieval corpus (include/bot.h), and a
@@ -1279,7 +1284,7 @@ void atk_commands_unregister(void);
 // records nothing, exactly as the pit's own ledger does — `--end` takes
 // no slayer, no kill and no death either.
 void atk_bot_remember_death(const char *method_kind, const char *channel,
-    const char *slayer_bot, const char *slayer_nick,
+    const char *host_bot, const char *slayer_bot, const char *slayer_nick,
     const char *fallen_bot, const char *fallen_nick);
 
 // Is `nick` in the room this context names? A method that tracks no

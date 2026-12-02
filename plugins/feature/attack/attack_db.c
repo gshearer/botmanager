@@ -1952,7 +1952,7 @@ atk_db_dot_due(atk_dot_due_t *out, uint32_t cap)
       // tick this row was ever scheduled for. A row nobody serviced is
       // the only kind that can be here, and this is what tells the tick
       // path that waiting for its room is no longer worth anything.
-      " (NOW() > d.expires_at)"
+      " (NOW() > d.expires_at), r.bot"
       " FROM %s d JOIN %s r ON r.id = d.round_id"
       " LEFT JOIN %s p ON p.round_id = d.round_id AND p.username = d.source"
       " WHERE d.state = %d AND r.state = %d AND d.next_tick <= NOW()"
@@ -1995,6 +1995,8 @@ atk_db_dot_due(atk_dot_due_t *out, uint32_t cap)
 
       flag         = db_result_get(res, n, 17);
       out[n].stale = (flag != NULL && flag[0] == 't');
+
+      atk_col_str(out[n].host, sizeof(out[n].host), res, n, 18);
     }
   }
 

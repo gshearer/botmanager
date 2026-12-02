@@ -68,8 +68,11 @@
   " time\"}\n\n" \
   "Groans can be a success for a character meant to provoke them, and a" \
   " failure for one meant to help. Lines that are plainly about something" \
-  " else are not a reaction. If nobody reacted, reception is \"ignored\"" \
-  " and evidence is empty. Leave lesson empty when nothing needs to change."
+  " else are not a reaction. A line marked (what happened in the room) is" \
+  " an event, such as a game of theirs ending, and \"gg\" or talk of who" \
+  " won beside one is about that. If nobody reacted, reception is" \
+  " \"ignored\" and evidence is empty. Leave lesson empty when nothing" \
+  " needs to change."
 
 // What the judge said, past its one parse boundary. An empty string or
 // a score of -1 is something it did not say, or said unusably.

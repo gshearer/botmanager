@@ -905,7 +905,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
 
           if(atk_db_player_get(round.id, victim[i].user, &fell_row))
             atk_bot_remember_death(method_inst_kind(ctx->msg->inst),
-                ctx->msg->channel, src_bot, src_nick,
+                ctx->msg->channel, bot_inst_name(ctx->bot), src_bot, src_nick,
                 fell_row.bot, victim[i].nick);
         }
       }
@@ -1029,7 +1029,8 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
     // network is reconnecting, and the memory is written here rather
     // than in the room, so neither waits on the other.
     atk_bot_remember_death(method_inst_kind(ctx->msg->inst),
-        ctx->msg->channel, src_bot, src_nick, tgt_bot, nick);
+        ctx->msg->channel, bot_inst_name(ctx->bot), src_bot, src_nick,
+        tgt_bot, nick);
   }
 
   // Outside the lock, and it has to be: the mind is reached through an

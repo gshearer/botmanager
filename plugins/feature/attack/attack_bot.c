@@ -217,13 +217,15 @@ atk_bot_account(const userns_t *ns, const char *botname, char *out, size_t cap)
 }
 
 // ------------------------------------------------------------------ //
-// What a combatant remembers                                          //
+// What a bot remembers of a fight                                     //
 // ------------------------------------------------------------------ //
 
 // A bot that fought through a command has no record of having fought:
 // the pit answers over cmd_reply, which never reaches the bot's own
 // message path, so hedgehogg was killed in #cabal and then asked "gg"
-// about a match it had never heard of (board #86).
+// about a match it had never heard of (board #86). The bot running the
+// pit is as blind to a fight between two other people: the room's "gg"
+// and "rood" are then about nothing it can see (#cabal, 2026-12-02).
 //
 // Only the death is kept. It is the one thing about a brawl anybody
 // still knows an hour later, and it is what the pit's own ledger keeps
@@ -232,7 +234,7 @@ atk_bot_account(const userns_t *ns, const char *botname, char *out, size_t cap)
 // scoreboard does not have.
 void
 atk_bot_remember_death(const char *method_kind, const char *channel,
-    const char *slayer_bot, const char *slayer_nick,
+    const char *host_bot, const char *slayer_bot, const char *slayer_nick,
     const char *fallen_bot, const char *fallen_nick)
 {
   char line[ATK_LINE_SZ];
@@ -247,6 +249,15 @@ atk_bot_remember_death(const char *method_kind, const char *channel,
     bot_remember_event(slayer_bot, method_kind, channel, line);
   }
 
+  if(host_bot != NULL && host_bot[0] != '\0'
+      && (slayer_bot == NULL || strcasecmp(host_bot, slayer_bot) != 0)
+      && (fallen_bot == NULL || strcasecmp(host_bot, fallen_bot) != 0))
+  {
+    snprintf(line, sizeof(line), "%s killed %s in the duelling pit.",
+        slayer_nick, fallen_nick);
+    bot_remember_event(host_bot, method_kind, channel, line);
+  }
+
   // Both, when a bot kills a bot: each remembers its own half, and
   // neither is told about the other's.
   if(fallen_bot != NULL && fallen_bot[0] != '\0')
@@ -258,11 +269,37 @@ atk_bot_remember_death(const char *method_kind, const char *channel,
 }
 
 // ------------------------------------------------------------------ //
-// What a combatant knows while it is still standing                   //
+// What a bot knows while the fight is still on                        //
 // ------------------------------------------------------------------ //
 
 // Stable per-plugin address, like the KV cookie above.
 static const char atk_bot_situation_cookie;
+
+// Add what the room has actually SEEN happen to the standing sentence
+// already in `out`, so a bot can trade banter about the fight instead of
+// only reciting it (board #90). It comes second on purpose: the sentence
+// is what is true, this is only what was said about it, and a buffer that
+// runs short should shed the chatter first. Returns the whole length.
+static size_t
+atk_bot_situation_chatter(int64_t round_id, char *out, size_t out_sz)
+{
+  // Ask the BUFFER how much landed, never snprintf: it reports what it
+  // WANTED to write, and past a truncated sentence the chatter would be
+  // spliced beyond its own NUL where nothing ever reads it.
+  size_t pos = strnlen(out, out_sz);
+
+  if(pos + 1 >= out_sz)
+    return(pos);
+
+  // The newline goes down first and is taken back if the pit has nothing
+  // to say, so a quiet round is not one dangling separator.
+  out[pos] = '\n';
+
+  if(atk_chatter_recent(round_id, out + pos + 1, out_sz - pos - 1) == 0)
+    out[pos] = '\0';
+
+  return(strnlen(out, out_sz));
+}
 
 // The death is all a bot REMEMBERS (above), and that is right: a
 // blow-by-blow in a retrieval corpus drowns it. But a bot mid-brawl
@@ -275,9 +312,13 @@ static const char atk_bot_situation_cookie;
 // So the state is PULLED, once, at the moment a prompt is built, and
 // nothing is stored: what is true of a fight is true for minutes.
 //
-// ⚠ Three indexed queries, on the thread assembling the prompt. The
-// knob is asked first and answers for every bot in the tree that is not
-// in the pit, which is all of them nearly all of the time.
+// A bot only watching is told who is fighting and what the room has just
+// seen. It ran blind until 2026-12-02: Jaerchom's "rood", nine seconds
+// into a fight with pops, was answered as a complaint about headlines.
+//
+// ⚠ On the thread assembling the prompt, for every bot: one indexed query
+// when there is no fight in the room, which is nearly always, and at most
+// two more when there is.
 static size_t
 atk_bot_situation(const char *botname, const char *method_name,
     const char *channel, char *out, size_t out_sz, void *user)
@@ -292,7 +333,6 @@ atk_bot_situation(const char *botname, const char *method_name,
   char            ails[ATK_TALLY_SZ];
   size_t          n_others = 0;
   size_t          n_ails   = 0;
-  size_t          pos;
   uint32_t        shown;
   uint32_t        n_marks;
   uint32_t        self     = ATK_MAX_PLAYERS;
@@ -303,9 +343,6 @@ atk_bot_situation(const char *botname, const char *method_name,
   // whole namespace when the channel is empty — which would tell a bot
   // in a DM about a brawl it is not in.
   if(channel == NULL || channel[0] == '\0')
-    return(0);
-
-  if(!atk_bot_enabled(botname))
     return(0);
 
   inst = bot_find(botname);
@@ -331,8 +368,7 @@ atk_bot_situation(const char *botname, const char *method_name,
       || card.idle > (int64_t)tun.round_max_idle_secs)
     return(0);
 
-  shown   = atk_db_card_roster(card.id, rows, ATK_MAX_PLAYERS, NULL);
-  n_marks = atk_db_dot_marks(card.id, marks, ATK_MAX_PLAYERS);
+  shown = atk_db_card_roster(card.id, rows, ATK_MAX_PLAYERS, NULL);
 
   for(uint32_t i = 0; i < shown; i++)
     if(strcasecmp(rows[i].user, botname) == 0)
@@ -341,9 +377,10 @@ atk_bot_situation(const char *botname, const char *method_name,
       break;
     }
 
-  // On the card but not in it: the roster is the round's, and a bot may
-  // be watching a fight between two other people in its own channel.
-  if(self == ATK_MAX_PLAYERS)
+  // Not on the roster: it is watching. The idle ceiling is hours, which is
+  // right for someone who owes a blow and wrong for a bystander, to whom a
+  // fight nobody has touched for a while is not happening.
+  if(self == ATK_MAX_PLAYERS && card.idle > ATK_WATCH_IDLE_SECS)
     return(0);
 
   others[0] = '\0';
@@ -373,7 +410,19 @@ atk_bot_situation(const char *botname, const char *method_name,
     n_others += (size_t)wrote;
   }
 
+  if(self == ATK_MAX_PLAYERS)
+  {
+    snprintf(out, out_sz,
+        "You are watching a fight in %s right now (wave %d), and you are not"
+        " in it. Short remarks that name nobody, like gg, rood or ouch, are"
+        " the fighters talking to each other. Still standing: %s.",
+        channel, card.wave, (others[0] != '\0') ? others : "nobody");
+
+    return(atk_bot_situation_chatter(card.id, out, out_sz));
+  }
+
   ails[0] = '\0';
+  n_marks = atk_db_dot_marks(card.id, marks, ATK_MAX_PLAYERS);
 
   for(uint32_t i = 0; i < n_marks; i++)
   {
@@ -415,32 +464,7 @@ atk_bot_situation(const char *botname, const char *method_name,
       rows[self].dmg_given, rows[self].dmg_taken,
       (others[0] != '\0') ? others : "nobody");
 
-  // Ask the BUFFER how much of that landed, never snprintf: it reports
-  // what it WANTED to write, and past a truncated sentence the chatter
-  // would be spliced beyond its own NUL where nothing ever reads it.
-  // The same discipline bot_situation_collect applies to this function.
-  pos = strnlen(out, out_sz);
-
-  // Then what the room has actually SEEN happen, so a combatant can
-  // trade banter about the fight instead of only reciting its own sheet
-  // (board #90). It comes after the standing sentence on purpose: that
-  // sentence is what is true, this is only what was said about it, and
-  // a buffer that runs short should shed the chatter first.
-  //
-  // The newline goes down first and is taken back if the pit has
-  // nothing to say, so a quiet round is not one dangling separator.
-  if(pos + 1 < out_sz)
-  {
-    out[pos] = '\n';
-
-    if(atk_chatter_recent(card.id, out + pos + 1, out_sz - pos - 1) == 0)
-      out[pos] = '\0';
-
-    else
-      pos = strnlen(out, out_sz);
-  }
-
-  return(pos);
+  return(atk_bot_situation_chatter(card.id, out, out_sz));
 }
 
 void

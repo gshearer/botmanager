@@ -174,7 +174,11 @@ reception_turn_load(reception_sweep_t *sw)
   {
     const char *cell   = db_result_get(res, i, 5);
     int64_t     kind   = db_result_get_i64(res, i, 1, 0);
+    int64_t     who    = db_result_get_i64(res, i, 2, 0);
     bool        is_bot = (kind == MEM_MSG_EXCHANGE_OUT);
+    // Nobody said it: bot_remember_event() filed what happened here, a
+    // pit death say. The judge should read it and it is not a reaction.
+    bool        event  = (kind == MEM_MSG_WITNESS && who == 0);
     bool        judged = db_result_get_i64(res, i, 0, 0) == turn->anchor_id;
     char        label[128];
     char        text[RECEPTION_LINE_SZ];
@@ -188,6 +192,9 @@ reception_turn_load(reception_sweep_t *sw)
     // The dossier on a bot's own row is who it was talking to.
     if(is_bot)
       strlcpy(label, sw->bot_name, sizeof(label));
+
+    else if(event)
+      strlcpy(label, "(what happened in the room)", sizeof(label));
 
     else
       db_result_copy(label, sizeof(label), res, i, 3);
@@ -208,10 +215,9 @@ reception_turn_load(reception_sweep_t *sw)
     {
       snprintf(line, sizeof(line), "%s: %s\n", label, text);
 
-      if(past)
-        reception_count(turn, db_result_get_i64(res, i, 2, 0),
-            db_result_get_i64(res, i, 4, 0), kind == MEM_MSG_EXCHANGE_IN,
-            people);
+      if(past && !event)
+        reception_count(turn, who, db_result_get_i64(res, i, 4, 0),
+            kind == MEM_MSG_EXCHANGE_IN, people);
     }
 
     strlcat(turn->transcript, line, sizeof(turn->transcript));
