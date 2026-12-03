@@ -33,21 +33,6 @@ reception_query(const char *what, const char *sql, const char *const *params,
   return(FAIL);
 }
 
-// One line of somebody's text as a transcript or a card can carry it:
-// no control bytes (a color marker is one), no line breaks, bounded.
-static void
-reception_flatten(const char *src, int cols, char *dst, size_t cap)
-{
-  char *flat = mem_strdup("chat", "reception_line", src);
-
-  for(unsigned char *p = (unsigned char *)flat; *p != '\0'; p++)
-    if(*p < 0x20 || *p == 0x7f)
-      *p = ' ';
-
-  display_fit(flat, cols, dst, cap, "…");
-  mem_free(flat);
-}
-
 // ---------- the turn ----------
 
 // The oldest turn nobody has recorded yet. The table is its own ledger,
@@ -199,7 +184,7 @@ reception_turn_load(reception_sweep_t *sw)
     else
       db_result_copy(label, sizeof(label), res, i, 3);
 
-    reception_flatten(cell != NULL ? cell : "",
+    chatbot_flatten_line(cell != NULL ? cell : "",
         judged ? RECEPTION_TURN_COLS : RECEPTION_LINE_COLS,
         text, sizeof(text));
 
@@ -257,7 +242,7 @@ reception_text(struct json_object *obj, const char *key, char *dst,
 
   if(json_object_object_get_ex(obj, key, &v)
       && json_object_is_type(v, json_type_string))
-    reception_flatten(json_object_get_string(v), RECEPTION_LINE_COLS,
+    chatbot_flatten_line(json_object_get_string(v), RECEPTION_LINE_COLS,
         dst, cap);
 }
 
@@ -773,7 +758,7 @@ reception_show_examples(const cmd_ctx_t *ctx, const char *const params[3],
           continue;
 
         // 13 columns of indent and caption, one for the ellipsis.
-        reception_flatten(cell, DISPLAY_COLS - 14, text, sizeof(text));
+        chatbot_flatten_line(cell, DISPLAY_COLS - 14, text, sizeof(text));
         snprintf(line, sizeof(line), "    " CLR_GRAY "%-7s" CLR_RESET "  %s",
             captions[f], text);
         cmd_reply(ctx, line);

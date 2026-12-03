@@ -300,6 +300,30 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
   { "behavior.soul.reception.max_per_sweep", KV_UINT32, "6",
     "Most turns one sweep records, judged one at a time. 0 idles the"
     " chore.", NULL },
+  { "behavior.soul.channel_dossier.enabled", KV_BOOL, "false",
+    "Channel dossier: once a week, have a model read what was said in each"
+    " channel this bot sits in and keep the namespace's list of slang,"
+    " running jokes, rituals and shared history for it. Collecting only —"
+    " behavior.channel_dossier.in_prompt is what shows a bot the list."
+    " Read it with 'show bot <name> channel <channel>'.", NULL },
+  { "behavior.soul.channel_dossier.interval_secs", KV_UINT32, "3600",
+    "Seconds between looks for a finished week nobody has read (min 5).",
+    NULL },
+  { "behavior.soul.channel_dossier.model", KV_STR, "",
+    "Chat model that reads the channel. Empty = the bot's chat_model.",
+    NULL },
+  { "behavior.soul.channel_dossier.reasoning_effort", KV_STR, "",
+    "Reasoning effort for one reading (none|minimal|low|medium|high|xhigh|"
+    "max). Empty = the model's service default.", NULL },
+  { "behavior.soul.channel_dossier.max_tokens", KV_UINT32, "0",
+    "max_tokens for one reading, thinking included. 0 = the model's"
+    " service default (llm.service.<name>.max_tokens).", NULL },
+  { "behavior.soul.channel_dossier.max_per_sweep", KV_UINT32, "1",
+    "Most weeks one sweep reads, one at a time. 0 idles the chore.", NULL },
+  { "behavior.channel_dossier.in_prompt", KV_BOOL, "false",
+    "Tell this bot what the namespace has learned about the channel when it"
+    " answers or reacts to somebody there. Needs no collecting of its own:"
+    " any bot in the namespace may have built the list.", NULL },
   // --- behavior.soul.budget.* / .quiet.* — the voice governor (CARE-3)
   // One gate for every chore: how often the bot may speak unprompted,
   // and when it must not. Weather used to carry its own hourly cap and
@@ -3075,6 +3099,7 @@ chatbot_plugin_start(void)
   soul_voice_ensure_schema();
   chatbot_pricewatch_ensure_schema();
   chatbot_reception_ensure_schema();
+  chatbot_channel_dossier_ensure_schema();
   // Identity scoring is plugin-local and protocol-agnostic: protocol
   // plugins emit the four-field identity tuple on method_msg_t and
   // identity.c scores it uniformly. No registry, no cross-plugin

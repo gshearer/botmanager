@@ -79,6 +79,10 @@
 // the claim in the DB is what decides who gets delivered.
 #define SOUL_PRESENCE_MAX             16
 
+// A channel is read a week at a time, so this only decides how long a
+// finished week waits and how fast a first run works through the log.
+#define SOUL_CHANDOSS_INTERVAL_DEFAULT_SECS 3600
+
 // A chore is one autonomous duty, run from the tick when its gates
 // pass. kv_suffix names a per-chore knob family under
 // bot.<n>.behavior.soul.<suffix>.* (NULL = no knobs of its own);
@@ -114,6 +118,8 @@ static bool soul_chore_pricewatch(soul_sched_t *, uint32_t,
     chatbot_state_t *, bot_inst_t *);
 static bool soul_chore_reception(soul_sched_t *, uint32_t,
     chatbot_state_t *, bot_inst_t *);
+static bool soul_chore_channel_dossier(soul_sched_t *, uint32_t,
+    chatbot_state_t *, bot_inst_t *);
 
 static const soul_chore_t soul_chores[] = {
   { "deferred",   NULL,         0,                              soul_chore_deferred   },
@@ -123,6 +129,7 @@ static const soul_chore_t soul_chores[] = {
   { SOUL_CHORE_FOLLOWUPS,  SOUL_CHORE_FOLLOWUPS,  SOUL_FUP_INTERVAL_DEFAULT_SECS, soul_chore_followups  },
   { SOUL_CHORE_PRICEWATCH, SOUL_CHORE_PRICEWATCH, SOUL_PW_INTERVAL_DEFAULT_SECS,  soul_chore_pricewatch },
   { "reception",  "reception",  SOUL_RECEPTION_INTERVAL_DEFAULT_SECS, soul_chore_reception },
+  { "channel_dossier", "channel_dossier", SOUL_CHANDOSS_INTERVAL_DEFAULT_SECS, soul_chore_channel_dossier },
 };
 
 #define SOUL_CHORE_COUNT (sizeof(soul_chores) / sizeof(soul_chores[0]))
@@ -1560,6 +1567,15 @@ soul_chore_reception(soul_sched_t *s, uint32_t chore, chatbot_state_t *st,
   (void)bot;
 
   return(chatbot_reception_run(s, chore, st, s->bot_name, s->ns_id));
+}
+
+static bool
+soul_chore_channel_dossier(soul_sched_t *s, uint32_t chore,
+    chatbot_state_t *st, bot_inst_t *bot)
+{
+  (void)bot;
+
+  return(chatbot_channel_dossier_run(s, chore, st, s->bot_name, s->ns_id));
 }
 
 // ---------- the tick ----------

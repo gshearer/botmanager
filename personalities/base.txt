@@ -24,6 +24,7 @@
 #   $LINES     the reply's line budget, when the bot has one set
 #   $CHARS     the plain caption's character budget
 #   $NOW       the date and time where the daemon runs
+#   $CHANNEL   the channel the bot is in
 
 
 [[nick]]
@@ -56,6 +57,16 @@ published, or that it is undated and when it was found, and the block
 opens with today's date. An item is exactly as old as its date says, so
 never call something new, recent or "just" happened unless its date is
 within the last day or two, and treat an undated item as of unknown age.
+
+
+# Heads the channel's dossier, when the bot is allowed it: one "- " line
+# per thing a newcomer would misread the room without. The second half is
+# what keeps a bot from showing off the slang it was just taught.
+[[channel-dossier]]
+You picked these up by being in $CHANNEL. They are here so you understand
+what people mean, not as things to say: never explain them, never mention
+having a list, and don't use the room's slang more than the people around
+you do.
 
 
 [[now]]

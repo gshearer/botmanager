@@ -1214,6 +1214,7 @@ typedef struct
   char           *personality_body;    // mem_alloc'd
   char           *contract_body;       // mem_alloc'd; chatbot_contract_read
   chatbot_base_t *base;                // chatbot_base_load; NULL = compiled defaults
+  char           *channel_lines;       // mem_alloc'd; the channel's dossier, or NULL
   char           *system_prompt;       // mem_alloc'd, assembled
 
   // Knowledge binding: semicolon-separated corpus list from
@@ -1700,6 +1701,35 @@ bool chatbot_reception_run(soul_sched_t *sched, uint32_t chore,
 
 // Register /show bot <name> reception. Called from chatbot_cmds_register.
 bool chatbot_reception_register(void);
+
+// ---- channel_dossier.c — what a newcomer would misread a room without ----
+
+// Idempotent DDL for chat_channel_notes, chat_channel_evidence and
+// chat_channel_reads. Called from chatbot_plugin_start after
+// memory_ensure_schema (the conversation_log FK target must exist).
+void chatbot_channel_dossier_ensure_schema(void);
+
+// One sweep: have the model read each finished week of a channel nobody
+// in the namespace has read yet. Speaks nothing. Returns true when a
+// reading is airborne — the chore's latch then belongs to the completion
+// path. Blocking (sync db_query) — runs on the tick's worker thread only.
+bool chatbot_channel_dossier_run(soul_sched_t *sched, uint32_t chore,
+    chatbot_state_t *st, const char *bot_name, uint32_t ns_id);
+
+// The entries strong enough to tell a bot, one "- " line each, or NULL
+// when there are none. The caller frees. Blocking (sync db_query).
+char *chatbot_channel_dossier_lines(uint32_t ns_id, const char *method,
+    const char *channel);
+
+// Register /show bot <name> channel and /dossier channel. Called from
+// chatbot_cmds_register, which runs after dossier_register_commands has
+// made the parent verb.
+bool chatbot_channel_dossier_register(void);
+
+// One line of somebody's text as a transcript or a card can carry it:
+// no control bytes (a color marker is one), no line breaks, and at most
+// `cols` columns.
+void chatbot_flatten_line(const char *src, int cols, char *dst, size_t cap);
 
 // ---- remember.c — the conversation-speed fact write path (FACT-3) ----
 

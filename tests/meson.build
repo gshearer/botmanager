@@ -162,6 +162,18 @@ test_baseprompt = executable('test_baseprompt',
   dependencies : core_deps,
 )
 
+# The channel dossier's parse boundary: a model's answer in, checked
+# changes out.
+test_channel_answer = executable('test_channel_answer',
+  'test_channel_answer.c',
+  '../plugins/bot/chat/channel_answer.c',
+  include_directories : [include_directories('.'), inc_include,
+                         inference_include,
+                         include_directories('../plugins/bot/chat')],
+  link_with : [test_harness, libcore],
+  dependencies : core_deps,
+)
+
 # whenmoon's barrier for a deferred task that re-arms itself. A drain
 # that returns while a body is still inside the plugin is a dlclose over
 # live code and says nothing at the time — OBS-43 crashed a reload
@@ -660,6 +672,7 @@ test('cooldown', test_cooldown)
 test('when', test_when)
 test('hold', test_hold)
 test('baseprompt', test_baseprompt)
+test('channel_answer', test_channel_answer)
 test('warm_chain', test_warm_chain)
 test('fact_merge', test_fact_merge)
 test('knowledge_rank', test_knowledge_rank)

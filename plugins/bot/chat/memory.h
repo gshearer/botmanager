@@ -329,6 +329,16 @@ typedef struct
                              // already in the prompt as dialogue; 0 = none
 } mem_venue_t;
 
+// A line anybody may hear again: said in a channel, over a method that is
+// not speech. `x` is conversation_log, and the argument the list of
+// public kinds from memory_public_kinds().
+#define MEM_ROW_PUBLIC_SQL \
+    "(x.channel <> '' AND x.method IN (NULL%s))"
+
+#define MEM_PUBLIC_KINDS_SZ 1024
+
+void memory_public_kinds(char list[MEM_PUBLIC_KINDS_SZ]);
+
 // `venue` is read before the call returns and not kept.
 bool memory_retrieve_dossier(int ns_id, int64_t dossier_id,
     const mem_venue_t *venue, const char *query, uint32_t top_k,
@@ -447,9 +457,6 @@ bool memory_test_inject_embedding(int64_t id, const char *model,
 // takes a method and a channel, db_escape'd, and SHOWN the epoch second
 // the dialogue starts at too. RECALL is for the speaker's own lines and
 // MENTION for other people's; each ends in a SHOWN, or FALSE.
-#define MEM_ROW_PUBLIC_SQL \
-    "(x.channel <> '' AND x.method IN (NULL%s))"
-
 #define MEM_ROW_SAME_ROOM_SQL \
     "(x.method = '%s' AND x.channel = '%s')"
 
@@ -462,8 +469,9 @@ bool memory_test_inject_embedding(int64_t id, const char *model,
 #define MEM_SCOPE_MENTION_SQL \
     MEM_ROW_PUBLIC_SQL " AND NOT %s"
 
-// conversation_embeddings and chat_reception cascade from the log, so
-// this one statement is the whole of log retention. Argument: days.
+// conversation_embeddings, chat_reception and chat_channel_evidence
+// cascade from the log, so this one statement is the whole of log
+// retention. Argument: days.
 #define MEM_LOG_EXPIRE_SQL \
     "DELETE FROM conversation_log" \
     " WHERE ts < NOW() - make_interval(days => %u)"

@@ -461,16 +461,13 @@ extract_botname_cb(const char *name, const char *method_kinds,
     }
 }
 
-// True when `alias` names a loaded bot — its configured name, the nick
-// it is wearing right now, or one of its `bot.<n>.aka` short names.
-//
 // Scope is every loaded bot, not just the sweep's namespace. Bots from
 // different namespaces share IRC channels, so a transcript carries
 // "<otherbot>:" address prefixes a namespace filter would miss, and no
 // human's informal nickname is ever a running bot's — the wider set
 // rejects nothing it should have kept.
-static bool
-extract_alias_is_bot_name(const char *alias)
+bool
+extract_is_bot_name(const char *alias)
 {
   extract_botname_scan_t s = { .alias = alias, .match = false };
 
@@ -509,7 +506,7 @@ extract_alias_validate(uint32_t ns_id, int64_t dossier_id,
   // onto. That is CHAT-ALIAS-1, observed live as dossier 3 gaining the
   // alias "lessclam" at confidence 0.8. Checked ahead of the query
   // because it needs no DB round trip.
-  if(extract_alias_is_bot_name(alias))
+  if(extract_is_bot_name(alias))
     return(false);
 
   // Walk every IRC signature in this namespace whose nickname matches.

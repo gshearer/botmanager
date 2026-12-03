@@ -1,13 +1,15 @@
 // botmanager — MIT
 // Cases for the rules memory.h states as SQL — the FACT-1 merge ladder,
-// who may hear a recalled line, and log expiry — replayed against
-// Postgres inside a rolled-back transaction.
+// who may hear a recalled line, and log expiry — and the two a channel's
+// dossier is built on, replayed against Postgres inside a rolled-back
+// transaction.
 // The ladder is memory.c's internal, and this replays it exactly as
 // memory.c sends it — so the suite opens the same door memory.c does
 // rather than widening the header's public surface for a test.
 #define MEMORY_INTERNAL
 #include "test.h"
 #include "memory.h"
+#include "channel_dossier.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -164,6 +166,47 @@ static const struct
 } expire_cases[] = {
   { "older rows go", 30, "5" },
   { "younger rows stay", 41, "1,2,3,4,5" },
+};
+
+// Weeks ago, speakers and lines are what an entry is judged on. Each is
+// backed by `people` speakers in each of `weeks` weeks, the newest
+// `quiet` weeks back; the list's newest evidence is always this week's.
+static const struct
+{
+  const char *name;
+  const char *kind;
+  int         state;
+  int         weeks;
+  int         people;
+  int         quiet;
+  bool        want_shown;
+} note_cases[] = {
+  { "seen enough, by enough",           "joke",    0, 5, 3, 0,  true  },
+  { "four weeks are too few",           "joke",    0, 4, 9, 0,  false },
+  { "two people are too few",           "joke",    0, 9, 2, 0,  false },
+  { "the room let it go",               "joke",    0, 5, 3, 9,  false },
+  { "history does not fade",            "history", 0, 5, 3, 9,  true  },
+  { "the operator pinned it unseen",    "joke",    1, 0, 0, 0,  true  },
+  { "the operator dropped it",          "joke",    2, 9, 9, 0,  false },
+};
+
+// One stretch of unread lines, `days` apart from `first` days before the
+// Monday just gone, and what the next reading takes. Two lines of it are
+// what no reading may take: one the bot said and one from a spoken room.
+static const struct
+{
+  const char *name;
+  int         lines;
+  double      first;        // days before this week began
+  double      step;         // days between lines
+  int         read_to;
+  const char *want;         // "channel|last id", or "" for none
+} slice_cases[] = {
+  { "a finished week, and no further",  120, 14, 0.1,   0,  "#room|70" },
+  { "from where the last one ended",    130, 14, 0.1,   70, "#room|130" },
+  { "this week is not over",            80,  0,  0.001, 0,  "" },
+  { "too quiet to be worth reading",    40,  14, 0.1,   0,  "" },
+  { "a quiet room saves its weeks up",  60,  21, 0.3,   0,  "#room|50" },
 };
 
 // Values are pasted into the shell command line, so each is held to a
@@ -374,6 +417,67 @@ script_build(char *buf, size_t cap)
         " FROM conversation_log;\n",
         expire_cases[i].days, expire_cases[i].name);
 
+  ok = ok && script_addf(buf, cap, &pos,
+      "DROP TABLE conversation_log;\n"
+      "CREATE TEMP TABLE conversation_log (id BIGINT, ns_id INT, bot_name TEXT,"
+      " method TEXT, channel TEXT, kind INT, dossier_id BIGINT,"
+      " ts TIMESTAMPTZ);\n"
+      "CREATE TEMP TABLE chat_channel_notes (id BIGINT, ns_id INT, method TEXT,"
+      " channel TEXT, kind TEXT, text TEXT, state INT);\n"
+      "CREATE TEMP TABLE chat_channel_evidence (note_id BIGINT,"
+      " line_id BIGINT);\n"
+      "CREATE TEMP TABLE chat_channel_reads (ns_id INT, method TEXT,"
+      " channel TEXT, read_to BIGINT, attempts INT);\n"
+      "PREPARE notes AS " CHANDOSS_NOTES_SQL ";\n");
+
+  // Line ids are note*10000 + week*100 + person. Note 99 is the list's
+  // newest evidence, which is what `quiet` is measured from.
+  for(size_t i = 0; ok && i < sizeof(note_cases) / sizeof(note_cases[0]); i++)
+    ok = script_addf(buf, cap, &pos,
+        "TRUNCATE conversation_log, chat_channel_notes,"
+        " chat_channel_evidence;\n"
+        "INSERT INTO chat_channel_notes VALUES"
+        " (1, 1, 'irc', '#room', '%s', 't', %d),"
+        " (99, 1, 'irc', '#room', 'joke', 'newest', 0),"
+        " (50, 1, 'irc', '#other', 'joke', 'elsewhere', 1);\n"
+        "INSERT INTO conversation_log (id, dossier_id, ts)"
+        " SELECT 10000 + w * 100 + p, p, NOW() - (w + %d) * INTERVAL '7 days'"
+        " FROM generate_series(0, %d - 1) w, generate_series(1, %d) p;\n"
+        "INSERT INTO conversation_log (id, dossier_id, ts)"
+        " VALUES (990000, 1, NOW());\n"
+        "INSERT INTO chat_channel_evidence SELECT id / 10000, id"
+        " FROM conversation_log;\n"
+        "CREATE TEMP TABLE got AS EXECUTE notes(1, 'irc', '#room');\n"
+        "SELECT '%s|' || STRING_AGG(id || '=' || shown, ',' ORDER BY id)"
+        " FROM got;\n"
+        "DROP TABLE got;\n",
+        note_cases[i].kind, note_cases[i].state, note_cases[i].quiet,
+        note_cases[i].weeks, note_cases[i].people, note_cases[i].name);
+
+  ok = ok && script_addf(buf, cap, &pos,
+      "PREPARE slice AS " CHANDOSS_SLICE_SQL(MEM_ROW_PUBLIC_SQL) ";\n",
+      ",'irc'");
+
+  for(size_t i = 0; ok && i < sizeof(slice_cases) / sizeof(slice_cases[0]);
+      i++)
+    ok = script_addf(buf, cap, &pos,
+        "TRUNCATE conversation_log, chat_channel_reads;\n"
+        "INSERT INTO conversation_log SELECT i, 1, 'b', 'irc', '#room', 0, 1,"
+        " DATE_TRUNC('week', NOW()) + ((i - 1) * %f - %f) * INTERVAL '1 day'"
+        " FROM generate_series(1, %d) i;\n"
+        "INSERT INTO conversation_log SELECT 1000 + i, 1, 'b', 'irc', '#own',"
+        " 2, 1, NOW() - INTERVAL '30 days' FROM generate_series(1, 99) i;\n"
+        "INSERT INTO conversation_log SELECT 2000 + i, 1, 'b', 'reachy',"
+        " 'voice', 0, 1, NOW() - INTERVAL '30 days'"
+        " FROM generate_series(1, 99) i;\n"
+        "INSERT INTO chat_channel_reads VALUES (1, 'irc', '#room', %d, 0);\n"
+        "CREATE TEMP TABLE got AS EXECUTE slice('b', 1);\n"
+        "SELECT '%s|' || COALESCE((SELECT channel || '|' || max FROM got),"
+        " '|');\n"
+        "DROP TABLE got;\n",
+        slice_cases[i].step, slice_cases[i].first, slice_cases[i].lines,
+        slice_cases[i].read_to, slice_cases[i].name);
+
   return(ok && script_addf(buf, cap, &pos, "ROLLBACK;\n"));
 }
 
@@ -443,7 +547,11 @@ main(void)
   const size_t nmerge  = sizeof(merge_cases) / sizeof(merge_cases[0]);
   const size_t nscope  = sizeof(scope_cases) / sizeof(scope_cases[0]);
   const size_t nexpire = sizeof(expire_cases) / sizeof(expire_cases[0]);
-  const size_t ncases  = nmerge + nscope + nexpire;
+  const size_t nnote   = sizeof(note_cases) / sizeof(note_cases[0]);
+  const size_t nslice  = sizeof(slice_cases) / sizeof(slice_cases[0]);
+  const size_t atnote  = nmerge + nscope + nexpire;
+  const size_t atslice = atnote + nnote;
+  const size_t ncases  = atslice + nslice;
   db_conf_t    conf;
   char         cmd[CONF_VAL_SZ * 6];
   char         run[sizeof(cmd) + sizeof(fixture_path) + 32];
@@ -510,7 +618,29 @@ main(void)
       continue;
     }
 
-    if(row >= nmerge + nscope && nf == 2)
+    if(row >= atslice && nf == 3)
+    {
+      size_t i = row++ - atslice;
+      char   got[64];
+
+      snprintf(got, sizeof(got), "%s%s%s", field[1],
+          field[1][0] != '\0' ? "|" : "", field[2]);
+      test_check_str("channel stretch", slice_cases[i].name,
+          slice_cases[i].want, got);
+      continue;
+    }
+
+    if(row >= atnote && row < atslice && nf == 2)
+    {
+      size_t i = row++ - atnote;
+
+      test_check_str("channel entry", note_cases[i].name,
+          note_cases[i].want_shown ? "1=true,99=false" : "1=false,99=false",
+          field[1]);
+      continue;
+    }
+
+    if(row >= nmerge + nscope && row < atnote && nf == 2)
     {
       size_t i = row++ - nmerge - nscope;
 

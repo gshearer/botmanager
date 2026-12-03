@@ -31,6 +31,7 @@ static const struct
   { "images",            NULL              },
   { "context-guard",     NULL              },
   { "policy-reminder",   NULL              },
+  { "channel-dossier",   "$CHANNEL"        },
   { "now",               "$NOW"            },
   { "recalled",          "$SENDER"         },
   { "situation",         NULL              },

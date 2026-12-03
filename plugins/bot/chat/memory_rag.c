@@ -44,8 +44,7 @@ typedef struct
 
 // mem_venue_t as SQL conditions over conversation_log x, built once per
 // retrieval because the recall scan runs after the caller has gone.
-#define MEMORY_SCOPE_KINDS_SZ 1024
-#define MEMORY_SCOPE_SZ       (MEMORY_SCOPE_KINDS_SZ + 4 * MEM_MSG_CHANNEL_SZ \
+#define MEMORY_SCOPE_SZ       (MEM_PUBLIC_KINDS_SZ + 4 * MEM_MSG_CHANNEL_SZ \
                                + 4 * MEM_MSG_METHOD_SZ + 256)
 
 typedef struct
@@ -79,9 +78,9 @@ memory_scope_kind_cb(const char *name, const char *kind,
   if((method_inst_caps(m) & METHOD_CAP_SPOKEN) == 0
       && (esc = db_escape(kind)) != NULL)
   {
-    int n = snprintf(list + used, MEMORY_SCOPE_KINDS_SZ - used, ",'%s'", esc);
+    int n = snprintf(list + used, MEM_PUBLIC_KINDS_SZ - used, ",'%s'", esc);
 
-    if(n < 0 || (size_t)n >= MEMORY_SCOPE_KINDS_SZ - used)
+    if(n < 0 || (size_t)n >= MEM_PUBLIC_KINDS_SZ - used)
       list[used] = '\0';
 
     mem_free(esc);
@@ -90,12 +89,19 @@ memory_scope_kind_cb(const char *name, const char *kind,
   method_release(m);
 }
 
+void
+memory_public_kinds(char list[MEM_PUBLIC_KINDS_SZ])
+{
+  list[0] = '\0';
+  method_iterate_instances(memory_scope_kind_cb, list);
+}
+
 // Every arm that cannot build a condition leaves "FALSE": recalling
 // nothing is the answer when the venue cannot be judged.
 static void
 memory_scope_build(const mem_venue_t *v, memory_scope_t *out)
 {
-  char  kinds[MEMORY_SCOPE_KINDS_SZ] = "";
+  char  kinds[MEM_PUBLIC_KINDS_SZ];
   char  shown[MEMORY_SCOPE_SZ];
   char *meth;
   char *chan;
@@ -112,7 +118,7 @@ memory_scope_build(const mem_venue_t *v, memory_scope_t *out)
 
   if(meth != NULL && chan != NULL)
   {
-    method_iterate_instances(memory_scope_kind_cb, kinds);
+    memory_public_kinds(kinds);
 
     strlcpy(shown, "FALSE", sizeof(shown));
 

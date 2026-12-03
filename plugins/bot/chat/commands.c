@@ -275,6 +275,9 @@ chatbot_cmds_register(void)
   if(chatbot_reception_register() != SUCCESS)
     goto fail_reception;
 
+  if(chatbot_channel_dossier_register() != SUCCESS)
+    goto fail_channel_dossier;
+
   if(chatbot_remember_register() != SUCCESS)
     goto fail_remember;
 
@@ -293,6 +296,7 @@ chatbot_cmds_register(void)
 fail_look:
 fail_optout:
 fail_remember:
+fail_channel_dossier:
 fail_reception:
 fail_pricewatch:
 fail_deferred:

@@ -49,6 +49,10 @@ void extract_register_config(void);
 
 // Sweep
 
+// True when `alias` names a loaded bot: its configured name, the nick it
+// is wearing right now, or one of its `bot.<n>.aka` short names.
+bool extract_is_bot_name(const char *alias);
+
 size_t extract_run_once(const char *bot_name, uint32_t ns_id);
 
 // Start / stop a periodic extraction sweep for a bot instance.
