@@ -3217,8 +3217,10 @@ llm_curl_done_cb(const curl_response_t *resp)
   }
 
   // Retry logic: only for failures, non-streaming (or streaming with no
-  // bytes delivered), and within max_retries.
+  // bytes delivered), and within max_retries. Never a cancelled request:
+  // somebody is waiting for it to come back, with a plugin to unload.
   if(!ok
+      && !resp->cancelled
       && req->attempt + 1 < llm_cfg.max_retries
       && llm_is_retryable(resp->status, resp->curl_code)
       && (!req->streaming || req->bytes_seen == 0)
