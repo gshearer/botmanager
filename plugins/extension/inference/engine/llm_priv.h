@@ -207,6 +207,33 @@ typedef struct
   uint32_t embed_submit_wait_ms;
 } llm_cfg_t;
 
+// The wire protocol a service speaks. Structural, so it is a column on
+// llm_services (LLM.md §Which tier a setting belongs to): the wrong one
+// fails every request. Stored as its llm_api_to_str() name.
+typedef enum
+{
+  LLM_API_OPENAI,      // /chat/completions, Authorization: Bearer
+  LLM_API_ANTHROPIC    // /messages, x-api-key + anthropic-version
+} llm_api_t;
+
+// The anthropic-version header this engine's Messages body is written
+// against. 2026-10-21 refuses temperature/top_p/top_k outright, which is
+// why the Anthropic params tail never sends a temperature.
+#define LLM_ANTH_VERSION        "2026-10-21"
+
+// The Messages API requires max_tokens on every request; this is what a
+// request that resolved to "no cap" (0) sends instead.
+#define LLM_ANTH_MAX_TOKENS     8192
+
+// Growable string builder for request bodies (llm.c). Shared with
+// llm_anthropic.c, which writes the Messages dialect into the same buffer.
+typedef struct
+{
+  char  *buf;
+  size_t len;
+  size_t cap;
+} llm_buf_t;
+
 // In-memory mirror of an llm_services row: one OpenAI-compatible provider,
 // keyed by name, carrying the base URL that the engine appends
 // /chat/completions, /models, /embeddings to. The API token lives in the
@@ -216,6 +243,7 @@ typedef struct llm_service
 {
   char        name[LLM_MODEL_NAME_SZ];
   char        base_url[LLM_ENDPOINT_SZ];
+  llm_api_t   api;
   struct llm_service *next;
 } llm_service_t;
 
@@ -228,6 +256,7 @@ typedef struct llm_model
   llm_kind_t  kind;
   char        service_name[LLM_MODEL_NAME_SZ];
   char        base_url[LLM_ENDPOINT_SZ];
+  llm_api_t   api;                       // the service's, cached like base_url
   char        model_id[LLM_MODEL_ID_SZ];
   uint32_t    embed_dim;
   uint32_t    max_context;
@@ -279,6 +308,7 @@ struct llm_request
   char                  endpoint_url[LLM_ENDPOINT_SZ];
   char                  model_id[LLM_MODEL_ID_SZ];
   char                  api_key_kv[LLM_KV_KEY_SZ];
+  llm_api_t             api;
   llm_kind_t            kind;
   uint32_t              embed_dim;
 
@@ -401,6 +431,45 @@ extern llm_cfg_t        llm_cfg;
 // Shared helpers between llm.c and llm_cmd.c.
 bool        llm_kind_from_str(const char *s, llm_kind_t *out);
 const char *llm_kind_to_str(llm_kind_t k);
+bool        llm_api_from_str(const char *s, llm_api_t *out);
+const char *llm_api_to_str(llm_api_t a);
+
+// The service's protocol by name (rdlocks the service list). FAIL if no
+// such service.
+bool        llm_service_api(const char *name, llm_api_t *out);
+
+// Attach the credential headers `api` expects. A NULL or empty key sends
+// no credential; an Anthropic request still gets its version header,
+// without which even /models answers 400.
+void        llm_auth_headers(curl_request_t *cr, llm_api_t api,
+                const char *key);
+
+// JSON body builder (llm.c).
+void        llm_buf_init(llm_buf_t *b, size_t init_cap);
+void        llm_buf_append(llm_buf_t *b, const char *s, size_t n);
+void        llm_buf_putc(llm_buf_t *b, char c);
+void        llm_buf_puts(llm_buf_t *b, const char *s);
+void        llm_buf_printf(llm_buf_t *b, const char *fmt, ...)
+                __attribute__((format(printf, 2, 3)));
+void        llm_json_str(llm_buf_t *b, const char *s);
+void        llm_assembled_append(llm_request_t *req, const char *s, size_t n);
+
+// The Anthropic Messages dialect (llm_anthropic.c). The prefix carries
+// model, system and messages, the tail max_tokens, effort and stream and
+// the closing brace: the same split llm_compose_body() relies on.
+bool        llm_anth_build_chat_prefix(llm_request_t *req,
+                const llm_message_t *msgs, size_t n_msgs);
+void        llm_anth_append_chat_params(llm_buf_t *b,
+                const llm_request_t *req, const char *effort);
+bool        llm_anth_parse_chat_response(llm_request_t *req,
+                const char *body, size_t len);
+
+// One streamed event. Copies any answer text into out (at most cap - 1
+// bytes, NUL-terminated) and returns its length, 0 for an event that
+// carries none; usage, stop reason and an in-stream error are recorded on
+// req.
+size_t      llm_anth_sse_text(llm_request_t *req, const char *data,
+                size_t len, char *out, size_t cap);
 void        llm_models_reload(void);
 void        llm_services_reload(void);
 

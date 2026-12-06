@@ -3,6 +3,7 @@ inference_include = include_directories('.')
 inference_sources = [
   'inference.c',
   'llm.c',
+  'llm_anthropic.c',
   'llm_cmd.c',
   'knowledge.c',
   'knowledge_rank.c',

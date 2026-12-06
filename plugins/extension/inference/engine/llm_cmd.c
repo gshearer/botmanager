@@ -648,7 +648,9 @@ llm_service_models_store(const char *service, struct json_object *root)
     if(e_mid == NULL)
       continue;
 
-    if(json_get_int64(item, "max_model_len", &max_len) && max_len > 0)
+    // vLLM says max_model_len; Anthropic says max_input_tokens.
+    if((json_get_int64(item, "max_model_len", &max_len) && max_len > 0)
+        || (json_get_int64(item, "max_input_tokens", &max_len) && max_len > 0))
       snprintf(sql, sizeof(sql),
           "INSERT INTO llm_service_models (service_name, model_id, "
           "max_model_len) VALUES ('%s', '%s', %" PRId64 ") "
@@ -767,13 +769,19 @@ llm_service_refresh(const char *name)
   char url[LLM_ENDPOINT_SZ + 16];
   char kvkey[LLM_KV_KEY_SZ];
   const char *apikey;
+  llm_api_t   api;
   if(name == NULL || name[0] == '\0')
     return(FAIL);
 
   if(llm_service_base_url(name, base, sizeof(base)) != SUCCESS)
     return(FAIL);
 
-  if(llm_build_url(base, "models", url, sizeof(url)) != SUCCESS)
+  if(llm_service_api(name, &api) != SUCCESS)
+    return(FAIL);
+
+  // Anthropic pages /models at 20 by default; one page of 1000 is all of it.
+  if(llm_build_url(base, api == LLM_API_ANTHROPIC ? "models?limit=1000"
+      : "models", url, sizeof(url)) != SUCCESS)
     return(FAIL);
 
   rctx = mem_alloc("llm", "refresh_ctx", sizeof(*rctx));
@@ -788,17 +796,11 @@ llm_service_refresh(const char *name)
     return(FAIL);
   }
 
-  // Bearer token only when configured — keyless providers probe fine
+  // A credential only when configured — keyless providers probe fine
   // without it, and an empty "Bearer " would break some gateways.
   snprintf(kvkey, sizeof(kvkey), "llm.service.%s.creds.apikey", name);
   apikey = kv_get_creds(kvkey);
-
-  if(apikey != NULL && apikey[0] != '\0')
-  {
-    char hdr[LLM_KV_KEY_SZ + 512];
-    snprintf(hdr, sizeof(hdr), "Authorization: Bearer %s", apikey);
-    curl_request_add_header(cr, hdr);
-  }
+  llm_auth_headers(cr, api, apikey);
 
   // curl_request_submit uses SUCCESS=false / FAIL=true and releases cr
   // internally on failure — but never frees user_data, so rctx is ours to
@@ -1132,6 +1134,7 @@ cmd_llm_add_service(const cmd_ctx_t *ctx)
 {
   const char  *name;
   const char  *base_url;
+  llm_api_t    api = LLM_API_OPENAI;
   char        *e_name;
   char        *e_url;
   db_result_t *res;
@@ -1139,12 +1142,19 @@ cmd_llm_add_service(const cmd_ctx_t *ctx)
   char         msg[512];
   if(ctx->parsed == NULL || ctx->parsed->argc < 2)
   {
-    cmd_reply(ctx, "usage: llm add service <name> <base_url>");
+    cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic]");
     return;
   }
 
   name     = ctx->parsed->argv[0];
   base_url = ctx->parsed->argv[1];
+
+  if(ctx->parsed->argc >= 3
+      && llm_api_from_str(ctx->parsed->argv[2], &api) != SUCCESS)
+  {
+    cmd_reply(ctx, "error: api must be openai or anthropic");
+    return;
+  }
 
   e_name = db_escape(name);
   e_url  = db_escape(base_url);
@@ -1162,8 +1172,8 @@ cmd_llm_add_service(const cmd_ctx_t *ctx)
   }
 
   snprintf(sql, sizeof(sql),
-      "INSERT INTO llm_services (name, base_url) VALUES ('%s', '%s')",
-      e_name, e_url);
+      "INSERT INTO llm_services (name, base_url, api) VALUES ('%s', '%s', '%s')",
+      e_name, e_url, llm_api_to_str(api));
   mem_free(e_name);
   mem_free(e_url);
 
@@ -1671,6 +1681,8 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
   const char  *name;
   const char  *field;
   const char  *base_url;
+  const char  *col = "base_url";
+  llm_api_t    api;
   char        *e_name;
   char        *e_url;
   db_result_t *res;
@@ -1679,7 +1691,7 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
 
   if(ctx->parsed == NULL || ctx->parsed->argc < 3)
   {
-    cmd_reply(ctx, "usage: llm set service <name> url <base_url>");
+    cmd_reply(ctx, "usage: llm set service <name> <url|api> <value>");
     return;
   }
 
@@ -1687,9 +1699,20 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
   field    = ctx->parsed->argv[1];
   base_url = ctx->parsed->argv[2];
 
-  if(strcasecmp(field, "url") != 0)
+  if(strcasecmp(field, "api") == 0)
   {
-    cmd_reply(ctx, "error: only 'url' is settable");
+    if(llm_api_from_str(base_url, &api) != SUCCESS)
+    {
+      cmd_reply(ctx, "error: api must be openai or anthropic");
+      return;
+    }
+
+    col = "api";
+  }
+
+  else if(strcasecmp(field, "url") != 0)
+  {
+    cmd_reply(ctx, "error: settable fields are url and api");
     return;
   }
 
@@ -1709,7 +1732,7 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
   }
 
   snprintf(sql, sizeof(sql),
-      "UPDATE llm_services SET base_url='%s' WHERE name='%s'", e_url, e_name);
+      "UPDATE llm_services SET %s='%s' WHERE name='%s'", col, e_url, e_name);
   mem_free(e_name);
   mem_free(e_url);
 
@@ -1755,7 +1778,12 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
   llm_services_reload();
   llm_models_reload();
 
-  snprintf(msg, sizeof(msg), "%s url = %s", name, base_url);
+  // The api, like the url, is cached on every model row — the same two
+  // reloads move it. A /models probe in the new protocol follows.
+  if(strcmp(col, "api") == 0)
+    llm_service_refresh(name);
+
+  snprintf(msg, sizeof(msg), "%s %s = %s", name, field, base_url);
   cmd_reply(ctx, msg);
 }
 
@@ -2174,7 +2202,7 @@ cmd_show_llm(const cmd_ctx_t *ctx)
 static void
 llm_service_line(const cmd_ctx_t *ctx, const char *name, const char *base,
     const char *refreshed, const char *cached, const char *defined,
-    const char *probe_http)
+    const char *probe_http, const char *api)
 {
   char        key[LLM_KV_KEY_SZ];
   const char *token;
@@ -2218,7 +2246,7 @@ llm_service_line(const cmd_ctx_t *ctx, const char *name, const char *base,
   snprintf(line, sizeof(line),
       CLR_BOLD "%s" CLR_RESET "  " CLR_GRAY "%s" CLR_RESET
       "  " CLR_CYAN "models=%s" CLR_RESET "  defined=%s  key=%s%s" CLR_RESET
-      "%s  " CLR_GRAY "refreshed=%s" CLR_RESET "%s",
+      "%s%s%s  " CLR_GRAY "refreshed=%s" CLR_RESET "%s",
       name,
       base ? base : "",
       cached ? cached : "0",
@@ -2226,6 +2254,8 @@ llm_service_line(const cmd_ctx_t *ctx, const char *name, const char *base,
       key_set ? CLR_GREEN : CLR_RED,
       key_set ? "set" : "unset",
       eff,
+      (api != NULL && strcmp(api, "openai") != 0) ? "  api=" : "",
+      (api != NULL && strcmp(api, "openai") != 0) ? api : "",
       (refreshed && refreshed[0]) ? refreshed : "never",
       note);
 
@@ -2318,7 +2348,7 @@ cmd_show_llm_service_summary(const cmd_ctx_t *ctx, const char *where_name)
       "(SELECT count(*) FROM llm_service_models c "
       "WHERE c.service_name=s.name), "
       "(SELECT count(*) FROM llm_models m WHERE m.service_name=s.name), "
-      "s.probe_http "
+      "s.probe_http, s.api "
       "FROM llm_services s%s ORDER BY s.name", where);
 
   res = db_result_alloc();
@@ -2330,7 +2360,8 @@ cmd_show_llm_service_summary(const cmd_ctx_t *ctx, const char *where_name)
       llm_service_line(ctx,
           db_result_get(res, r, 0), db_result_get(res, r, 1),
           db_result_get(res, r, 2), db_result_get(res, r, 3),
-          db_result_get(res, r, 4), db_result_get(res, r, 5));
+          db_result_get(res, r, 4), db_result_get(res, r, 5),
+          db_result_get(res, r, 6));
       shown++;
     }
   }
@@ -2380,6 +2411,7 @@ cmd_show_llm_service(const cmd_ctx_t *ctx)
 static const cmd_arg_desc_t ad_add_service[] = {
   { "name",     CMD_ARG_NONE, CMD_ARG_REQUIRED, LLM_MODEL_NAME_SZ - 1, NULL },
   { "base_url", CMD_ARG_NONE, CMD_ARG_REQUIRED, 0,                     NULL },
+  { "api",      CMD_ARG_NONE, CMD_ARG_OPTIONAL, 16,                    NULL },
 };
 
 static const cmd_arg_desc_t ad_add_model[] = {
@@ -2402,7 +2434,7 @@ static const cmd_arg_desc_t ad_set_model[] = {
 static const cmd_arg_desc_t ad_set_service[] = {
   { "name",     CMD_ARG_NONE, CMD_ARG_REQUIRED, LLM_MODEL_NAME_SZ - 1, NULL },
   { "field",    CMD_ARG_NONE, CMD_ARG_REQUIRED, 32,                    NULL },
-  { "base_url", CMD_ARG_NONE, CMD_ARG_REQUIRED, 0,                     NULL },
+  { "value",    CMD_ARG_NONE, CMD_ARG_REQUIRED, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_llm_service[] = {
@@ -2437,7 +2469,7 @@ cmd_llm_root(const cmd_ctx_t *ctx)
 static void
 cmd_llm_add_usage(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: llm add service <name> <base_url>");
+  cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic]");
   cmd_reply(ctx, "       llm add model <chat|embed|image|stt|tts> <name> <service> <model_id>");
 }
 
@@ -2453,6 +2485,7 @@ cmd_llm_set_usage(const cmd_ctx_t *ctx)
   cmd_reply(ctx, "usage: llm set model <name> max_context <tokens>");
   cmd_reply(ctx, "       llm set model <name> enabled <on|off>");
   cmd_reply(ctx, "       llm set service <name> url <base_url>");
+  cmd_reply(ctx, "       llm set service <name> api <openai|anthropic>");
 }
 
 static const cmd_decl_t llm_decl = {
@@ -2484,8 +2517,8 @@ static const cmd_decl_t llm_add_decl = {
 static const cmd_decl_t llm_add_service_decl = {
   .module      = "llm",
   .name        = "service",
-  .usage       = "llm add service <name> <base_url>",
-  .description = "Register an OpenAI-compatible provider (base URL)",
+  .usage       = "llm add service <name> <base_url> [openai|anthropic]",
+  .description = "Register a provider: base URL and wire protocol (openai default)",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -2561,8 +2594,8 @@ static const cmd_decl_t llm_set_model_decl = {
 static const cmd_decl_t llm_set_service_decl = {
   .module      = "llm",
   .name        = "service",
-  .usage       = "llm set service <name> url <base_url>",
-  .description = "Repoint a registered service at a new base URL",
+  .usage       = "llm set service <name> <url|api> <value>",
+  .description = "Repoint a service at a new base URL or wire protocol",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

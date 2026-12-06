@@ -150,16 +150,56 @@ llm_kind_to_str(llm_kind_t k)
   return("chat");
 }
 
+bool
+llm_api_from_str(const char *s, llm_api_t *out)
+{
+  if(strcmp(s, "openai") == 0)    { *out = LLM_API_OPENAI;    return(SUCCESS); }
+  if(strcmp(s, "anthropic") == 0) { *out = LLM_API_ANTHROPIC; return(SUCCESS); }
+  return(FAIL);
+}
+
+const char *
+llm_api_to_str(llm_api_t a)
+{
+  switch(a)
+  {
+    case LLM_API_OPENAI:    return("openai");
+    case LLM_API_ANTHROPIC: return("anthropic");
+  }
+
+  return("openai");
+}
+
+void
+llm_auth_headers(curl_request_t *cr, llm_api_t api, const char *key)
+{
+  char hdr[512];
+
+  switch(api)
+  {
+    case LLM_API_OPENAI:
+      if(key == NULL || key[0] == '\0')
+        return;
+
+      snprintf(hdr, sizeof(hdr), "Authorization: Bearer %s", key);
+      curl_request_add_header(cr, hdr);
+      return;
+
+    case LLM_API_ANTHROPIC:
+      curl_request_add_header(cr, "anthropic-version: " LLM_ANTH_VERSION);
+
+      if(key == NULL || key[0] == '\0')
+        return;
+
+      snprintf(hdr, sizeof(hdr), "x-api-key: %s", key);
+      curl_request_add_header(cr, hdr);
+      return;
+  }
+}
+
 // JSON writer: minimal growable string builder for request bodies
 
-typedef struct
-{
-  char  *buf;
-  size_t len;
-  size_t cap;
-} llm_buf_t;
-
-static void
+void
 llm_buf_init(llm_buf_t *b, size_t init_cap)
 {
   b->cap = init_cap > 0 ? init_cap : 256;
@@ -186,7 +226,7 @@ llm_buf_reserve(llm_buf_t *b, size_t extra)
   b->cap = newcap;
 }
 
-static void
+void
 llm_buf_append(llm_buf_t *b, const char *s, size_t n)
 {
   llm_buf_reserve(b, n);
@@ -195,19 +235,19 @@ llm_buf_append(llm_buf_t *b, const char *s, size_t n)
   b->buf[b->len] = '\0';
 }
 
-static void
+void
 llm_buf_putc(llm_buf_t *b, char c)
 {
   llm_buf_append(b, &c, 1);
 }
 
-static void
+void
 llm_buf_puts(llm_buf_t *b, const char *s)
 {
   llm_buf_append(b, s, strlen(s));
 }
 
-static void
+void
 llm_buf_printf(llm_buf_t *b, const char *fmt, ...)
 {
   char tmp[128];
@@ -236,7 +276,7 @@ llm_buf_printf(llm_buf_t *b, const char *fmt, ...)
 
 // Write a JSON string literal: "escaped(s)". Uses json_escape (core/json.c)
 // with a two-pass size/write into the growable llm_buf_t.
-static void
+void
 llm_json_str(llm_buf_t *b, const char *s)
 {
   size_t need;
@@ -515,7 +555,7 @@ llm_delivery_close(llm_delivery_t *d)
   pthread_mutex_unlock(&llm_active_mutex);
 }
 
-static void
+void
 llm_assembled_append(llm_request_t *req, const char *s, size_t n)
 {
   size_t needed = req->assembled_len + n + 1;
@@ -704,6 +744,30 @@ llm_service_base_url(const char *name, char *out, size_t out_sz)
 }
 
 bool
+llm_service_api(const char *name, llm_api_t *out)
+{
+  bool ok = FAIL;
+
+  if(name == NULL || out == NULL)
+    return(FAIL);
+
+  pthread_rwlock_rdlock(&llm_services_lock);
+
+  for(llm_service_t *s = llm_services_head; s != NULL; s = s->next)
+  {
+    if(strcmp(s->name, name) == 0)
+    {
+      *out = s->api;
+      ok   = SUCCESS;
+      break;
+    }
+  }
+
+  pthread_rwlock_unlock(&llm_services_lock);
+  return(ok);
+}
+
+bool
 llm_build_url(const char *base, const char *op, char *out, size_t out_sz)
 {
   size_t base_len;
@@ -736,7 +800,7 @@ llm_services_reload(void)
 
   res = db_result_alloc();
 
-  if(db_query("SELECT name, base_url FROM llm_services", res) != SUCCESS
+  if(db_query("SELECT name, base_url, api FROM llm_services", res) != SUCCESS
       || !res->ok)
   {
     if(res->error[0] != '\0')
@@ -751,14 +815,25 @@ llm_services_reload(void)
     llm_service_t s;
     const char   *name;
     const char   *base;
+    const char   *api;
     char          key[LLM_KV_KEY_SZ];
     memset(&s, 0, sizeof(s));
 
     name = db_result_get(res, r, 0);
     base = db_result_get(res, r, 1);
+    api  = db_result_get(res, r, 2);
 
     if(name == NULL || name[0] == '\0')
       continue;
+
+    // A protocol this binary does not know would put every request on the
+    // wrong wire. Leave the service out, by name, rather than guess.
+    if(api == NULL || llm_api_from_str(api, &s.api) != SUCCESS)
+    {
+      clam(CLAM_WARN, "llm", "service %s: unknown api '%s' — service ignored",
+          name, api != NULL ? api : "");
+      continue;
+    }
 
     snprintf(s.name, sizeof(s.name), "%s", name);
     snprintf(s.base_url, sizeof(s.base_url), "%s", base ? base : "");
@@ -842,7 +917,7 @@ llm_models_reload(void)
 
   if(db_query(
       "SELECT m.name, m.kind, m.service_name, s.base_url, m.model_id, "
-      "m.embed_dim, m.max_context, m.default_temp, m.enabled "
+      "m.embed_dim, m.max_context, m.default_temp, m.enabled, s.api "
       "FROM llm_models m JOIN llm_services s ON s.name = m.service_name",
       res) != SUCCESS || !res->ok)
   {
@@ -878,6 +953,11 @@ llm_models_reload(void)
     enabled = db_result_get(res, r, 8);
 
     if(name == NULL || kind == NULL)
+      continue;
+
+    // Same refusal as llm_services_reload(), which has already named it.
+    if(db_result_get(res, r, 9) == NULL
+        || llm_api_from_str(db_result_get(res, r, 9), &m.api) != SUCCESS)
       continue;
 
     snprintf(m.name, sizeof(m.name), "%s", name);
@@ -945,7 +1025,8 @@ llm_ensure_tables(void)
       " base_url   TEXT         NOT NULL,"
       " created    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
       " refreshed  TIMESTAMPTZ,"
-      " probe_http INTEGER"          // last /models probe HTTP status; NULL=never
+      " probe_http INTEGER,"         // last /models probe HTTP status; NULL=never
+      " api        VARCHAR(16)  NOT NULL DEFAULT 'openai'"  // llm_api_to_str()
       ")",
 
       "CREATE TABLE IF NOT EXISTS llm_service_models ("
@@ -1885,6 +1966,12 @@ llm_append_chat_params(llm_buf_t *b, const llm_request_t *req)
 {
   const char *wf;
 
+  if(req->api == LLM_API_ANTHROPIC)
+  {
+    llm_anth_append_chat_params(b, req, llm_effort_in_force(req));
+    return;
+  }
+
   if(req->params.temperature > 0.0f)
   {
     wf = llm_wire_field(req, "temperature");
@@ -2607,13 +2694,20 @@ llm_sse_event_cb(const char *data, size_t len, void *user)
   if(len == 6 && memcmp(data, "[DONE]", 6) == 0)
     return;
 
-  // Extract "delta":{"content":"..."} — look for "delta" first.
-  delta = util_memstr(data, len, "\"delta\"");
-  scan = delta != NULL ? delta : data;
-  scan_len = delta != NULL ? len - (size_t)(scan - data) : len;
-
   out = mem_alloc("llm", "delta", len + 1);
-  n = llm_extract_str(scan, scan_len, "\"content\"", out, len + 1);
+
+  if(req->api == LLM_API_ANTHROPIC)
+    n = (ssize_t)llm_anth_sse_text(req, data, len, out, len + 1);
+
+  else
+  {
+    // Extract "delta":{"content":"..."} — look for "delta" first.
+    delta = util_memstr(data, len, "\"delta\"");
+    scan = delta != NULL ? delta : data;
+    scan_len = delta != NULL ? len - (size_t)(scan - data) : len;
+
+    n = llm_extract_str(scan, scan_len, "\"content\"", out, len + 1);
+  }
 
   if(n > 0)
   {
@@ -2634,6 +2728,10 @@ llm_sse_event_cb(const char *data, size_t len, void *user)
   }
 
   mem_free(out);
+
+  // llm_anth_sse_text() has already read usage and the stop reason.
+  if(req->api == LLM_API_ANTHROPIC)
+    return;
 
   // Opportunistic: some servers include usage in the final frame.
   v = 0;
@@ -3095,7 +3193,9 @@ llm_curl_done_cb(const curl_response_t *resp)
       switch(req->type)
       {
         case LLM_REQ_CHAT:
-          ok = (llm_parse_chat_response(req, resp->body, resp->body_len)
+          ok = ((req->api == LLM_API_ANTHROPIC
+                ? llm_anth_parse_chat_response(req, resp->body, resp->body_len)
+                : llm_parse_chat_response(req, resp->body, resp->body_len))
                 == SUCCESS);
           break;
         case LLM_REQ_EMBED:
@@ -3122,7 +3222,8 @@ llm_curl_done_cb(const curl_response_t *resp)
       // Streaming path: content already accumulated. OK if any delta arrived.
       ok = req->bytes_seen > 0;
 
-      if(!ok)
+      // An in-stream error event has already said why (Anthropic).
+      if(!ok && req->errbuf[0] == '\0')
         snprintf(req->errbuf, sizeof(req->errbuf),
             "stream ended with no content");
     }
@@ -3171,6 +3272,7 @@ llm_curl_done_cb(const curl_response_t *resp)
   // for chat to requests that haven't streamed any bytes.
   if(!ok
       && (req->type == LLM_REQ_CHAT || req->type == LLM_REQ_IMAGE)
+      && req->api == LLM_API_OPENAI   // the parser reads OpenAI's phrasing
       && resp->status == 400
       && resp->curl_code == 0
       && (!req->streaming || req->bytes_seen == 0)
@@ -3277,18 +3379,9 @@ llm_issue_request(llm_request_t *req)
       req->req_body, req->req_body_len) != SUCCESS)
     goto fail;
 
-  // Authorization header (if api key KV name configured).
-  if(req->api_key_kv[0] != '\0')
-  {
-    const char *key = kv_get_creds(req->api_key_kv);
-
-    if(key != NULL && key[0] != '\0')
-    {
-      char hdr[512];
-      snprintf(hdr, sizeof(hdr), "Authorization: Bearer %s", key);
-      curl_request_add_header(cr, hdr);
-    }
-  }
+  // Credential headers, in the request's own protocol.
+  llm_auth_headers(cr, req->api, req->api_key_kv[0] != '\0'
+      ? kv_get_creds(req->api_key_kv) : NULL);
 
   // Per-service scheduling priority (DGX-14). Read fresh per request so an
   // operator can retune a shared endpoint without a restart. Sent only when
@@ -3440,7 +3533,10 @@ llm_chat_submit(const char *model_name,
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
-  if(llm_build_url(m.base_url, "chat/completions",
+  req->api = m.api;
+
+  if(llm_build_url(m.base_url,
+      m.api == LLM_API_ANTHROPIC ? "messages" : "chat/completions",
       req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build chat URL for %s (service %s)",
@@ -3476,7 +3572,9 @@ llm_chat_submit(const char *model_name,
   llm_clam_prompt_chat(model_name, &req->params,
       llm_effort_in_force(req), messages, n_messages);
 
-  if(llm_build_chat_prefix(req, messages, n_messages) != SUCCESS
+  if((m.api == LLM_API_ANTHROPIC
+        ? llm_anth_build_chat_prefix(req, messages, n_messages)
+        : llm_build_chat_prefix(req, messages, n_messages)) != SUCCESS
       || llm_compose_body(req) != SUCCESS)
   {
     llm_req_release(req);
