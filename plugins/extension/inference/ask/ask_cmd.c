@@ -54,19 +54,19 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // Effort is a membership test, never a ceiling: there is no order to
   // clamp along (q38nv takes 'xhigh' and refuses 'high'), so the lower
   // tiers narrow this list rather than lowering a number. Empty default =
-  // send nothing, which leaves llm.service.<name>.reasoning_effort in
-  // charge — the tuning every service already carries. A model on the
+  // send nothing, which leaves llm.model.<name>.reasoning_effort in
+  // charge — the tuning every model already carries. A model on the
   // ask.models list that does not accept the effort is skipped.
   { "plugin.ask.effort",       KV_STR, "",
     "Default reasoning_effort for !ask when no -e is given"
     " (none|minimal|low|medium|high|xhigh|max). Empty = send nothing and let"
-    " the service's own llm.service.<name>.reasoning_effort decide" },
+    " the model's own llm.model.<name>.reasoning_effort decide" },
   { "plugin.ask.effort_allow", KV_STR, "*",
     "Absolute allowlist of reasoning_effort values !ask may be asked for"
     " ('*' = any the model declares); the bot tier may only narrow this. A raised effort spends the operator's paid quota" },
   { "plugin.ask.max_tokens", KV_UINT32, "0",
     "Ceiling on max_tokens per !ask; the bot tier may only lower it. 0 ="
-    " no !ask cap: the service's llm.service.<n>.max_tokens applies, and"
+    " no !ask cap: the model's llm.model.<name>.max_tokens applies, and"
     " none there leaves it to the provider. Thinking spends from this, and"
     " max_lines is the flood guard, so leave it 0 unless a model runs away" },
   { "plugin.ask.max_lines",  KV_UINT32, "30",
@@ -214,7 +214,7 @@ ask_kv_bot_cb(const char *botname, void *user)
   snprintf(key, sizeof(key), "bot.%s.ask.effort", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
       "Per-bot !ask default reasoning_effort (empty inherits"
-      " plugin.ask.effort; empty everywhere = the service decides)");
+      " plugin.ask.effort; empty everywhere = the model's own default)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.effort_allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
@@ -1662,10 +1662,10 @@ show_ask_handler(const cmd_ctx_t *ctx)
     ask_card_text(ctx, "from", CLR_GRAY, scope.models.key);
 
   // ⛔ No value when nothing is set: printing one the plugin would not
-  // send is worse than printing none. The service's own
-  // llm.service.<name>.reasoning_effort decides in that case.
+  // send is worse than printing none. Each model's own
+  // llm.model.<name>.reasoning_effort decides in that case.
   if(scope.def_effort.value == NULL)
-    ask_card(ctx, "effort", CLR_GRAY "unset — the service decides" CLR_RESET);
+    ask_card(ctx, "effort", CLR_GRAY "unset — each model's own default" CLR_RESET);
 
   else
   {
@@ -1688,7 +1688,7 @@ show_ask_handler(const cmd_ctx_t *ctx)
     snprintf(value, sizeof(value), "%u tokens  ·  %u lines  ·  %u columns",
         scope.max_tokens, scope.max_lines, scope.max_cols);
   else
-    snprintf(value, sizeof(value), "service's tokens  ·  %u lines  ·  %u"
+    snprintf(value, sizeof(value), "model's default tokens  ·  %u lines  ·  %u"
         " columns", scope.max_lines, scope.max_cols);
 
   ask_card(ctx, "limits", value);
@@ -1817,7 +1817,7 @@ ask_q_row(const cmd_ctx_t *ctx, const ask_snap_t *s, bool running, time_t now)
   ask_q_cell(line, sizeof(line), cell, ASK_Q_MODEL, false);
 
   // An unset effort is not a missing reading: it means the request omits
-  // the field and the service's own reasoning_effort decides.
+  // the field and the model's own reasoning_effort decides.
   if(s->effort[0] != '\0')
     snprintf(cell, sizeof(cell), "%s", s->effort);
   else

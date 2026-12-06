@@ -23,7 +23,7 @@
 // every column after it out of line.
 
 #define LLM_SHOW_ROWS      64     // the registry is ~15; a cut is announced
-#define LLM_SHOW_LABEL     10     // "max tokens", the widest card label
+#define LLM_SHOW_LABEL     9      // "max reply", the widest card label
 #define LLM_SHOW_NUM       10     // "99,999,999" — a token column
 #define LLM_SHOW_LINE      1024
 
@@ -38,6 +38,8 @@ typedef struct
   uint32_t   max_context;
   float      temp;
   bool       enabled;
+  char       effort[24];    // llm.model.<name>.reasoning_effort, "" = unset
+  uint32_t   max_tokens;    // llm.model.<name>.max_tokens, 0 = unset
 } llm_show_model_t;
 
 typedef struct
@@ -103,6 +105,24 @@ llm_show_models_snapshot(llm_show_models_t *st)
   memset(st, 0, sizeof(*st));
   llm_model_iterate(llm_show_models_cb, st);
   qsort(st->rows, st->n, sizeof st->rows[0], llm_show_model_cmp);
+
+  // The per-model defaults are KVs, read here rather than in the walk
+  // callback: that runs under the registry lock, and a KV read is not
+  // ours to nest inside it. Only chat models carry the keys; every other
+  // kind reads NULL / 0.
+  for(uint32_t i = 0; i < st->n; i++)
+  {
+    llm_show_model_t *m = &st->rows[i];
+    char              key[LLM_KV_KEY_SZ];
+    const char       *v;
+
+    snprintf(key, sizeof(key), "llm.model.%s.reasoning_effort", m->name);
+    v = kv_get_str(key);
+    strlcpy(m->effort, v != NULL ? v : "", sizeof m->effort);
+
+    snprintf(key, sizeof(key), "llm.model.%s.max_tokens", m->name);
+    m->max_tokens = (uint32_t)kv_get_uint(key);
+  }
 }
 
 static const char *
@@ -562,7 +582,11 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
   int               w_name   = (int)strlen("model");
   int               w_svc    = (int)strlen("service");
   int               w_kind   = (int)strlen("kind");
+  int               w_eff    = (int)strlen("effort");
   uint32_t          shown    = 0;
+  const llm_show_model_t *first = NULL;
+  bool              col_eff  = false;
+  bool              col_cap  = false;
   char              left[128];
   char              right[48];
   char              line[LLM_SHOW_LINE];
@@ -599,7 +623,30 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
 
     if(k > w_kind)
       w_kind = k;
+
+    if((int)strlen(m->effort) > w_eff)
+      w_eff = (int)strlen(m->effort);
+
+    // A column whose value is the same on every row says nothing a row
+    // needs: it is dropped, as `kind` is under a filter.
+    if(first == NULL)
+      first = m;
+
+    else
+    {
+      if(strcmp(m->effort, first->effort) != 0)
+        col_eff = true;
+
+      if(m->max_tokens != first->max_tokens)
+        col_cap = true;
+    }
   }
+
+  // The defaults are chat settings: in a mixed table every other kind
+  // would carry a dash there, and the columns would cost the model id its
+  // width. They show on `models chat` and on each model's card.
+  if(!filtered || want != LLM_KIND_CHAT)
+    col_eff = col_cap = false;
 
   if(filtered)
     snprintf(left, sizeof(left), CLR_BOLD "llm" CLR_RESET "  ·  %s%s"
@@ -628,6 +675,15 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
   if(!filtered)
     llm_show_cell(line, sizeof(line), "kind", w_kind, false);
 
+  if(col_eff)
+    llm_show_cell(line, sizeof(line), "effort", w_eff, false);
+
+  if(col_cap)
+    llm_show_cell(line, sizeof(line), "max reply", 9, true);
+
+  if(col_cap)
+    display_cat(line, sizeof(line), "  ");
+
   display_cat(line, sizeof(line), "model id" CLR_RESET);
   cmd_reply_table_head(ctx, line);
 
@@ -655,6 +711,25 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
       llm_show_cell(line, sizeof(line), cell, w_kind, false);
     }
 
+    if(col_eff)
+    {
+      snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
+          m->effort[0] != '\0' ? CLR_WHITE : CLR_GRAY,
+          m->effort[0] != '\0' ? m->effort : "—");
+      llm_show_cell(line, sizeof(line), cell, w_eff, false);
+    }
+
+    if(col_cap)
+    {
+      if(m->max_tokens > 0)
+        llm_show_num(m->max_tokens, cell, sizeof cell);
+      else
+        strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
+
+      llm_show_cell(line, sizeof(line), cell, 9, true);
+      display_cat(line, sizeof(line), "  ");
+    }
+
     llm_show_tail(line, sizeof(line), m->model_id, CLR_GRAY);
     cmd_reply(ctx, line);
   }
@@ -679,11 +754,9 @@ llm_show_model_effort(const cmd_ctx_t *ctx, const llm_show_model_t *m)
   char        key[LLM_KV_KEY_SZ];
   char        set[128];
   char        val[LLM_SHOW_LINE];
-  const char *eff;
+  const char *eff = m->effort;
   const char *csv;
-
-  snprintf(key, sizeof(key), "llm.service.%s.reasoning_effort", m->service);
-  eff = kv_get_str(key);
+  llm_effort_t e;
 
   snprintf(key, sizeof(key), "llm.model.%s.efforts", m->name);
   csv = kv_get_str(key);
@@ -698,12 +771,19 @@ llm_show_model_effort(const cmd_ctx_t *ctx, const llm_show_model_t *m)
   }
 
   snprintf(val, sizeof(val), "%s%s" CLR_RESET "%s  ·  accepts %s%s" CLR_RESET,
-      eff != NULL && eff[0] != '\0' ? CLR_WHITE : CLR_GRAY,
-      eff != NULL && eff[0] != '\0' ? eff : "not sent",
-      eff != NULL && eff[0] != '\0' ? " (the service's default)" : "",
+      eff[0] != '\0' ? CLR_WHITE : CLR_GRAY,
+      eff[0] != '\0' ? eff : "not sent",
+      eff[0] != '\0' ? " (unless the caller sets one)" : "",
       csv != NULL && csv[0] != '\0' ? "" : CLR_GRAY,
       csv != NULL && csv[0] != '\0' ? set : "anything (undeclared)");
   llm_show_kv(ctx, "effort", val);
+
+  // The default is sent on every request that names none, so one the
+  // model refuses — or that is no effort at all — fails all of them.
+  if(eff[0] != '\0' && (llm_effort_from_str(eff, &e) != SUCCESS
+      || (csv != NULL && csv[0] != '\0' && !llm_effort_set_admits(csv, e))))
+    llm_show_kv(ctx, "", CLR_RED "✗ the default is not one this model"
+        " accepts: a request that relies on it is refused" CLR_RESET);
 
   // An empty set says nothing about `none`; a populated one that refuses
   // it means omitting the field gets the 200-with-empty-content answer.
@@ -808,18 +888,15 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
 
   if(m->kind == LLM_KIND_CHAT)
   {
-    char key[LLM_KV_KEY_SZ];
-
     llm_show_num(m->max_context, num, sizeof num);
     snprintf(val, sizeof(val), "%s tokens", num);
     llm_show_kv(ctx, "context", val);
 
-    snprintf(key, sizeof(key), "llm.service.%s.max_tokens", m->service);
-
-    if(kv_get_uint(key) > 0)
+    if(m->max_tokens > 0)
     {
-      llm_show_num(kv_get_uint(key), num, sizeof num);
-      snprintf(val, sizeof(val), "%s tokens (the service's default)", num);
+      llm_show_num(m->max_tokens, num, sizeof num);
+      snprintf(val, sizeof(val), "%s tokens (unless the caller sets one)",
+          num);
     }
 
     // The Messages API refuses a request without max_tokens, so the
@@ -956,18 +1033,6 @@ llm_show_probe_bad(long probe)
   return(probe == 0 || probe == 401 || probe == 403);
 }
 
-static const char *
-llm_show_svc_effort(const char *svc)
-{
-  char        key[LLM_KV_KEY_SZ];
-  const char *eff;
-
-  snprintf(key, sizeof(key), "llm.service.%s.reasoning_effort", svc);
-  eff = kv_get_str(key);
-
-  return(eff != NULL && eff[0] != '\0' ? eff : NULL);
-}
-
 static void
 llm_show_service_table(const cmd_ctx_t *ctx)
 {
@@ -1003,7 +1068,6 @@ llm_show_service_table(const cmd_ctx_t *ctx)
 
   strlcpy(line, "  " CLR_BOLD, sizeof line);
   llm_show_cell(line, sizeof(line), "service",    w_name,       false);
-  llm_show_cell(line, sizeof(line), "effort",     7,            false);
   llm_show_cell(line, sizeof(line), "offered",    7,            true);
   llm_show_cell(line, sizeof(line), "defined",    7,            true);
   llm_show_cell(line, sizeof(line), "tokens in",  LLM_SHOW_NUM, true);
@@ -1017,7 +1081,6 @@ llm_show_service_table(const cmd_ctx_t *ctx)
   for(uint32_t i = 0; i < sv.n; i++)
   {
     const llm_show_svc_t *s   = &sv.rows[i];
-    const char           *eff = llm_show_svc_effort(s->name);
     llm_model_stats_t     st;
     bool                  has = llm_service_stats(s->name, &st) == SUCCESS;
 
@@ -1027,10 +1090,6 @@ llm_show_service_table(const cmd_ctx_t *ctx)
 
     snprintf(cell, sizeof(cell), CLR_CYAN "%s" CLR_RESET, s->name);
     llm_show_cell(line, sizeof(line), cell, w_name, false);
-
-    snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
-        eff != NULL ? CLR_WHITE : CLR_GRAY, eff != NULL ? eff : "—");
-    llm_show_cell(line, sizeof(line), cell, 7, false);
 
     if(s->offered > 0)
       snprintf(cell, sizeof(cell), "%u", s->offered);
@@ -1078,7 +1137,6 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
   llm_model_stats_t s;
   llm_stats_t       g;
   const llm_show_svc_t *svc;
-  const char       *eff;
   const char       *token;
   char              key[LLM_KV_KEY_SZ];
   char              left[256];
@@ -1120,23 +1178,6 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
   token = kv_get_str(key);
   llm_show_kv(ctx, "api key", token != NULL && token[0] != '\0'
       ? CLR_GREEN "set" CLR_RESET : CLR_GRAY "not set" CLR_RESET);
-
-  eff = llm_show_svc_effort(svc->name);
-  llm_show_kv(ctx, "effort", eff != NULL ? eff
-      : CLR_GRAY "not sent — the provider decides" CLR_RESET);
-
-  snprintf(key, sizeof(key), "llm.service.%s.max_tokens", svc->name);
-
-  if(kv_get_uint(key) > 0)
-  {
-    llm_show_num(kv_get_uint(key), part, sizeof part);
-    snprintf(val, sizeof(val), "%s tokens", part);
-    llm_show_kv(ctx, "max tokens", val);
-  }
-
-  else
-    llm_show_kv(ctx, "max tokens", CLR_GRAY "the provider's default"
-        CLR_RESET);
 
   // Absent is 0 and means "no opinion"; only a set value is worth a line.
   snprintf(key, sizeof(key), "llm.service.%s.priority", svc->name);

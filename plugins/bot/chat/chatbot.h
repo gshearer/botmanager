@@ -723,7 +723,7 @@ bool chatbot_show_verbs_register(void);
 bool chatbot_mute_active(const char *botname);
 
 // A per-bot reasoning-effort KV (`suffix` under bot.<name>.), or UNSET when
-// it is empty, so the service's llm.service.<name>.reasoning_effort decides.
+// it is empty, so the model's llm.model.<name>.reasoning_effort decides.
 // A typo is named here rather than sent: the provider would answer it with
 // a 400 the caller reports as a bare failure.
 llm_effort_t chatbot_bot_effort(const char *botname, const char *suffix);
@@ -1309,7 +1309,7 @@ typedef struct
 
   // Reply-only reasoning effort, resolved from bot.<name>.reasoning_effort
   // at submit time. UNSET — the common case — leaves the service's own
-  // llm.service.<name>.reasoning_effort in charge. Deliberately absent
+  // llm.model.<name>.reasoning_effort in charge. Deliberately absent
   // from the extract, persona-flourish and digest paths: each is
   // background or one-line work on a small budget, where a raised effort
   // buys nothing and can eat the whole budget thinking.

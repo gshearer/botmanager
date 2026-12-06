@@ -59,7 +59,7 @@ typedef enum
 
 // Reasoning effort for a chat request — the OpenAI-compat `reasoning_effort`
 // field. UNSET is the neutral value at 0, so a zeroed llm_chat_params_t still
-// means "let the service's configured value decide", which is what every
+// means "let the model's configured value decide", which is what every
 // caller that has no opinion wants. NONE is NOT UNSET: it sends the string
 // "none", and on a thinking-only model that is a different request from
 // sending nothing (LLM.md §Thinking / reasoning models).
@@ -75,7 +75,7 @@ typedef enum
 // .so compiled against an older copy of this header still believes.
 typedef enum
 {
-  LLM_EFFORT_UNSET = 0,   // omit the field; the service KV decides
+  LLM_EFFORT_UNSET = 0,   // omit the field; the model KV decides
   LLM_EFFORT_NONE,        // send "none" — not the same as UNSET
   LLM_EFFORT_MINIMAL,
   LLM_EFFORT_LOW,
@@ -220,10 +220,10 @@ typedef struct
 typedef struct
 {
   float        temperature;    // 0 = model default
-  uint32_t     max_tokens;     // 0 = llm.service.<name>.max_tokens, then none sent
+  uint32_t     max_tokens;     // 0 = llm.model.<name>.max_tokens, then none sent
   uint32_t     timeout_secs;   // 0 = KV default (llm.timeout_secs)
   bool         stream;         // true -> chunk_cb is called per content delta
-  llm_effort_t effort;         // UNSET = the service's reasoning_effort decides
+  llm_effort_t effort;         // UNSET = llm.model.<name>.reasoning_effort decides
 } llm_chat_params_t;
 
 // Response delivered to the chat completion callback. Valid for the
@@ -809,8 +809,8 @@ llm_model_max_context(const char *name, uint32_t *out)
 }
 
 // The max_tokens a request to this model will carry: `requested` when it
-// is non-zero, otherwise the model's service default
-// (llm.service.<name>.max_tokens), otherwise 0 — no cap is sent. A caller
+// is non-zero, otherwise the model's default
+// (llm.model.<name>.max_tokens), otherwise 0 — no cap is sent. A caller
 // that sizes something against its reply budget asks here rather than
 // restating the fallback, so it agrees with what goes on the wire.
 static inline uint32_t

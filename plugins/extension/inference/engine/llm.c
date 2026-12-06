@@ -868,32 +868,6 @@ llm_services_reload(void)
     // are no longer per-service KVs: they are learned per (service, model_id)
     // and stored in llm_model_params. See LLM-DIALECT-1.
 
-    // Optional per-service 'reasoning_effort' knob (RSN-1). Thinking-first
-    // providers (e.g. Gemini) bill hidden reasoning against max_tokens; set
-    // this to 'none' so a terse !ask budget funds the answer, not the
-    // reasoning. Empty = omit the field (byte-identical request as before).
-    snprintf(key, sizeof(key), "llm.service.%s.reasoning_effort", s.name);
-
-    if(!kv_exists(key))
-      kv_register(key, KV_STR, "", NULL, NULL,
-          "Default OpenAI-compat 'reasoning_effort' for chat requests to"
-          " this service (none|minimal|low|medium|high|xhigh|max). A"
-          " consumer's own effort KV overrides it. Empty = omit the field."
-          " Thinking spends from max_tokens, so a thinking default needs"
-          " a cap that funds it.");
-
-    // Default reply cap for the same service. Every consumer (chat
-    // replies, !ask, fact extraction, the persona flourish, knowledge
-    // digests) carries its own max_tokens KV whose 0 means "defer here";
-    // this is the ceiling for any request that names none.
-    snprintf(key, sizeof(key), "llm.service.%s.max_tokens", s.name);
-
-    if(!kv_exists(key))
-      kv_register(key, KV_UINT32, "0", NULL, NULL,
-          "Default max_tokens for chat requests to this service, used when"
-          " the consumer sets none of its own. 0 = send no cap and let the"
-          " server decide. Thinking counts against it.");
-
     // Optional per-service 'priority' knob (DGX-14). vLLM under
     // --scheduling-policy priority orders its waiting queue by the
     // X-Vllm-Priority header, lower first, absent = 0. Set a negative value
@@ -995,10 +969,13 @@ llm_models_reload(void)
     m.enabled      = enabled && (enabled[0] == 't' || enabled[0] == 'T'
                                  || enabled[0] == '1');
 
-    // Per-model declared capability (LLM.md §Thinking / reasoning models).
-    // Chat only: it is a filter on a field no other kind sends. Registered
-    // here rather than at `llm add model` so a wipe-and-restore, a reload
-    // and a hand-written DB row all end up with the same slots.
+    // Per-model chat settings (LLM.md §Thinking / reasoning models): what
+    // the model accepts, and what it is sent when the consumer says
+    // nothing. Chat only: no other kind sends either field. Per MODEL, not
+    // per service — one service hosts models that want different defaults
+    // and accept different sets. Registered here rather than at `llm add
+    // model` so a wipe-and-restore, a reload and a hand-written DB row all
+    // end up with the same slots.
     if(m.kind == LLM_KIND_CHAT)
     {
       char mkey[LLM_KV_KEY_SZ];
@@ -1013,6 +990,25 @@ llm_models_reload(void)
             " shape as a real rejection. Empty means undeclared, which is"
             " NOT 'none allowed': an undeclared model accepts whatever the"
             " caller's own allowlist admits and lets the provider judge.");
+
+      snprintf(mkey, sizeof(mkey), "llm.model.%s.reasoning_effort", m.name);
+
+      if(!kv_exists(mkey))
+        kv_register(mkey, KV_STR, "", NULL, NULL,
+            "Reasoning effort sent to this model when the consumer sets"
+            " none of its own (none|minimal|low|medium|high|xhigh|max)."
+            " Empty = omit the field and let the provider decide. Thinking"
+            " spends from max_tokens, so a thinking default needs a cap"
+            " that funds it.");
+
+      snprintf(mkey, sizeof(mkey), "llm.model.%s.max_tokens", m.name);
+
+      if(!kv_exists(mkey))
+        kv_register(mkey, KV_UINT32, "0", NULL, NULL,
+            "max_tokens sent to this model when the consumer sets none of"
+            " its own. 0 = send no cap and let the server decide (the"
+            " Anthropic protocol, which requires one, sends 32768)."
+            " Thinking counts against it.");
     }
 
     llm_models_upsert(&m);
@@ -1475,7 +1471,7 @@ llm_clam_prompt_chat(const char *model_name,
       params->timeout_secs, (int)params->stream,
       effort != NULL ? effort : "(omitted)",
       params->effort == LLM_EFFORT_UNSET && effort != NULL
-          ? " (service)" : "");
+          ? " (model default)" : "");
 
   for(size_t i = 0; i < n_msgs; i++)
   {
@@ -1965,33 +1961,28 @@ llm_model_params_flush_staged(llm_request_t *req)
 
 // Request body assembly
 
-// The service's reasoning_effort, or NULL when unset. Read fresh per call by
-// design — an operator retunes a shared endpoint without a restart — and the
-// pointer is KV-interned, so holding it needs no copy (include/kv.h).
+// The model's default reasoning_effort, or NULL when unset. Read fresh per
+// call by design — an operator retunes a model without a restart — and the
+// pointer is KV-interned, so holding it needs no copy (include/kv.h). A
+// non-chat model has no such key and answers NULL.
 static const char *
-llm_service_effort(const char *service_name)
+llm_model_effort(const char *model_name)
 {
   char        key[LLM_KV_KEY_SZ];
   const char *val;
 
-  if(service_name == NULL || service_name[0] == '\0')
-    return(NULL);
-
-  snprintf(key, sizeof(key), "llm.service.%s.reasoning_effort", service_name);
+  snprintf(key, sizeof(key), "llm.model.%s.reasoning_effort", model_name);
   val = kv_get_str(key);
 
   return((val != NULL && val[0] != '\0') ? val : NULL);
 }
 
 static uint32_t
-llm_service_max_tokens(const char *service_name)
+llm_model_max_tokens(const char *model_name)
 {
-  char key[KV_KEY_SZ];
+  char key[LLM_KV_KEY_SZ];
 
-  if(service_name == NULL || service_name[0] == '\0')
-    return(0);
-
-  snprintf(key, sizeof(key), "llm.service.%s.max_tokens", service_name);
+  snprintf(key, sizeof(key), "llm.model.%s.max_tokens", model_name);
 
   return((uint32_t)kv_get_uint(key));
 }
@@ -1999,19 +1990,14 @@ llm_service_max_tokens(const char *service_name)
 uint32_t
 llm_max_tokens_in_force(const char *model, uint32_t requested)
 {
-  llm_model_t m;
-
-  if(requested != 0)
+  if(requested != 0 || model == NULL)
     return(requested);
 
-  if(model == NULL || llm_models_snapshot(model, &m) != SUCCESS)
-    return(0);
-
-  return(llm_service_max_tokens(m.service_name));
+  return(llm_model_max_tokens(model));
 }
 
 // The effort this request will actually send, or NULL to omit the field.
-// Precedence: the caller's explicit value, then the service KV, then
+// Precedence: the caller's explicit value, then the model's KV, then
 // nothing. An explicit value overrides the KV — it does not merge with it.
 static const char *
 llm_effort_in_force(const llm_request_t *req)
@@ -2019,7 +2005,7 @@ llm_effort_in_force(const llm_request_t *req)
   if(req->params.effort != LLM_EFFORT_UNSET)
     return(llm_effort_wire(req->params.effort));
 
-  return(llm_service_effort(req->service_name));
+  return(llm_model_effort(req->model_name));
 }
 
 // Emit the mutable chat-params tail (temperature / max_tokens / stream) and
@@ -2053,7 +2039,7 @@ llm_append_chat_params(llm_buf_t *b, const llm_request_t *req)
       llm_buf_printf(b, ",\"%s\":%u", wf, req->params.max_tokens);
   }
 
-  // Optional per-service reasoning_effort (RSN-1). Kept in the params tail so
+  // Optional reasoning_effort (RSN-1). Kept in the params tail so
   // a DIALECT-1 negotiation retry (which rebuilds only the tail) preserves it.
   {
     const char *reff = llm_effort_in_force(req);
@@ -2945,17 +2931,17 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
         " enough to be a sampler outcome. Nothing to tune; check the"
         " service is serving the weights you think it is"
       : "A thinking model with too small a budget spends it all"
-        " thinking; raise max_tokens or set the service's"
+        " thinking; raise max_tokens or change the model's"
         " reasoning_effort";
 
   clam(CLAM_WARN, "llm",
       "model %s (service %s) answered 200 with no content —"
       " reasoning_effort=%s finish_reason=%s completion_tokens=%u. %s"
-      " (llm.service.%s.reasoning_effort)",
+      " (llm.model.%s.reasoning_effort)",
       req->model_name, req->service_name,
       reff != NULL ? reff : "(omitted)",
       req->finish_reason[0] != '\0' ? req->finish_reason : "(none)",
-      req->completion_tokens, cause, req->service_name);
+      req->completion_tokens, cause, req->model_name);
 }
 
 // A 200 whose answer was CUT OFF: the provider stopped at the token
@@ -3652,7 +3638,7 @@ llm_chat_submit(const char *model_name,
   // Resolved here, once, so the body, the cut-off WARN and the prompt
   // log all report the cap that was actually sent.
   if(req->params.max_tokens == 0)
-    req->params.max_tokens = llm_service_max_tokens(m.service_name);
+    req->params.max_tokens = llm_model_max_tokens(model_name);
 
   llm_clam_prompt_chat(model_name, &req->params,
       llm_effort_in_force(req), messages, n_messages);

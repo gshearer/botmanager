@@ -129,11 +129,11 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Sampling temperature, stored as int * 100 (e.g. 70 = 0.70)", NULL },
   { "max_reply_tokens", KV_UINT32, "0",
     "Upper bound on reply length in tokens, thinking included. 0 = the"
-    " chat model's service default (llm.service.<name>.max_tokens).", NULL },
+    " chat model's default (llm.model.<name>.max_tokens).", NULL },
   { "reasoning_effort", KV_STR, "",
     "Reasoning effort for this bot's REPLIES (none|minimal|low|medium|"
-    "high|xhigh|max). Empty = the chat model's service default"
-    " (llm.service.<name>.reasoning_effort). Replies only: fact"
+    "high|xhigh|max). Empty = the chat model's default"
+    " (llm.model.<name>.reasoning_effort). Replies only: fact"
     " extraction, the persona flourish and the plain image caption each"
     " carry their own reasoning_effort KV.", NULL },
   { "corpus", KV_STR, "",
@@ -293,10 +293,10 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " and judge nothing.", NULL },
   { "behavior.soul.reception.reasoning_effort", KV_STR, "",
     "Reasoning effort for the judge (none|minimal|low|medium|high|xhigh|"
-    "max). Empty = the judge model's service default.", NULL },
+    "max). Empty = the judge model's default.", NULL },
   { "behavior.soul.reception.max_tokens", KV_UINT32, "0",
     "max_tokens for one verdict, thinking included. 0 = the judge model's"
-    " service default (llm.service.<name>.max_tokens).", NULL },
+    " default (llm.model.<name>.max_tokens).", NULL },
   { "behavior.soul.reception.max_per_sweep", KV_UINT32, "6",
     "Most turns one sweep records, judged one at a time. 0 idles the"
     " chore.", NULL },
@@ -314,10 +314,10 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     NULL },
   { "behavior.soul.channel_dossier.reasoning_effort", KV_STR, "",
     "Reasoning effort for one reading (none|minimal|low|medium|high|xhigh|"
-    "max). Empty = the model's service default.", NULL },
+    "max). Empty = the model's default.", NULL },
   { "behavior.soul.channel_dossier.max_tokens", KV_UINT32, "0",
     "max_tokens for one reading, thinking included. 0 = the model's"
-    " service default (llm.service.<name>.max_tokens).", NULL },
+    " default (llm.model.<name>.max_tokens).", NULL },
   { "behavior.soul.channel_dossier.max_per_sweep", KV_UINT32, "1",
     "Most weeks one sweep reads, one at a time. 0 idles the chore.", NULL },
   { "behavior.channel_dossier.in_prompt", KV_BOOL, "false",
@@ -477,17 +477,17 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Maximum conversation_log rows pulled per extraction sweep.", NULL },
   { "behavior.fact_extract.reasoning_effort", KV_STR, "",
     "Reasoning effort for fact extraction (none|minimal|low|medium|high|"
-    "xhigh|max). Empty = the chat model's service default.", NULL },
+    "xhigh|max). Empty = the chat model's default.", NULL },
   { "behavior.fact_extract.max_tokens", KV_UINT32, "0",
     "max_tokens for one extraction call, thinking included. 0 = the chat"
-    " model's service default (llm.service.<name>.max_tokens).", NULL },
+    " model's default (llm.model.<name>.max_tokens).", NULL },
   { "behavior.persona_reply.reasoning_effort", KV_STR, "",
     "Reasoning effort for the one-line persona flourish a command asks"
     " for (none|minimal|low|medium|high|xhigh|max). Empty = the chat"
-    " model's service default.", NULL },
+    " model's default.", NULL },
   { "behavior.persona_reply.max_tokens", KV_UINT32, "0",
     "max_tokens for the persona flourish, thinking included. 0 = the chat"
-    " model's service default. The line is still cut to one message.", NULL },
+    " model's default. The line is still cut to one message.", NULL },
   { "behavior.fact_extract.hwm", KV_UINT64, "0",
     "High-water mark: largest conversation_log.id already processed"
     " by the extractor. Advanced on each successful sweep.", NULL },
@@ -591,11 +591,11 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " and cut at the last word that fits.", NULL },
   { "behavior.image_vision.plain_reasoning_effort", KV_STR, "",
     "Reasoning effort for the PLAIN vision caption (none|minimal|low|"
-    "medium|high|xhigh|max). Empty = the vision model's service default;"
+    "medium|high|xhigh|max). Empty = the vision model's default;"
     " the reply's reasoning_effort does not apply here.", NULL },
   { "behavior.image_vision.plain_max_tokens", KV_UINT32, "0",
     "max_tokens for the PLAIN vision caption, thinking included. 0 = the"
-    " vision model's service default. The caption is cut at"
+    " vision model's default. The caption is cut at"
     " plain_max_chars regardless.", NULL },
   { "behavior.image_vision.max_lines", KV_UINT32, "3",
     "Lines a voiced vision reply may put on the wire. 0 inherits"
