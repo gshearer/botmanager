@@ -5,9 +5,12 @@
 // query: `!ask <query>` (alias `!a`) runs a single prompt against a
 // resolved chat model and prints the answer — no conversation memory,
 // no context carry (distinct from the `chat` method, which is the
-// personality bot). `-m <model>` selects from a per-bot allowlist;
-// `!show ask` reports the model, tier, effort and ceilings a call
-// would resolve to, and `!show ask queue` what is running and waiting.
+// personality bot). Without `-m` the query goes to the first model of
+// the resolved `ask.models` list and falls through to the next when one
+// cannot answer; `-m <model>` names exactly one, from a per-bot
+// allowlist. `!show ask` reports the list, tier, effort and ceilings a
+// call would resolve to, and `!show ask queue` what is running and
+// waiting.
 //
 // Nothing on this path blocks. The handler resolves policy, snapshots
 // the whole request, enqueues, and returns; the engine's curl worker
@@ -38,6 +41,8 @@
 #define ASK_CMD_REPLY_SZ   640
 #define ASK_PREPEND_SZ     4096   // cap on prepend-file system-prompt bytes
 #define ASK_MODEL_SZ       128    // a registry model name, at its widest
+#define ASK_MODELS_MAX     4      // entries an ask.models list may carry
+#define ASK_TRIED_SZ       512    // "name 503 · name no reply" per request
 #define ASK_PREVIEW_CHARS  36     // query chars shown per queue row
 #define ASK_SHOW_MAX       24     // queue rows listed before "+N more"
 
@@ -69,6 +74,13 @@
 // reserved-name rule nobody would remember.
 #define ASK_ANON_OWNER     "anonymous"
 
+// An ask.models list, parsed: registry names in the order they are tried.
+typedef struct
+{
+  char     name[ASK_MODELS_MAX][ASK_MODEL_SZ];
+  uint32_t n;
+} ask_models_t;
+
 // Per-request closure, and a node in exactly one of the two lists the
 // queue keeps: the pending FIFO, or the in-flight set. The command context
 // and message are copied in so the reply survives past the originating
@@ -76,14 +88,21 @@
 // system prompt read off disk — is snapshotted at ENQUEUE, because the
 // submit that consumes them may happen on a curl worker draining behind
 // somebody else's completion. max_lines / max_cols are the reply ceilings
-// (plugin ceiling narrowed by the bot / protocol tiers).
+// (plugin ceiling narrowed by the bot tier).
+//
+// `models` holds the candidates still usable at enqueue — one for `-m` —
+// and `cur` the one on the wire. `cur` only moves forward, and only under
+// ask_lock, because `!show ask queue` reads it from another thread.
+// `tried` is what each model before `cur` answered, for the reply.
 typedef struct ask_req
 {
   struct ask_req *next;                     // FIFO / in-flight link
   cmd_ctx_t       ctx;
   method_msg_t    msg;
   char            owner  [USERNS_USER_SZ];  // caller, or ASK_ANON_OWNER
-  char            model  [ASK_MODEL_SZ];
+  ask_models_t    models;
+  uint32_t        cur;
+  char            tried  [ASK_TRIED_SZ];
   char            query  [METHOD_TEXT_SZ];
   char            prepend[ASK_PREPEND_SZ];  // "" = no system message
   llm_effort_t    effort;

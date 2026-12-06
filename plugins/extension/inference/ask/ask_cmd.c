@@ -1,7 +1,8 @@
 // botmanager — MIT
 // ask command-surface plugin: a public, stateless one-shot LLM query.
 //
-//   !ask <query>          one prompt against the bot's default chat model
+//   !ask <query>          one prompt, to the first of the bot's models that
+//                         can answer it
 //   !a <query>            short alias
 //   !ask -m <model> ...   pick a specific model from the per-bot allowlist
 //   !show ask             the request !ask would make, and under what limits
@@ -27,54 +28,58 @@
 // KV schema — registered once under plugin.ask.*
 // -----------------------------------------------------------------------
 
-// The plugin tier is the ROOT of a three-level resolution
-// (plugin -> bot -> bot.protocol). allow is an absolute list the lower
-// tiers may only narrow (intersection); max_tokens / max_lines / max_cols
-// are hard ceilings the lower tiers may only lower (min); default model and
-// prompt_prepend_file cascade most-specific-non-empty-wins. The per-bot
-// and per-(bot,protocol) keys are contributed dynamically at bot-create /
-// method-bind time — see ask_kv_bot_cb / ask_kv_proto_cb.
+// The plugin tier is the ROOT of a two-level resolution (plugin -> bot).
+// allow is an absolute list the bot tier may only narrow (intersection);
+// max_tokens / max_lines / max_cols are hard ceilings it may only lower
+// (min); models, effort and prompt_prepend_file are the bot's when set and
+// the plugin's otherwise. The per-bot keys are contributed at bot-create
+// time — see ask_kv_bot_cb. A third, per-protocol tier existed until board
+// #125 and was never set to anything but a copy of the tier above it.
 //
 // ⛔ The queue knobs at the bottom are the exception and they are NOT
 // contributed per bot: queue shape is plugin-global infrastructure, and a
 // fair-use quota that differed per bot would not be one — the same ruling
 // imagine's schema carries, and the same reason.
 static const plugin_kv_entry_t ask_kv_schema[] = {
-  { "plugin.ask.default",    KV_STR,    "gfll",
-    "Default chat model for !ask when no -m is given" },
+  // A list, not a model: the query goes to the first entry that is
+  // enabled and accepts the effort, and on to the next when that one
+  // fails for a reason of its own (ask_failure_moves_on). Empty compiled
+  // default, because which models exist is registry data, not code.
+  { "plugin.ask.models",     KV_STR,    "",
+    "Chat models for !ask when no -m is given, comma-separated in order"
+    " of preference; the next answers when one cannot" },
   { "plugin.ask.allow",      KV_STR,    "*",
     "Absolute allowlist of exposable chat-model names ('*' = all enabled);"
-    " bot / protocol tiers may only narrow this" },
+    " the bot tier may only narrow this" },
   // Effort is a membership test, never a ceiling: there is no order to
   // clamp along (q38nv takes 'xhigh' and refuses 'high'), so the lower
   // tiers narrow this list rather than lowering a number. Empty default =
   // send nothing, which leaves llm.service.<name>.reasoning_effort in
-  // charge — the tuning every service already carries.
+  // charge — the tuning every service already carries. A model on the
+  // ask.models list that does not accept the effort is skipped.
   { "plugin.ask.effort",       KV_STR, "",
     "Default reasoning_effort for !ask when no -e is given"
     " (none|minimal|low|medium|high|xhigh|max). Empty = send nothing and let"
     " the service's own llm.service.<name>.reasoning_effort decide" },
   { "plugin.ask.effort_allow", KV_STR, "*",
     "Absolute allowlist of reasoning_effort values !ask may be asked for"
-    " ('*' = any the model declares); bot / protocol tiers may only narrow"
-    " this. A raised effort spends the operator's paid quota" },
+    " ('*' = any the model declares); the bot tier may only narrow this. A raised effort spends the operator's paid quota" },
   { "plugin.ask.max_tokens", KV_UINT32, "1024",
-    "Hard ceiling on max_tokens per !ask; bot / protocol tiers may only"
-    " lower it" },
+    "Hard ceiling on max_tokens per !ask; the bot tier may only lower it" },
   { "plugin.ask.max_lines",  KV_UINT32, "30",
-    "Hard ceiling on reply lines per answer (flood guard); bot / protocol"
-    " tiers may only lower it" },
+    "Hard ceiling on reply lines per answer (flood guard); the bot tier may"
+    " only lower it" },
   // Keep in step with ASK_WRAP_COLS, the emit-loop fallback.
   { "plugin.ask.max_cols",   KV_UINT32, "100",
     "Hard ceiling on reply columns before word-wrap; each wrapped fragment"
-    " counts against max_lines. Bot / protocol tiers may only lower it" },
+    " counts against max_lines. The bot tier may only lower it" },
   // Path is relative to the daemon CWD (build/), so reach up to the
-  // project-root prompts/ dir; bot / protocol tiers may override.
+  // project-root prompts/ dir; the bot tier may override.
   { "plugin.ask.prompt_prepend_file", KV_STR, "../prompts/ask_default.txt",
     "Path to a .txt file whose contents are prepended (as a system prompt)"
-    " to every !ask query; bot / protocol tiers may override" },
+    " to every !ask query; the bot tier may override" },
   // The defaults are sized for a cloud endpoint, which is what
-  // plugin.ask.default ships pointing at. A bot pointed at the local
+  // plugin.ask.models is expected to name. A bot pointed at the local
   // cluster wants max_inflight lowered instead: vLLM never refuses, it
   // queues unbounded behind --max-num-seqs, so contention there makes
   // every concurrent request slower rather than queued — which is the
@@ -93,78 +98,118 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
 };
 
 // -----------------------------------------------------------------------
-// Per-bot / per-(bot,protocol) KV contributors
+// Per-bot KV contributor
 // -----------------------------------------------------------------------
 //
 // Registered with core (bot_kv_contributor_register) so every bot instance
-// and every bound protocol grows its own ask.* override keys. Core invokes
-// these at bot-create / method-bind time and back-fills existing bots when
-// the plugin (re)loads. Keys default to "inherit" values: allow="*" (no
-// narrowing), max_*="0" (no lowering), prompt_prepend_file="" (fall through
-// to the parent tier). The default model is materialised from the parent
-// tier at instantiation so `show kv` reveals the effective choice.
+// grows its own ask.* override keys. Core invokes it at bot-create time
+// and back-fills existing bots when the plugin (re)loads.
 
 // Stable per-plugin address used as the KV-contributor registration
 // cookie (register / unregister match on it).
 static const char ask_kv_cookie;
 
-// `set kv` refuses a default that names no registered chat model, the same
-// check imagine makes for its own (board #104). Empty passes: it inherits.
+// Split an ask.models value into `out`, in order. FAIL, with `why` filled,
+// when the list is longer than ASK_MODELS_MAX, names a model twice, or
+// carries a name too long to be a registry one. `out` then holds the
+// entries before the fault, which is what a value that reached the
+// database past the set-time check is used as.
 static bool
-ask_default_check(const char *key, const char *val, char *why,
+ask_models_parse(const char *csv, ask_models_t *out, char *why,
+    size_t why_sz)
+{
+  char  scratch[KV_STR_SZ];
+  char *save;
+
+  out->n = 0;
+  strlcpy(scratch, csv != NULL ? csv : "", sizeof scratch);
+
+  for(char *tok = strtok_r(scratch, ", \t", &save); tok != NULL;
+      tok = strtok_r(NULL, ", \t", &save))
+  {
+    if(out->n == ASK_MODELS_MAX)
+    {
+      snprintf(why, why_sz, "at most %d models", ASK_MODELS_MAX);
+      return(FAIL);
+    }
+
+    for(uint32_t i = 0; i < out->n; i++)
+      if(strcasecmp(out->name[i], tok) == 0)
+      {
+        snprintf(why, why_sz, "'%s' is listed twice", tok);
+        return(FAIL);
+      }
+
+    if(strlcpy(out->name[out->n], tok, sizeof out->name[0])
+        >= sizeof out->name[0])
+    {
+      snprintf(why, why_sz, "'%.40s…' is too long to be a model name", tok);
+      return(FAIL);
+    }
+
+    out->n++;
+  }
+
+  return(SUCCESS);
+}
+
+// `set kv` refuses a list naming anything that is not a registered chat
+// model, the same check imagine makes for its own (board #104). A DISABLED
+// model passes: !ask skips it at request time, and switching it back on
+// should not mean re-typing every list it was in. Empty passes: it
+// inherits.
+static bool
+ask_models_check(const char *key, const char *val, char *why,
     size_t why_sz, void *data)
 {
-  llm_kind_t kind;
+  ask_models_t list;
+  llm_kind_t   kind;
 
   (void)key;
   (void)data;
 
-  if(val[0] == '\0')
-    return(true);
+  if(ask_models_parse(val, &list, why, why_sz) != SUCCESS)
+    return(false);
 
-  // llm_model_kind uses SUCCESS(=false)/FAIL(=true), unlike llm_model_exists.
-  if(llm_model_exists(val) && llm_model_kind(val, &kind) == SUCCESS
-      && kind == LLM_KIND_CHAT)
-    return(true);
+  for(uint32_t i = 0; i < list.n; i++)
+  {
+    // llm_model_kind uses SUCCESS(=false)/FAIL(=true), and finds a model
+    // whether or not it is enabled — llm_model_exists does not.
+    if(llm_model_kind(list.name[i], &kind) == SUCCESS
+        && kind == LLM_KIND_CHAT)
+      continue;
 
-  snprintf(why, why_sz, "'%s' is not a registered chat model"
-      " (show llm lists them)", val);
-  return(false);
+    snprintf(why, why_sz, "'%s' is not a registered chat model"
+        " (show llm lists them)", list.name[i]);
+    return(false);
+  }
+
+  return(true);
 }
 
+// Every per-bot key registers as "inherit" — empty, "*" or 0 — and none is
+// a copy of the plugin value. A copy taken at bot creation never hears of
+// a later change to the plugin tier: it is how four bots went on asking
+// models that had left the registry, and refused every !ask (board #125).
 static void
 ask_kv_bot_cb(const char *botname, void *user)
 {
-  char        key[KV_KEY_SZ];
-  const char *inherit;
-  char        def[KV_STR_SZ];
+  char key[KV_KEY_SZ];
 
   (void)user;
 
-  // Snapshot the plugin default so the per-bot key advertises the model it
-  // inherited at creation (task: "inherited by bot-specific keys when
-  // instantiated"). Operators can override; clearing it falls back to the
-  // plugin default at resolution time.
-  inherit = kv_get_str("plugin.ask.default");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
-  snprintf(key, sizeof(key), "bot.%s.ask.default", botname);
-  kv_register(key, KV_STR, def, NULL, NULL,
-      "Per-bot !ask default model (empty inherits plugin.ask.default)");
-  kv_set_check(key, ask_default_check, NULL);
+  snprintf(key, sizeof(key), "bot.%s.ask.models", botname);
+  kv_register(key, KV_STR, "", NULL, NULL,
+      "Per-bot !ask models, in order of preference (empty inherits"
+      " plugin.ask.models)");
+  kv_set_check(key, ask_models_check, NULL);
 
   snprintf(key, sizeof(key), "bot.%s.ask.allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
       "Per-bot !ask allowlist ('*' = inherit; else narrows plugin.ask.allow)");
 
-  // Same materialisation as the default model above, and it is safe for
-  // the same reason: the plugin tier ships empty, so a bot created today
-  // inherits "unset" and keeps deferring to its service.
-  inherit = kv_get_str("plugin.ask.effort");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
   snprintf(key, sizeof(key), "bot.%s.ask.effort", botname);
-  kv_register(key, KV_STR, def, NULL, NULL,
+  kv_register(key, KV_STR, "", NULL, NULL,
       "Per-bot !ask default reasoning_effort (empty inherits"
       " plugin.ask.effort; empty everywhere = the service decides)");
 
@@ -190,73 +235,9 @@ ask_kv_bot_cb(const char *botname, void *user)
       "Per-bot prepend-file path for !ask (empty inherits plugin default)");
 }
 
-static void
-ask_kv_proto_cb(const char *botname, const char *protocol, void *user)
-{
-  char        key[KV_KEY_SZ];
-  const char *inherit;
-  char        def[KV_STR_SZ];
-
-  (void)user;
-
-  // Materialise the protocol default from the bot tier it was created under.
-  inherit = kv_get_bot_str(botname, "ask.default");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.default", botname, protocol);
-  kv_register(key, KV_STR, def, NULL, NULL,
-      "Per-protocol !ask default model (empty inherits the bot tier)");
-  kv_set_check(key, ask_default_check, NULL);
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.allow", botname, protocol);
-  kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-protocol !ask allowlist ('*' = inherit; else narrows the bot tier)");
-
-  inherit = kv_get_bot_str(botname, "ask.effort");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.effort", botname, protocol);
-  kv_register(key, KV_STR, def, NULL, NULL,
-      "Per-protocol !ask default reasoning_effort (empty inherits the bot"
-      " tier)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.effort_allow", botname, protocol);
-  kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-protocol !ask effort allowlist ('*' = inherit; else narrows the"
-      " bot tier)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.max_tokens", botname, protocol);
-  kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-protocol max_tokens cap for !ask (0 = inherit)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.max_lines", botname, protocol);
-  kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-protocol reply-line cap for !ask (0 = inherit)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.max_cols", botname, protocol);
-  kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-protocol wrap-column cap for !ask (0 = inherit)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.prompt_prepend_file",
-      botname, protocol);
-  kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-protocol prepend-file path for !ask (empty inherits)");
-}
-
 // -----------------------------------------------------------------------
 // Resolution helpers
 // -----------------------------------------------------------------------
-
-// The protocol (method kind, e.g. "irc") a command arrived on, or NULL
-// when it can't be determined — the third resolution tier keys off this.
-static const char *
-ask_proto(const cmd_ctx_t *ctx)
-{
-  if(ctx->msg != NULL && ctx->msg->inst != NULL)
-    return(method_inst_kind(ctx->msg->inst));
-
-  return(NULL);
-}
 
 // Read bot.<bot>.ask.<suffix>, or NULL if bot_name is absent.
 static const char *
@@ -271,68 +252,23 @@ ask_kv_bot(const char *bot_name, const char *suffix)
   return(kv_get_str(key));
 }
 
-// Read bot.<bot>.<proto>.ask.<suffix>, or NULL if either scope is absent.
-static const char *
-ask_kv_proto(const char *bot_name, const char *proto, const char *suffix)
-{
-  char key[KV_KEY_SZ];
-
-  if(bot_name == NULL || proto == NULL)
-    return(NULL);
-
-  snprintf(key, sizeof(key), "bot.%s.%s.ask.%s", bot_name, proto, suffix);
-  return(kv_get_str(key));
-}
-
-// First non-empty of the most-specific-first candidates, or NULL.
-static const char *
-ask_first_nonempty(const char *a, const char *b, const char *c)
-{
-  if(a != NULL && a[0] != '\0')
-    return(a);
-  if(b != NULL && b[0] != '\0')
-    return(b);
-  if(c != NULL && c[0] != '\0')
-    return(c);
-
-  return(NULL);
-}
-
 // One cascading knob, resolved: the winning value together with the full
-// KV key that produced it. ask_first_nonempty above returns the value and
-// throws the key away, which is why a `show ask` disagreeing with
-// `show kv plugin.ask.default` has no way to say which tier won.
+// KV key that produced it, so `show ask` can say which tier won.
 typedef struct
 {
   const char *value;           // NULL when no tier is set
   char        key[KV_KEY_SZ];  // "" when value is NULL
 } ask_tiered_t;
 
-// Resolve one cascading knob across all three tiers, most-specific first,
-// recording both halves. The keys are spelled here rather than borrowed
-// from ask_kv_bot / ask_kv_proto because the winner has to survive the
-// call, and those build theirs on the stack.
+// Resolve one cascading knob, bot tier first, recording both halves. The
+// key is spelled here rather than borrowed from ask_kv_bot because the
+// winner has to survive the call, and that one builds its key on the stack.
 static void
-ask_tier_resolve(const char *bot_name, const char *proto, const char *suffix,
-    ask_tiered_t *out)
+ask_tier_resolve(const char *bot_name, const char *suffix, ask_tiered_t *out)
 {
   const char *v;
 
-  out->value  = NULL;
-  out->key[0] = '\0';
-
-  if(bot_name != NULL && proto != NULL)
-  {
-    snprintf(out->key, sizeof(out->key), "bot.%s.%s.ask.%s", bot_name, proto,
-        suffix);
-    v = kv_get_str(out->key);
-
-    if(v != NULL && v[0] != '\0')
-    {
-      out->value = v;
-      return;
-    }
-  }
+  out->value = NULL;
 
   if(bot_name != NULL)
   {
@@ -358,19 +294,18 @@ ask_tier_resolve(const char *bot_name, const char *proto, const char *suffix,
   out->key[0] = '\0';
 }
 
-// Resolved per-request scope: the effective default model, the three
-// allowlist tiers (each a membership filter), and the reply ceilings.
-// Built once per command and threaded through the gate + reply loop.
+// Resolved per-request scope: the model list, the allowlist tiers (each a
+// membership filter), and the reply ceilings. Built once per command and
+// threaded through the gate + reply loop.
 typedef struct
 {
-  ask_tiered_t  def_model;     // most-specific non-empty, or .value == NULL
+  ask_tiered_t  models;        // the winning list as written, and its key
+  ask_models_t  list;          // the same list, parsed
   const char   *allow_plugin;  // absolute list
   const char   *allow_bot;     // narrows plugin (NULL/empty/"*" = no-op)
-  const char   *allow_proto;   // narrows bot    (NULL/empty/"*" = no-op)
-  ask_tiered_t  def_effort;    // most-specific non-empty, or .value == NULL
-  const char   *effort_plugin; // the same three tiers, for -e
+  ask_tiered_t  def_effort;    // bot's, else plugin's; .value NULL if neither
+  const char   *effort_plugin; // the same two tiers, for -e
   const char   *effort_bot;
-  const char   *effort_proto;
   uint32_t      max_lines;     // min across present tiers
   uint32_t      max_tokens;    // min across present tiers
   uint32_t      max_cols;      // min across present tiers, buffer-clamped
@@ -414,12 +349,11 @@ ask_tier_admits(const char *csv, const char *model)
   return(ask_csv_contains(csv, model));
 }
 
-// One ceiling resolved as the minimum of the plugin value and any lower
-// tier that opts in (a tier value of 0 means "inherit, don't lower").
+// One ceiling resolved as the minimum of the plugin value and the bot
+// tier when it opts in (a tier value of 0 means "inherit, don't lower").
 // Never returns below `floor`.
 static uint32_t
-ask_ceiling(const char *bot_name, const char *proto, const char *suffix,
-    uint32_t floor)
+ask_ceiling(const char *bot_name, const char *suffix, uint32_t floor)
 {
   char     key[KV_KEY_SZ];
   uint32_t eff;
@@ -436,39 +370,33 @@ ask_ceiling(const char *bot_name, const char *proto, const char *suffix,
       eff = tier;
   }
 
-  if(bot_name != NULL && proto != NULL)
-  {
-    snprintf(key, sizeof(key), "bot.%s.%s.ask.%s", bot_name, proto, suffix);
-    tier = (uint32_t)kv_get_uint(key);
-    if(tier > 0 && (eff == 0 || tier < eff))
-      eff = tier;
-  }
-
   return(eff < floor ? floor : eff);
 }
 
-// Populate `s` for a request on (bot_name, proto). Any tier may be absent.
+// Populate `s` for a request on bot_name, which may be absent.
 static void
-ask_scope_resolve(const char *bot_name, const char *proto, ask_scope_t *s)
+ask_scope_resolve(const char *bot_name, ask_scope_t *s)
 {
   memset(s, 0, sizeof(*s));
 
-  ask_tier_resolve(bot_name, proto, "default", &s->def_model);
+  ask_tier_resolve(bot_name, "models", &s->models);
+
+  // A FAIL here is a value that reached the database without passing
+  // ask_models_check; the entries before the fault are still the
+  // operator's order, and the card shows the list as resolved.
+  (void)ask_models_parse(s->models.value, &s->list, NULL, 0);
 
   s->allow_plugin = kv_get_str("plugin.ask.allow");
   s->allow_bot    = ask_kv_bot(bot_name, "allow");
-  s->allow_proto  = ask_kv_proto(bot_name, proto, "allow");
 
-  ask_tier_resolve(bot_name, proto, "effort", &s->def_effort);
+  ask_tier_resolve(bot_name, "effort", &s->def_effort);
 
   s->effort_plugin = kv_get_str("plugin.ask.effort_allow");
   s->effort_bot    = ask_kv_bot(bot_name, "effort_allow");
-  s->effort_proto  = ask_kv_proto(bot_name, proto, "effort_allow");
 
-  s->max_lines  = ask_ceiling(bot_name, proto, "max_lines",  1);
-  s->max_tokens = ask_ceiling(bot_name, proto, "max_tokens", 1);
-  s->max_cols   = ask_ceiling(bot_name, proto, "max_cols",
-      ASK_WRAP_COLS_MIN);
+  s->max_lines  = ask_ceiling(bot_name, "max_lines",  1);
+  s->max_tokens = ask_ceiling(bot_name, "max_tokens", 1);
+  s->max_cols   = ask_ceiling(bot_name, "max_cols",   ASK_WRAP_COLS_MIN);
 
   // Clamp to what the emit buffer can carry: a wider setting would leave
   // ask_done's snprintf truncating each line instead of wrapping it.
@@ -476,38 +404,35 @@ ask_scope_resolve(const char *bot_name, const char *proto, ask_scope_t *s)
     s->max_cols = ASK_WRAP_COLS_MAX;
 }
 
-// Resolve the effective prepend-file path (most-specific non-empty) and
+// Resolve the effective prepend-file path (bot tier, then plugin) and
 // slurp it into `buf` (NUL-terminated, truncated to `cap`, trailing
 // newlines trimmed). Returns SUCCESS with buf populated, else FAIL with
 // buf[0] == '\0'. Read fresh each call so file edits take effect live.
 static bool
-ask_read_prepend(const char *bot_name, const char *proto,
-    char *buf, size_t cap)
+ask_read_prepend(const char *bot_name, char *buf, size_t cap)
 {
-  const char *path;
-  FILE       *fp;
-  size_t      n;
+  ask_tiered_t path;
+  FILE        *fp;
+  size_t       n;
 
   if(cap == 0)
     return(FAIL);
 
   buf[0] = '\0';
 
-  path = ask_first_nonempty(
-      ask_kv_proto(bot_name, proto, "prompt_prepend_file"),
-      ask_kv_bot(bot_name, "prompt_prepend_file"),
-      kv_get_str("plugin.ask.prompt_prepend_file"));
+  ask_tier_resolve(bot_name, "prompt_prepend_file", &path);
 
-  if(path == NULL)
+  if(path.value == NULL)
     return(FAIL);
 
-  fp = fopen(path, "r");
+  fp = fopen(path.value, "r");
 
   if(fp == NULL)
   {
     // Debug, not warn: this is on the per-request path and a missing file
     // simply means "no system prompt" — logging every !ask would flood.
-    clam(CLAM_DEBUG, ASK_CMD_CTX, "prepend file unreadable: '%s'", path);
+    clam(CLAM_DEBUG, ASK_CMD_CTX, "prepend file unreadable: '%s'",
+        path.value);
     return(FAIL);
   }
 
@@ -528,20 +453,20 @@ ask_read_prepend(const char *bot_name, const char *proto,
 static bool
 ask_allowed(const char *model, const ask_scope_t *s)
 {
-  // The resolved default is always reachable, even if the allowlists omit
-  // it — a bot can always run its own configured default.
-  if(s->def_model.value != NULL && strcasecmp(model, s->def_model.value) == 0)
-    return(true);
+  // A model on the resolved list is always reachable, even where the
+  // allowlists omit it — a bot can always run its own configuration.
+  for(uint32_t i = 0; i < s->list.n; i++)
+    if(strcasecmp(model, s->list.name[i]) == 0)
+      return(true);
 
-  // Intersection: every present tier must admit the model.
+  // Intersection: both tiers must admit the model.
   return(ask_tier_admits(s->allow_plugin, model) &&
-         ask_tier_admits(s->allow_bot,    model) &&
-         ask_tier_admits(s->allow_proto,  model));
+         ask_tier_admits(s->allow_bot,    model));
 }
 
 // Gate a model for !ask: it must exist, be a chat model (embed models stay
-// unreachable even under "*"), and either be the resolved default (always
-// self-allowed) or survive the intersection of all present allow tiers.
+// unreachable even under "*"), and either be on the resolved list (always
+// self-allowed) or survive the intersection of the allow tiers.
 static bool
 ask_model_ok(const char *model, const ask_scope_t *s)
 {
@@ -581,14 +506,13 @@ ask_effort_ok(llm_effort_t e, const char *model, const ask_scope_t *s,
     return(true);                 // nothing is sent; nothing to gate
 
   // The resolved default is always self-allowed, exactly as the resolved
-  // default model is — a bot can always run its own configuration.
+  // model list is — a bot can always run its own configuration.
   is_default = s->def_effort.value != NULL
       && strcasecmp(wire, s->def_effort.value) == 0;
 
   if(!is_default
       && (!ask_tier_admits(s->effort_plugin, wire)
-          || !ask_tier_admits(s->effort_bot,   wire)
-          || !ask_tier_admits(s->effort_proto, wire)))
+          || !ask_tier_admits(s->effort_bot,   wire)))
   {
     snprintf(why, why_sz, "effort '%s' is not allowed here", wire);
     return(false);
@@ -915,10 +839,79 @@ ask_submit_one(ask_req_t *r)
   // `!llm_chat_submit(...)` inverts that — it took the failure branch on
   // SUCCESS, freeing r out from under the in-flight request (use-after-
   // free + double-free in ask_done). Compare against SUCCESS explicitly.
-  if(llm_chat_submit(r->model, &p, msgs, n, ask_done, NULL, r) != SUCCESS)
+  if(llm_chat_submit(r->models.name[r->cur], &p, msgs, n, ask_done, NULL, r)
+      != SUCCESS)
     return(FAIL);
 
   return(SUCCESS);
+}
+
+// Move r on to its next candidate. The caller has checked there is one.
+static void
+ask_advance(ask_req_t *r)
+{
+  pthread_mutex_lock(&ask_lock);
+  r->cur++;
+  pthread_mutex_unlock(&ask_lock);
+}
+
+// Record what the candidate on the wire came back with, for the line that
+// says why a later one answered. Only r's owner writes or reads `tried`.
+static void
+ask_tried_add(ask_req_t *r, const char *what)
+{
+  if(r->tried[0] != '\0')
+    strlcat(r->tried, " · ", sizeof r->tried);
+
+  strlcat(r->tried, r->models.name[r->cur], sizeof r->tried);
+  strlcat(r->tried, " ", sizeof r->tried);
+  strlcat(r->tried, what, sizeof r->tried);
+}
+
+// Submit r on its current candidate, walking on past any the engine refuses
+// on the spot — one switched off since enqueue. SUCCESS: in flight, the
+// engine owns r and it must not be touched again. FAIL: nothing left to
+// try, and r is still ours.
+static bool
+ask_submit_from(ask_req_t *r)
+{
+  while(ask_submit_one(r) != SUCCESS)
+  {
+    ask_tried_add(r, "unavailable");
+
+    if(r->cur + 1 >= r->models.n)
+      return(FAIL);
+
+    ask_advance(r);
+  }
+
+  return(SUCCESS);
+}
+
+// Whether a failure is the model's to own, so the next candidate may take
+// the same question. A 400 is about the request — the question, a
+// parameter — and the next model would refuse it too, on somebody else's
+// bill; so would any other 4xx but auth, a missing model, a timeout and a
+// rate limit. No status at all is a transfer that never got an answer, and
+// a 2xx here is a body that could not be read.
+static bool
+ask_failure_moves_on(long status)
+{
+  if(status < 400 || status >= 500)
+    return(true);
+
+  switch(status)
+  {
+    case 401:
+    case 403:
+    case 404:
+    case 408:
+    case 429:
+      return(true);
+
+    default:
+      return(false);
+  }
 }
 
 // Fill every free in-flight slot from the FIFO. Safe to call from any
@@ -927,6 +920,8 @@ ask_submit_one(ask_req_t *r)
 static void
 ask_pump(void)
 {
+  char line[ASK_LINE_SZ];
+
   for(;;)
   {
     ask_req_t *r;
@@ -963,10 +958,12 @@ ask_pump(void)
 
     pthread_mutex_unlock(&ask_lock);
 
-    if(ask_submit_one(r) == SUCCESS)
+    if(ask_submit_from(r) == SUCCESS)
       continue;                        // in flight; keep filling slots
 
-    cmd_reply(&r->ctx, "ask: failed to submit query (model unavailable?)");
+    snprintf(line, sizeof(line), "ask: nothing would take the query — %s",
+        r->tried);
+    cmd_reply(&r->ctx, line);
     ask_active_drop(r);
     mem_free(r);
   }
@@ -999,10 +996,45 @@ ask_done(const llm_chat_response_t *resp)
 
   if(!resp->ok || resp->content == NULL)
   {
-    snprintf(line, sizeof(line), "ask: %s",
-        resp->error != NULL ? resp->error : "no response");
+    const char *err = resp->error != NULL ? resp->error : "no response";
+    char        what[24];
+
+    if(resp->http_status > 0)
+      snprintf(what, sizeof(what), "%ld", resp->http_status);
+    else
+      strlcpy(what, "no reply", sizeof what);
+
+    ask_tried_add(r, what);
+
+    // On to the next candidate when the failure was the model's. On
+    // SUCCESS the engine owns r again and this completion is over — r may
+    // already be inside a second ask_done on another worker.
+    if(r->cur + 1 < r->models.n && ask_failure_moves_on(resp->http_status))
+    {
+      ask_advance(r);
+
+      if(ask_submit_from(r) == SUCCESS)
+        return;
+    }
+
+    // One model tried: its own error, as before lists existed. More: who
+    // said what, then the last error in full.
+    if(strstr(r->tried, " · ") == NULL)
+      snprintf(line, sizeof(line), "ask: %s", err);
+    else
+      snprintf(line, sizeof(line), "ask: %s — %s", r->tried, err);
+
     cmd_reply(&ctx, line);
     goto cleanup;
+  }
+
+  // A later candidate answered: say which, and what the ones before it
+  // said, ahead of the answer — a reader weighs an answer by who gave it.
+  if(r->cur > 0)
+  {
+    snprintf(line, sizeof(line), CLR_GRAY "ask: %s — answered by %s"
+        CLR_RESET, r->tried, r->models.name[r->cur]);
+    cmd_reply(&ctx, line);
   }
 
   max_lines = r->max_lines;
@@ -1111,16 +1143,79 @@ cleanup:
 // Command handlers
 // -----------------------------------------------------------------------
 
+// The candidates for one request, into `out`. With `-m` that is the one
+// model named, or a refusal. Without it, every entry of the resolved list
+// usable at this effort, in order: an entry that is disabled, unregistered
+// or refuses the effort is skipped rather than refused, since the next one
+// may serve. `why` is filled only on FAIL, with the reason the first entry
+// was dropped — that is the model the caller was expecting.
+static bool
+ask_pick_models(const ask_flags_t *f, const ask_scope_t *s, llm_effort_t e,
+    ask_models_t *out, char *why, size_t why_sz)
+{
+  char skip[ASK_CMD_REPLY_SZ];
+
+  out->n = 0;
+  why[0] = '\0';
+
+  if(f->have_model)
+  {
+    if(!ask_model_ok(f->model, s))
+    {
+      snprintf(why, why_sz,
+          "unknown or unavailable model '%s' — try !show ask", f->model);
+      return(FAIL);
+    }
+
+    // Effort is gated AFTER the model: "gpl accepts: low,medium,high" is
+    // nonsense advice about a model the caller cannot reach anyway.
+    if(!ask_effort_ok(e, f->model, s, why, why_sz))
+      return(FAIL);
+
+    strlcpy(out->name[0], f->model, sizeof out->name[0]);
+    out->n = 1;
+    return(SUCCESS);
+  }
+
+  if(s->list.n == 0)
+  {
+    strlcpy(why, "ask: no model configured — set plugin.ask.models", why_sz);
+    return(FAIL);
+  }
+
+  for(uint32_t i = 0; i < s->list.n; i++)
+  {
+    const char *m      = s->list.name[i];
+    bool        usable = ask_model_ok(m, s);
+
+    if(!usable)
+      snprintf(skip, sizeof(skip),
+          "'%s' is disabled or unregistered — try !show ask", m);
+    else
+      usable = ask_effort_ok(e, m, s, skip, sizeof(skip));
+
+    if(usable)
+    {
+      strlcpy(out->name[out->n++], m, sizeof out->name[0]);
+      continue;
+    }
+
+    if(why[0] == '\0')
+      strlcpy(why, skip, why_sz);
+  }
+
+  return(out->n > 0 ? SUCCESS : FAIL);
+}
+
 static void
 ask_cmd_handler(const cmd_ctx_t *ctx)
 {
   ask_req_t         *r;
   const char        *bot_name;
-  const char        *proto;
-  const char        *model;
   const char        *want_effort;
   ask_scope_t        scope;
   ask_flags_t        flags;
+  ask_models_t       models;
   llm_effort_t       effort;
   char               query[METHOD_TEXT_SZ];
   char               reply[ASK_CMD_REPLY_SZ];
@@ -1151,21 +1246,8 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   }
 
   bot_name = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  proto    = ask_proto(ctx);
-  ask_scope_resolve(bot_name, proto, &scope);
-  model    = flags.have_model ? flags.model : scope.def_model.value;
+  ask_scope_resolve(bot_name, &scope);
 
-  if(!ask_model_ok(model, &scope))
-  {
-    snprintf(reply, sizeof(reply),
-        "unknown or unavailable model '%s' — try !show ask",
-        (model != NULL && model[0] != '\0') ? model : "(none)");
-    cmd_reply(ctx, reply);
-    return;
-  }
-
-  // Effort is gated AFTER the model: "gpl accepts: low,medium,high" is
-  // nonsense advice about a model the caller cannot reach anyway.
   want_effort = flags.have_effort ? flags.effort : scope.def_effort.value;
 
   if(llm_effort_from_str(want_effort, &effort) != SUCCESS)
@@ -1177,7 +1259,8 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  if(!ask_effort_ok(effort, model, &scope, reply, sizeof(reply)))
+  if(ask_pick_models(&flags, &scope, effort, &models, reply, sizeof(reply))
+      != SUCCESS)
   {
     cmd_reply(ctx, reply);
     return;
@@ -1205,15 +1288,15 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   r->ctx.data     = NULL;
 
   strlcpy(r->owner, ask_owner_of(ctx), sizeof r->owner);
-  strlcpy(r->model, model,             sizeof r->model);
   strlcpy(r->query, query,             sizeof r->query);
+  r->models = models;
 
   // Prepend-file contents become the one-shot system prompt. Resolved
-  // most-specific-first (protocol -> bot -> plugin) and read fresh so
+  // bot tier first, then plugin, and read fresh so
   // edits to the file take effect without a reload. FAIL leaves the buffer
   // empty, which is exactly "no system message" — the return carries
   // nothing the buffer does not.
-  (void)ask_read_prepend(bot_name, proto, r->prepend, sizeof(r->prepend));
+  (void)ask_read_prepend(bot_name, r->prepend, sizeof(r->prepend));
 
   // Every knob the admission test needs is read before the lock is taken:
   // KV has a lock of its own, and ask_lock is never held across it.
@@ -1343,11 +1426,17 @@ ask_card_text(const cmd_ctx_t *ctx, const char *label, const char *color,
 // recursively. Everything else this card prints is read after the walk.
 typedef struct
 {
+  bool found;                           // registered at all
+  bool usable;                          // enabled, and a chat model
+  char service [ASK_CARD_FIELD_SZ];
+  char model_id[ASK_CARD_FIELD_SZ];
+} ask_card_entry_t;
+
+typedef struct
+{
   const ask_scope_t *scope;
-  bool               found;                          // default is registered
-  char               service [ASK_CARD_FIELD_SZ];
-  char               model_id[ASK_CARD_FIELD_SZ];
-  char               allowed [ASK_CARD_ALLOWED_SZ];  // space-separated names
+  ask_card_entry_t   entry[ASK_MODELS_MAX];          // one per list name
+  char               allowed[ASK_CARD_ALLOWED_SZ];   // space-separated names
   uint32_t           n_allowed;
 } ask_card_state_t;
 
@@ -1364,14 +1453,19 @@ ask_card_model_cb(const char *name, llm_kind_t kind,
   (void)max_context;
   (void)default_temp;
 
-  if(!st->found && s->def_model.value != NULL
-      && strcasecmp(name, s->def_model.value) == 0)
+  for(uint32_t i = 0; i < s->list.n; i++)
   {
-    st->found = true;
-    strlcpy(st->service,  service_name != NULL ? service_name : "",
-        sizeof st->service);
-    strlcpy(st->model_id, model_id != NULL ? model_id : "",
-        sizeof st->model_id);
+    ask_card_entry_t *e = &st->entry[i];
+
+    if(e->found || strcasecmp(name, s->list.name[i]) != 0)
+      continue;
+
+    e->found  = true;
+    e->usable = enabled && kind == LLM_KIND_CHAT;
+    strlcpy(e->service,  service_name != NULL ? service_name : "",
+        sizeof e->service);
+    strlcpy(e->model_id, model_id != NULL ? model_id : "",
+        sizeof e->model_id);
   }
 
   if(kind != LLM_KIND_CHAT || !enabled || !ask_allowed(name, s))
@@ -1385,12 +1479,12 @@ ask_card_model_cb(const char *name, llm_kind_t kind,
   strlcat(st->allowed, name, sizeof st->allowed);
 }
 
-// `model` — the name, the id it stands for, and the service that serves
-// it. An unregistered default is the case worth spelling out: !ask falls
-// through to llm.default_chat_model without a word, which is how a
-// deleted gf35 stayed configured on three bots for months.
+// `model` — the first entry of the list: the name, the id it stands for,
+// and the service that serves it. An entry !ask will skip is the case
+// worth spelling out — a dead name in a model KV is how a deleted gf35,
+// and later gfll and g25f, kept bots refusing every !ask for months.
 static void
-ask_card_model(const cmd_ctx_t *ctx, const ask_card_state_t *st,
+ask_card_model(const cmd_ctx_t *ctx, const ask_card_entry_t *e,
     const char *model)
 {
   char cell [ASK_CARD_FIELD_SZ];
@@ -1403,10 +1497,11 @@ ask_card_model(const cmd_ctx_t *ctx, const ask_card_state_t *st,
     return;
   }
 
-  if(!st->found)
+  if(!e->usable)
   {
     snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_YELLOW
-        "⚠ not registered — !ask will fall back" CLR_RESET, model);
+        "⚠ %s — !ask skips it" CLR_RESET, model,
+        e->found ? "disabled" : "not registered");
     ask_card(ctx, "model", value);
     return;
   }
@@ -1414,14 +1509,39 @@ ask_card_model(const cmd_ctx_t *ctx, const ask_card_state_t *st,
   // The id is the elastic cell and pays for whatever the name and the
   // service spend; three spaces and the separator are the rest.
   left = ASK_CARD_VALUE_COLS - (int)display_vis_len(model) - 3 - 5
-      - (int)display_vis_len(st->service);
+      - (int)display_vis_len(e->service);
 
-  display_fit(st->model_id, left > 8 ? left : 8, cell, sizeof(cell), "…");
+  display_fit(e->model_id, left > 8 ? left : 8, cell, sizeof(cell), "…");
 
   snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_GRAY
       "%s" CLR_RESET "  ·  " CLR_CYAN "%s" CLR_RESET, model, cell,
-      st->service);
+      e->service);
   ask_card(ctx, "model", value);
+}
+
+// `then` — the rest of the list, in the order !ask falls through to it. An
+// entry it will skip is red and crossed: the list still reads as written,
+// which is what the operator has to edit.
+static void
+ask_card_then(const cmd_ctx_t *ctx, const ask_card_state_t *st)
+{
+  const ask_models_t *list = &st->scope->list;
+  char                value[ASK_CMD_REPLY_SZ];
+
+  value[0] = '\0';
+
+  for(uint32_t i = 1; i < list->n; i++)
+  {
+    if(i > 1)
+      strlcat(value, CLR_GRAY " → " CLR_RESET, sizeof value);
+
+    strlcat(value, st->entry[i].usable ? CLR_WHITE : CLR_RED, sizeof value);
+    strlcat(value, list->name[i], sizeof value);
+    strlcat(value, st->entry[i].usable ? "" : " ✗", sizeof value);
+    strlcat(value, CLR_RESET, sizeof value);
+  }
+
+  ask_card(ctx, "then", value);
 }
 
 // `accepts` — the model's declared effort set, and the warning that comes
@@ -1499,7 +1619,6 @@ show_ask_handler(const cmd_ctx_t *ctx)
   ask_card_state_t  st;
   ask_scope_t       scope;
   const char       *bot_name;
-  const char       *proto;
   const char       *model;
   char              value[ASK_CMD_REPLY_SZ];
   uint32_t          running;
@@ -1507,9 +1626,8 @@ show_ask_handler(const cmd_ctx_t *ctx)
   uint32_t          max_inflight;
 
   bot_name     = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  proto        = ask_proto(ctx);
   max_inflight = ask_kv_count("plugin.ask.max_inflight", 1);
-  ask_scope_resolve(bot_name, proto, &scope);
+  ask_scope_resolve(bot_name, &scope);
 
   pthread_mutex_lock(&ask_lock);
   running = ask_active_n;
@@ -1520,15 +1638,18 @@ show_ask_handler(const cmd_ctx_t *ctx)
   st.scope = &scope;
   llm_model_iterate(ask_card_model_cb, &st);
 
-  model = scope.def_model.value;
+  model = scope.list.n > 0 ? scope.list.name[0] : NULL;
 
   cmd_reply(ctx, CLR_BOLD "ask" CLR_RESET
       "  ·  one-shot LLM query, no memory");
 
-  ask_card_model(ctx, &st, model);
+  ask_card_model(ctx, &st.entry[0], model);
+
+  if(scope.list.n > 1)
+    ask_card_then(ctx, &st);
 
   if(model != NULL)
-    ask_card_text(ctx, "from", CLR_GRAY, scope.def_model.key);
+    ask_card_text(ctx, "from", CLR_GRAY, scope.models.key);
 
   // ⛔ No value when nothing is set: printing one the plugin would not
   // send is worse than printing none. The service's own
@@ -1543,8 +1664,14 @@ show_ask_handler(const cmd_ctx_t *ctx)
     ask_card(ctx, "effort", value);
   }
 
-  if(st.found)
-    ask_card_accepts(ctx, model);
+  // For the first entry !ask will actually send to, which is the one
+  // whose refusal a caller of -e meets first.
+  for(uint32_t i = 0; i < scope.list.n; i++)
+    if(st.entry[i].usable)
+    {
+      ask_card_accepts(ctx, scope.list.name[i]);
+      break;
+    }
 
   // Ceilings a caller hits without ever being told the number.
   snprintf(value, sizeof(value), "%u tokens  ·  %u lines  ·  %u columns",
@@ -1555,8 +1682,7 @@ show_ask_handler(const cmd_ctx_t *ctx)
   // here a caller does not already have from `!show llm models chat`, so
   // the line says nothing at all — which is the behaviour that makes it
   // worth having the day an operator narrows one.
-  if(!ask_tier_open(scope.allow_plugin) || !ask_tier_open(scope.allow_bot)
-      || !ask_tier_open(scope.allow_proto))
+  if(!ask_tier_open(scope.allow_plugin) || !ask_tier_open(scope.allow_bot))
   {
     if(st.n_allowed == 0)
       ask_card(ctx, "allowed", CLR_RED "(nothing — every tier excludes"
@@ -1612,7 +1738,7 @@ ask_snap(const ask_req_t *r, ask_snap_t *out)
   out->id    = r->id;
   out->begin = r->begin;
   strlcpy(out->owner,  r->owner,                   sizeof out->owner);
-  strlcpy(out->model,  r->model,                   sizeof out->model);
+  strlcpy(out->model,  r->models.name[r->cur],     sizeof out->model);
   strlcpy(out->effort, llm_effort_wire(r->effort), sizeof out->effort);
   ask_query_preview(r->query, out->text, sizeof(out->text));
 }
@@ -1772,15 +1898,19 @@ show_ask_queue_handler(const cmd_ctx_t *ctx)
 static const char ask_cmd_help[] =
     "Ask a chat model a single question and print the answer.\n"
     "\n"
-    "  ask <query>          one-shot query against the bot's default model\n"
+    "  ask <query>          one-shot query to the bot's models, in order\n"
     "  a <query>            short alias\n"
-    "  ask -m <model> ...   pick a specific model from the allowlist\n"
+    "  ask -m <model> ...   ask exactly that model, from the allowlist\n"
     "  ask -e <effort> ...  how hard that model thinks before answering\n"
     "  show ask             the request !ask would make on this bot\n"
     "  show ask queue       what is running and what is waiting\n"
     "\n"
     "Either flag may appear anywhere in the line; everything left over is\n"
     "the query, so a question may safely begin with a dash.\n"
+    "\n"
+    "Without -m the question goes to the first model on the bot's list\n"
+    "(show ask prints it). If that model is down or busy, the next one\n"
+    "answers and the reply says so. With -m it is that model or nothing.\n"
     "\n"
     "Effort is one of none, minimal, low, medium, high, xhigh, max — but each\n"
     "model declares which of those it accepts, and the set is NOT a range:\n"
@@ -1866,15 +1996,13 @@ ask_cmd_init(void)
     return(FAIL);
   }
 
-  // Grow every bot / bound protocol its own ask.* override tiers. Core
-  // back-fills existing bots immediately, so a hot-reload re-attaches the
-  // keys. The plugin_desc pointer is the unregister cookie.
   // The plugin tier came from the descriptor's schema, registered by the
-  // loader before init; the bot and protocol tiers attach in their callbacks.
-  kv_set_check("plugin.ask.default", ask_default_check, NULL);
+  // loader before init. Every bot grows its own ask.* override tier; core
+  // back-fills existing bots immediately, so a hot-reload re-attaches the
+  // keys. No method callback: there is no per-method tier (board #125).
+  kv_set_check("plugin.ask.models", ask_models_check, NULL);
 
-  bot_kv_contributor_register(ask_kv_bot_cb, ask_kv_proto_cb,
-      (void *)&ask_kv_cookie);
+  bot_kv_contributor_register(ask_kv_bot_cb, NULL, (void *)&ask_kv_cookie);
 
   clam(CLAM_INFO, ASK_CMD_CTX, "ask command plugin initialized");
   return(SUCCESS);
