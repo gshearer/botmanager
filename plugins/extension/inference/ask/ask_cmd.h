@@ -41,7 +41,7 @@
 #define ASK_CMD_REPLY_SZ   640
 #define ASK_PREPEND_SZ     4096   // cap on prepend-file system-prompt bytes
 #define ASK_MODEL_SZ       128    // a registry model name, at its widest
-#define ASK_MODELS_MAX     4      // entries an ask.models list may carry
+#define ASK_MODELS_MAX     8      // entries an ask.models list may carry
 #define ASK_TRIED_SZ       512    // "name 503 · name no reply" per request
 #define ASK_PREVIEW_CHARS  36     // query chars shown per queue row
 #define ASK_SHOW_MAX       24     // queue rows listed before "+N more"
