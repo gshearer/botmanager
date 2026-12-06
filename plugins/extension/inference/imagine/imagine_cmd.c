@@ -1,9 +1,10 @@
 // botmanager — MIT
 // imagine command-surface plugin: public, stateless text-to-image.
 //
-//   !imagine <prompt>          generate against the bot's default image model
+//   !imagine <prompt>          generate with the first of the bot's image
+//                              models that can draw it
 //   !ig <prompt>               short alias
-//   !imagine -m <model> ...    pick a specific model from the per-bot allowlist
+//   !imagine -m <model> ...    exactly that model, from the per-bot allowlist
 //   !show imagine              the request !imagine would make
 //   !show imagine queue        what is running and what is waiting
 //
@@ -29,20 +30,27 @@
 // KV schema — registered once under plugin.imagine.*
 // -----------------------------------------------------------------------
 
-// The plugin tier is the ROOT of a three-level resolution
-// (plugin -> bot -> bot.method) for the policy knobs (default model,
-// allowlist, image size, style prepend). Hosting and queue shape are
-// plugin-global infrastructure and are not contributed per-bot: a fair-use
-// quota that differed per bot would not be one.
+// The plugin tier is the ROOT of a two-level resolution (plugin -> bot)
+// for the policy knobs (model list, allowlist, image size, style prepend).
+// A third, per-method tier existed until §IMAGINE-ALIGN-1 and was never
+// set to anything but a copy of the tier above it — the shape !ask shed in
+// board #125. Hosting and queue shape are plugin-global infrastructure and
+// are not contributed per-bot: a fair-use quota that differed per bot would
+// not be one.
 static const plugin_kv_entry_t imagine_kv_schema[] = {
-  { "plugin.imagine.default",     KV_STR,    "",
-    "Default image model for !imagine when no -m is given" },
+  // A list, not a model: the prompt goes to the first entry that is
+  // enabled, and on to the next when that one fails for a reason of its
+  // own (imagine_failure_moves_on). Empty compiled default, because which
+  // models exist is registry data, not code.
+  { "plugin.imagine.models",      KV_STR,    "",
+    "Image models for !imagine when no -m is given, comma-separated in"
+    " order of preference; the next draws when one cannot" },
   { "plugin.imagine.allow",       KV_STR,    "*",
     "Absolute allowlist of exposable image-model names ('*' = all enabled);"
-    " bot / method tiers may only narrow this" },
+    " the bot tier may only narrow this" },
   { "plugin.imagine.size",        KV_STR,    "",
     "Requested image dimensions (e.g. 1024x1024); empty asks the provider"
-    " for its own default; bot / method tiers may override" },
+    " for its own default; the bot tier may override" },
   { "plugin.imagine.output_dir",  KV_STR,    "",
     "Local filesystem directory (web-served) that generated images are"
     " written to" },
@@ -61,63 +69,115 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
     " in flight included" },
   { "plugin.imagine.prompt_prepend_file", KV_STR, "",
     "Path to a .txt file whose contents are prepended (as a style preamble)"
-    " to every !imagine prompt; bot / method tiers may override" },
+    " to every !imagine prompt; the bot tier may override" },
 };
 
 // -----------------------------------------------------------------------
-// Per-bot / per-(bot,method) KV contributors
+// Per-bot KV contributor
 // -----------------------------------------------------------------------
 //
 // Registered with core (bot_kv_contributor_register) so every bot instance
-// and every bound method grows its own imagine.* override keys, mirroring
-// the ask plugin. Only the policy knobs cascade; hosting and queue shape
-// stay plugin-global.
+// grows its own imagine.* override keys, mirroring the ask plugin. Only the
+// policy knobs cascade; hosting and queue shape stay plugin-global.
 
 // Stable per-plugin address used as the KV-contributor registration cookie.
 static const char imagine_kv_cookie;
 
-// `set kv` refuses a default that names no registered image model (board
-// #104): 'flux2' sat in plugin.imagine.default for six days behind per-bot
-// overrides, and only `show imagine` knew. Empty passes — it is how the
-// plugin tier ships and how the lower tiers inherit.
+// Split an imagine.models value into `out`, in order. FAIL, with `why`
+// filled, when the list is longer than IMG_MODELS_MAX, names a model twice,
+// or carries a name too long to be a registry one. `out` then holds the
+// entries before the fault, which is what a value that reached the
+// database past the set-time check is used as.
 static bool
-imagine_default_check(const char *key, const char *val, char *why,
+imagine_models_parse(const char *csv, img_models_t *out, char *why,
+    size_t why_sz)
+{
+  char  scratch[KV_STR_SZ];
+  char *save;
+
+  out->n = 0;
+  strlcpy(scratch, csv != NULL ? csv : "", sizeof scratch);
+
+  for(char *tok = strtok_r(scratch, ", \t", &save); tok != NULL;
+      tok = strtok_r(NULL, ", \t", &save))
+  {
+    if(out->n == IMG_MODELS_MAX)
+    {
+      snprintf(why, why_sz, "at most %d models", IMG_MODELS_MAX);
+      return(FAIL);
+    }
+
+    for(uint32_t i = 0; i < out->n; i++)
+      if(strcasecmp(out->name[i], tok) == 0)
+      {
+        snprintf(why, why_sz, "'%s' is listed twice", tok);
+        return(FAIL);
+      }
+
+    if(strlcpy(out->name[out->n], tok, sizeof out->name[0])
+        >= sizeof out->name[0])
+    {
+      snprintf(why, why_sz, "'%.40s…' is too long to be a model name", tok);
+      return(FAIL);
+    }
+
+    out->n++;
+  }
+
+  return(SUCCESS);
+}
+
+// `set kv` refuses a list naming anything that is not a registered image
+// model (board #104): 'flux2' sat in the old plugin.imagine.default for six
+// days behind per-bot overrides, and only `show imagine` knew. A DISABLED
+// model passes, as it does for !ask: !imagine skips it at request time, and
+// switching it back on should not mean re-typing every list it was in.
+// Empty passes — it is how the plugin tier ships and how the bot inherits.
+static bool
+imagine_models_check(const char *key, const char *val, char *why,
     size_t why_sz, void *data)
 {
-  llm_kind_t kind;
+  img_models_t list;
+  llm_kind_t   kind;
 
   (void)key;
   (void)data;
 
-  if(val[0] == '\0')
-    return(true);
+  if(imagine_models_parse(val, &list, why, why_sz) != SUCCESS)
+    return(false);
 
-  // llm_model_kind uses SUCCESS(=false)/FAIL(=true), unlike llm_model_exists.
-  if(llm_model_exists(val) && llm_model_kind(val, &kind) == SUCCESS
-      && kind == LLM_KIND_IMAGE)
-    return(true);
+  for(uint32_t i = 0; i < list.n; i++)
+  {
+    // llm_model_kind uses SUCCESS(=false)/FAIL(=true), and finds a model
+    // whether or not it is enabled — llm_model_exists does not.
+    if(llm_model_kind(list.name[i], &kind) == SUCCESS
+        && kind == LLM_KIND_IMAGE)
+      continue;
 
-  snprintf(why, why_sz, "'%s' is not a registered image model"
-      " (show llm lists them)", val);
-  return(false);
+    snprintf(why, why_sz, "'%s' is not a registered image model"
+        " (show llm lists them)", list.name[i]);
+    return(false);
+  }
+
+  return(true);
 }
 
+// Every per-bot key registers as "inherit" — empty or "*" — and none is a
+// copy of the plugin value. A copy taken at bot creation never hears of a
+// later change to the plugin tier: karan went on naming a disabled flux2k
+// while the plugin tier had moved to noctq4.
 static void
 imagine_kv_bot_cb(const char *botname, void *user)
 {
-  char        key[KV_KEY_SZ];
-  const char *inherit;
-  char        def[KV_STR_SZ];
+  char key[KV_KEY_SZ];
 
   (void)user;
 
-  inherit = kv_get_str("plugin.imagine.default");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
-  snprintf(key, sizeof(key), "bot.%s.imagine.default", botname);
-  kv_register(key, KV_STR, def, NULL, NULL,
-      "Per-bot !imagine default model (empty inherits plugin.imagine.default)");
-  kv_set_check(key, imagine_default_check, NULL);
+  snprintf(key, sizeof(key), "bot.%s.imagine.models", botname);
+  kv_register(key, KV_STR, "", NULL, NULL,
+      "Per-bot !imagine models, in order of preference (empty inherits"
+      " plugin.imagine.models)");
+  kv_set_check(key, imagine_models_check, NULL);
 
   snprintf(key, sizeof(key), "bot.%s.imagine.allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
@@ -132,50 +192,9 @@ imagine_kv_bot_cb(const char *botname, void *user)
       "Per-bot style-prepend path for !imagine (empty inherits plugin default)");
 }
 
-static void
-imagine_kv_method_cb(const char *botname, const char *method_kind, void *user)
-{
-  char        key[KV_KEY_SZ];
-  const char *inherit;
-  char        def[KV_STR_SZ];
-
-  (void)user;
-
-  inherit = kv_get_bot_str(botname, "imagine.default");
-  snprintf(def, sizeof(def), "%s", inherit != NULL ? inherit : "");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.imagine.default", botname, method_kind);
-  kv_register(key, KV_STR, def, NULL, NULL,
-      "Per-method !imagine default model (empty inherits the bot tier)");
-  kv_set_check(key, imagine_default_check, NULL);
-
-  snprintf(key, sizeof(key), "bot.%s.%s.imagine.allow", botname, method_kind);
-  kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-method !imagine allowlist ('*' = inherit; else narrows the bot tier)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.imagine.size", botname, method_kind);
-  kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-method image size for !imagine (empty inherits the bot tier)");
-
-  snprintf(key, sizeof(key), "bot.%s.%s.imagine.prompt_prepend_file",
-      botname, method_kind);
-  kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-method style-prepend path for !imagine (empty inherits)");
-}
-
 // -----------------------------------------------------------------------
 // Resolution helpers
 // -----------------------------------------------------------------------
-
-// The method kind (e.g. "irc") a command arrived on, or NULL.
-static const char *
-imagine_method(const cmd_ctx_t *ctx)
-{
-  if(ctx->msg != NULL && ctx->msg->inst != NULL)
-    return(method_inst_kind(ctx->msg->inst));
-
-  return(NULL);
-}
 
 // Read bot.<bot>.imagine.<suffix>, or NULL if bot_name is absent.
 static const char *
@@ -188,35 +207,6 @@ imagine_kv_bot(const char *bot_name, const char *suffix)
 
   snprintf(key, sizeof(key), "bot.%s.imagine.%s", bot_name, suffix);
   return(kv_get_str(key));
-}
-
-// Read bot.<bot>.<method>.imagine.<suffix>, or NULL if either scope is absent.
-static const char *
-imagine_kv_method(const char *bot_name, const char *method_kind,
-    const char *suffix)
-{
-  char key[KV_KEY_SZ];
-
-  if(bot_name == NULL || method_kind == NULL)
-    return(NULL);
-
-  snprintf(key, sizeof(key), "bot.%s.%s.imagine.%s", bot_name, method_kind,
-      suffix);
-  return(kv_get_str(key));
-}
-
-// First non-empty of the most-specific-first candidates, or NULL.
-static const char *
-imagine_first_nonempty(const char *a, const char *b, const char *c)
-{
-  if(a != NULL && a[0] != '\0')
-    return(a);
-  if(b != NULL && b[0] != '\0')
-    return(b);
-  if(c != NULL && c[0] != '\0')
-    return(c);
-
-  return(NULL);
 }
 
 // True iff `model` is a whole comma/space-separated token of `csv`.
@@ -254,32 +244,18 @@ imagine_tier_admits(const char *csv, const char *model)
   return(imagine_csv_contains(csv, model));
 }
 
-// Resolve one cascading knob across all three tiers, most-specific first,
-// recording both the winning value and the key that produced it. The keys
-// are spelled here rather than borrowed from imagine_kv_bot /
-// imagine_kv_method because the winner has to survive the call, and those
-// build theirs on the stack.
+// Resolve one cascading knob, bot tier first, recording both the winning
+// value and the key that produced it. The key is spelled here rather than
+// borrowed from imagine_kv_bot because the winner has to survive the call,
+// and that one builds its key on the stack.
 static void
-imagine_tier_resolve(const char *bot_name, const char *method_kind,
-    const char *suffix, imagine_tiered_t *out)
+imagine_tier_resolve(const char *bot_name, const char *suffix,
+    imagine_tiered_t *out)
 {
   const char *v;
 
   out->value  = NULL;
   out->key[0] = '\0';
-
-  if(bot_name != NULL && method_kind != NULL)
-  {
-    snprintf(out->key, sizeof(out->key), "bot.%s.%s.imagine.%s", bot_name,
-        method_kind, suffix);
-    v = kv_get_str(out->key);
-
-    if(v != NULL && v[0] != '\0')
-    {
-      out->value = v;
-      return;
-    }
-  }
 
   if(bot_name != NULL)
   {
@@ -306,55 +282,52 @@ imagine_tier_resolve(const char *bot_name, const char *method_kind,
   out->key[0] = '\0';
 }
 
-// Populate `s` for a request on (bot_name, method_kind). Any tier may be absent.
+// Populate `s` for a request on bot_name, which may be absent.
 static void
-imagine_scope_resolve(const char *bot_name, const char *method_kind,
-    imagine_scope_t *s)
+imagine_scope_resolve(const char *bot_name, imagine_scope_t *s)
 {
   memset(s, 0, sizeof(*s));
 
-  imagine_tier_resolve(bot_name, method_kind, "default", &s->def_model);
+  imagine_tier_resolve(bot_name, "models", &s->models);
+
+  // A FAIL here is a value that reached the database without passing
+  // imagine_models_check; the entries before the fault are still the
+  // operator's order, and the card shows the list as resolved.
+  (void)imagine_models_parse(s->models.value, &s->list, NULL, 0);
 
   s->allow_plugin = kv_get_str("plugin.imagine.allow");
   s->allow_bot    = imagine_kv_bot(bot_name, "allow");
-  s->allow_method = imagine_kv_method(bot_name, method_kind, "allow");
 
-  s->size = imagine_first_nonempty(
-      imagine_kv_method(bot_name, method_kind, "size"),
-      imagine_kv_bot(bot_name, "size"),
-      kv_get_str("plugin.imagine.size"));
+  imagine_tier_resolve(bot_name, "size", &s->size);
 }
 
-// Resolve the effective style-prepend path (most-specific non-empty) and
+// Resolve the effective style-prepend path (bot tier, then plugin) and
 // slurp it into `buf` (NUL-terminated, truncated to `cap`, trailing
 // newlines trimmed). Returns SUCCESS with buf populated, else FAIL with
 // buf[0] == '\0'. Read fresh each call so file edits take effect live.
 static bool
-imagine_read_prepend(const char *bot_name, const char *method_kind,
-    char *buf, size_t cap)
+imagine_read_prepend(const char *bot_name, char *buf, size_t cap)
 {
-  const char *path;
-  FILE       *fp;
-  size_t      n;
+  imagine_tiered_t path;
+  FILE            *fp;
+  size_t           n;
 
   if(cap == 0)
     return(FAIL);
 
   buf[0] = '\0';
 
-  path = imagine_first_nonempty(
-      imagine_kv_method(bot_name, method_kind, "prompt_prepend_file"),
-      imagine_kv_bot(bot_name, "prompt_prepend_file"),
-      kv_get_str("plugin.imagine.prompt_prepend_file"));
+  imagine_tier_resolve(bot_name, "prompt_prepend_file", &path);
 
-  if(path == NULL)
+  if(path.value == NULL)
     return(FAIL);
 
-  fp = fopen(path, "r");
+  fp = fopen(path.value, "r");
 
   if(fp == NULL)
   {
-    clam(CLAM_DEBUG, IMG_CMD_CTX, "prepend file unreadable: '%s'", path);
+    clam(CLAM_DEBUG, IMG_CMD_CTX, "prepend file unreadable: '%s'",
+        path.value);
     return(FAIL);
   }
 
@@ -375,21 +348,21 @@ imagine_read_prepend(const char *bot_name, const char *method_kind,
 static bool
 imagine_allowed(const char *model, const imagine_scope_t *s)
 {
-  // The resolved default is always reachable, even if the allowlists omit
-  // it — a bot can always run its own configured default.
-  if(s->def_model.value != NULL && strcasecmp(model, s->def_model.value) == 0)
-    return(true);
+  // A model on the resolved list is always reachable, even where the
+  // allowlists omit it — a bot can always run its own configuration.
+  for(uint32_t i = 0; i < s->list.n; i++)
+    if(strcasecmp(model, s->list.name[i]) == 0)
+      return(true);
 
-  // Intersection: every present tier must admit the model.
+  // Intersection: both tiers must admit the model.
   return(imagine_tier_admits(s->allow_plugin, model) &&
-         imagine_tier_admits(s->allow_bot,    model) &&
-         imagine_tier_admits(s->allow_method, model));
+         imagine_tier_admits(s->allow_bot,    model));
 }
 
 // Gate a model for !imagine: it must exist, be an image model (chat/embed
-// models stay unreachable even under "*"), and either be the resolved
-// default (always self-allowed) or survive the intersection of all present
-// allow tiers.
+// models stay unreachable even under "*"), and either be on the resolved
+// list (always self-allowed) or survive the intersection of the allow
+// tiers.
 static bool
 imagine_model_ok(const char *model, const imagine_scope_t *s)
 {
@@ -511,16 +484,94 @@ imagine_submit_one(img_req_t *r)
   params.n    = 1;
   params.size = (r->size[0] != '\0') ? r->size : NULL;
 
-  r->begin = time(NULL);
+  // The first submit only: the caller waits for the whole walk down the
+  // list, so the elapsed time it is shown is the whole walk too.
+  if(r->begin == 0)
+    r->begin = time(NULL);
 
   // llm_image_submit uses SUCCESS(=false)/FAIL(=true); a plain
   // `!llm_image_submit(...)` inverts the test and would free r out from
   // under a live request.
-  if(llm_image_submit(r->model, &params, r->prompt, imagine_done, r)
-      != SUCCESS)
+  if(llm_image_submit(r->models.name[r->cur], &params, r->prompt,
+      imagine_done, r) != SUCCESS)
     return(FAIL);
 
   return(SUCCESS);
+}
+
+// Move r on to its next candidate. The caller has checked there is one.
+static void
+imagine_advance(img_req_t *r)
+{
+  pthread_mutex_lock(&img_lock);
+  r->cur++;
+  pthread_mutex_unlock(&img_lock);
+}
+
+// Record what the candidate on the wire came back with, for the line that
+// says why a later one drew the image. Only r's owner writes or reads
+// `tried`.
+static void
+imagine_tried_add(img_req_t *r, const char *what)
+{
+  if(r->tried[0] != '\0')
+    strlcat(r->tried, " · ", sizeof r->tried);
+
+  strlcat(r->tried, r->models.name[r->cur], sizeof r->tried);
+  strlcat(r->tried, " ", sizeof r->tried);
+  strlcat(r->tried, what, sizeof r->tried);
+}
+
+// Submit r on its current candidate, walking on past any the engine refuses
+// on the spot — one switched off since enqueue. SUCCESS: in flight, the
+// engine owns r and it must not be touched again. FAIL: nothing left to
+// try, and r is still ours.
+static bool
+imagine_submit_from(img_req_t *r)
+{
+  while(imagine_submit_one(r) != SUCCESS)
+  {
+    imagine_tried_add(r, "unavailable");
+
+    if(r->cur + 1 >= r->models.n)
+      return(FAIL);
+
+    imagine_advance(r);
+  }
+
+  return(SUCCESS);
+}
+
+// Whether a failure is the model's to own, so the next candidate may take
+// the same prompt — the rule !ask uses (ask_failure_moves_on), and for the
+// same reason. A 400 is about the request: the prompt, a size, and for a
+// cloud model a content refusal, which the next model would refuse too, on
+// somebody else's bill. Auth, an account out of credit (402), a missing
+// model, a timeout and a rate limit are the model's. No status at all is a
+// transfer that never got an answer, and a 2xx here is a body that could
+// not be read.
+// ⚠ A free key answers every image model 429 (a billing fact, AGENTS.md):
+// that moves on too, after the engine's own retries — so a free-key model
+// ahead of a paid one costs the whole retry ladder on every request.
+static bool
+imagine_failure_moves_on(long status)
+{
+  if(status < 400 || status >= 500)
+    return(true);
+
+  switch(status)
+  {
+    case 401:
+    case 402:
+    case 403:
+    case 404:
+    case 408:
+    case 429:
+      return(true);
+
+    default:
+      return(false);
+  }
 }
 
 // Fill every free in-flight slot from the FIFO. Safe to call from any
@@ -566,11 +617,11 @@ imagine_pump(void)
 
     pthread_mutex_unlock(&img_lock);
 
-    if(imagine_submit_one(r) == SUCCESS)
+    if(imagine_submit_from(r) == SUCCESS)
       continue;                        // in flight; keep filling slots
 
     snprintf(line, sizeof(line),
-        "imagine #%u: could not submit to the model", r->id);
+        "imagine #%u: nothing would take the prompt — %s", r->id, r->tried);
     imagine_reply(r, line);
     imagine_active_drop(r);
     mem_free(r);
@@ -665,8 +716,35 @@ imagine_done(const llm_image_response_t *resp)
 
   if(!resp->ok || resp->b64 == NULL || resp->b64_len == 0)
   {
-    snprintf(line, sizeof(line), "imagine #%u failed: %s", r->id,
-        resp->error != NULL ? resp->error : "no image returned");
+    const char *err = resp->error != NULL ? resp->error : "no image returned";
+    char        what[24];
+
+    if(resp->http_status > 0)
+      snprintf(what, sizeof(what), "%ld", resp->http_status);
+    else
+      strlcpy(what, "no reply", sizeof what);
+
+    imagine_tried_add(r, what);
+
+    // On to the next candidate when the failure was the model's. On
+    // SUCCESS the engine owns r again and this completion is over — r may
+    // already be inside a second imagine_done on another worker.
+    if(r->cur + 1 < r->models.n && imagine_failure_moves_on(resp->http_status))
+    {
+      imagine_advance(r);
+
+      if(imagine_submit_from(r) == SUCCESS)
+        return;
+    }
+
+    // One model tried: its own error, as before lists existed. More: who
+    // said what, then the last error in full.
+    if(strstr(r->tried, " · ") == NULL)
+      snprintf(line, sizeof(line), "imagine #%u failed: %s", r->id, err);
+    else
+      snprintf(line, sizeof(line), "imagine #%u failed: %s — %s", r->id,
+          r->tried, err);
+
     imagine_reply(r, line);
     goto cleanup;
   }
@@ -705,10 +783,19 @@ imagine_done(const llm_image_response_t *resp)
     // The URL alone can outrun a status line, so it gets a buffer sized
     // for the configured base rather than the reply width. The model is
     // the registry name — the token -m takes, so the caller can ask again.
+    // When a later candidate drew it, the same bracket says what the ones
+    // before it answered: a reader weighs an image by who made it, and one
+    // line keeps the link a single click.
     char url[IMG_URL_LINE_SZ];
 
-    snprintf(url, sizeof(url), "[#%u %s %lds] %s/%s",
-        r->id, r->model, elapsed, r->public_base, filename);
+    if(r->cur > 0)
+      snprintf(url, sizeof(url), "[#%u %s %lds " CLR_GRAY "— %s" CLR_RESET
+          "] %s/%s", r->id, r->models.name[r->cur], elapsed, r->tried,
+          r->public_base, filename);
+    else
+      snprintf(url, sizeof(url), "[#%u %s %lds] %s/%s", r->id,
+          r->models.name[r->cur], elapsed, r->public_base, filename);
+
     imagine_reply(r, url);
   }
 
@@ -779,16 +866,60 @@ imagine_parse_flags(const char *args, char *model, size_t model_cap,
 // Command handlers
 // -----------------------------------------------------------------------
 
+// The candidates for one request, into `out`. With `-m` that is the one
+// model named, or a refusal. Without it, every entry of the resolved list
+// that is usable, in order: one that is disabled or unregistered is skipped
+// rather than refused, since the next one may serve. `why` is filled only
+// on FAIL.
+static bool
+imagine_pick_models(bool have_model, const char *picked,
+    const imagine_scope_t *s, img_models_t *out, char *why, size_t why_sz)
+{
+  out->n = 0;
+  why[0] = '\0';
+
+  if(have_model)
+  {
+    if(!imagine_model_ok(picked, s))
+    {
+      snprintf(why, why_sz,
+          "unknown or unavailable model '%s' — try !show imagine", picked);
+      return(FAIL);
+    }
+
+    strlcpy(out->name[0], picked, sizeof out->name[0]);
+    out->n = 1;
+    return(SUCCESS);
+  }
+
+  if(s->list.n == 0)
+  {
+    strlcpy(why, "imagine: no model configured — set plugin.imagine.models",
+        why_sz);
+    return(FAIL);
+  }
+
+  for(uint32_t i = 0; i < s->list.n; i++)
+    if(imagine_model_ok(s->list.name[i], s))
+      strlcpy(out->name[out->n++], s->list.name[i], sizeof out->name[0]);
+
+  if(out->n > 0)
+    return(SUCCESS);
+
+  snprintf(why, why_sz, "imagine: every model on the list is disabled or"
+      " unregistered — try !show imagine");
+  return(FAIL);
+}
+
 static void
 imagine_cmd_handler(const cmd_ctx_t *ctx)
 {
   img_req_t      *r;
   const char     *bot_name;
-  const char     *method_kind;
-  const char     *model;
   const char     *output_dir;
   const char     *public_base;
   imagine_scope_t scope;
+  img_models_t    models;
   char            picked[IMG_MODEL_SZ];
   char            prompt[IMG_PROMPT_SZ];
   char            prepend[IMG_PREPEND_SZ];
@@ -820,16 +951,12 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  bot_name    = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  method_kind = imagine_method(ctx);
-  imagine_scope_resolve(bot_name, method_kind, &scope);
-  model       = have_model ? picked : scope.def_model.value;
+  bot_name = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
+  imagine_scope_resolve(bot_name, &scope);
 
-  if(!imagine_model_ok(model, &scope))
+  if(imagine_pick_models(have_model, picked, &scope, &models, reply,
+      sizeof(reply)) != SUCCESS)
   {
-    snprintf(reply, sizeof(reply),
-        "unknown or unavailable model '%s' — try !show imagine",
-        (model != NULL && model[0] != '\0') ? model : "(none)");
     cmd_reply(ctx, reply);
     return;
   }
@@ -846,9 +973,9 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  // Fold an optional style preamble into the prompt (most-specific-first).
+  // Fold an optional style preamble into the prompt (bot tier first).
   // A truncated prompt beats a clobbered buffer, so snprintf caps it.
-  if(imagine_read_prepend(bot_name, method_kind, prepend, sizeof(prepend))
+  if(imagine_read_prepend(bot_name, prepend, sizeof(prepend))
       == SUCCESS)
   {
     char merged[IMG_PROMPT_SZ];
@@ -875,14 +1002,14 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   r->ctx.parsed   = NULL;
   r->ctx.data     = NULL;
 
-  snprintf(r->owner,       sizeof(r->owner),       "%s", imagine_owner_of(ctx));
-  snprintf(r->model,       sizeof(r->model),       "%s", model);
-  snprintf(r->prompt,      sizeof(r->prompt),      "%s", prompt);
-  snprintf(r->output_dir,  sizeof(r->output_dir),  "%s", output_dir);
-  snprintf(r->public_base, sizeof(r->public_base), "%s", public_base);
+  strlcpy(r->owner,       imagine_owner_of(ctx), sizeof r->owner);
+  strlcpy(r->prompt,      prompt,                sizeof r->prompt);
+  strlcpy(r->output_dir,  output_dir,            sizeof r->output_dir);
+  strlcpy(r->public_base, public_base,           sizeof r->public_base);
+  r->models = models;
 
-  if(scope.size != NULL)
-    snprintf(r->size, sizeof(r->size), "%s", scope.size);
+  if(scope.size.value != NULL)
+    strlcpy(r->size, scope.size.value, sizeof r->size);
 
   // Every knob this request needs is read before the lock is taken: KV has
   // a lock of its own, and img_lock is never held across it.
@@ -990,7 +1117,7 @@ imagine_snap(const img_req_t *r, img_snap_t *out)
   out->id    = r->id;
   out->begin = r->begin;
   strlcpy(out->owner, r->owner, sizeof out->owner);
-  strlcpy(out->model, r->model, sizeof out->model);
+  strlcpy(out->model, r->models.name[r->cur], sizeof out->model);
   imagine_prompt_preview(r->prompt, out->text, sizeof(out->text));
 }
 
@@ -1009,9 +1136,9 @@ imagine_snap(const img_req_t *r, img_snap_t *out)
 // a second apart.
 // -----------------------------------------------------------------------
 
-// By-name lookup of the resolved default. Snapshot only: llm_model_iterate
-// runs this under the registry's read lock, so it calls neither the engine
-// nor KV, and it reads only its own parameters.
+// By-name lookup of every list entry. Snapshot only: llm_model_iterate runs
+// this under the registry's read lock, so it calls neither the engine nor
+// KV, and it reads only its own parameters.
 static void
 imagine_model_cb(const char *name, llm_kind_t kind, const char *service_name,
     const char *model_id, uint32_t embed_dim, uint32_t max_context,
@@ -1019,21 +1146,24 @@ imagine_model_cb(const char *name, llm_kind_t kind, const char *service_name,
 {
   img_model_lookup_t *s = (img_model_lookup_t *)user;
 
-  (void)kind;
   (void)embed_dim;
   (void)max_context;
   (void)default_temp;
-  (void)enabled;
 
-  if(s->found || s->scope->def_model.value == NULL
-      || strcasecmp(name, s->scope->def_model.value) != 0)
-    return;
+  for(uint32_t i = 0; i < s->scope->list.n; i++)
+  {
+    img_model_entry_t *e = &s->entry[i];
 
-  s->found = true;
-  strlcpy(s->service,  service_name != NULL ? service_name : "",
-      sizeof s->service);
-  strlcpy(s->model_id, model_id != NULL ? model_id : "",
-      sizeof s->model_id);
+    if(e->found || strcasecmp(name, s->scope->list.name[i]) != 0)
+      continue;
+
+    e->found  = true;
+    e->usable = enabled && kind == LLM_KIND_IMAGE;
+    strlcpy(e->service,  service_name != NULL ? service_name : "",
+        sizeof e->service);
+    strlcpy(e->model_id, model_id != NULL ? model_id : "",
+        sizeof e->model_id);
+  }
 }
 
 // -----------------------------------------------------------------------
@@ -1095,30 +1225,30 @@ imagine_card_queue(const cmd_ctx_t *ctx, uint32_t running,
   imagine_card(ctx, "queue", value);
 }
 
-// `model` — the name, the id it stands for, and the service that serves
-// it. An unregistered default is worth spelling out: `llm add model` has
-// no upsert, so repointing a model is a del + add that leaves every KV
-// naming the old one pointing at nothing.
+// `model` — the first entry of the list: the name, the id it stands for,
+// and the service that serves it. An entry !imagine will skip is worth
+// spelling out: `llm add model` has no upsert, so repointing a model is a
+// del + add that leaves every KV naming the old one pointing at nothing.
 static void
-imagine_card_model(const cmd_ctx_t *ctx, const img_model_lookup_t *s)
+imagine_card_model(const cmd_ctx_t *ctx, const img_model_entry_t *e,
+    const char *model)
 {
-  const char *model = s->scope->def_model.value;
-  char        cell [IMG_MODEL_ID_SZ];
-  char        value[IMG_CMD_REPLY_SZ];
-  int         left;
+  char cell [IMG_MODEL_ID_SZ];
+  char value[IMG_CMD_REPLY_SZ];
+  int  left;
 
   if(model == NULL)
   {
     imagine_card(ctx, "model", CLR_RED "(none configured — set"
-        " plugin.imagine.default)" CLR_RESET);
+        " plugin.imagine.models)" CLR_RESET);
     return;
   }
 
-  if(!s->found)
+  if(!e->usable)
   {
     snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_YELLOW
-        "⚠ not registered — !imagine will refuse every request" CLR_RESET,
-        model);
+        "⚠ %s — !imagine skips it" CLR_RESET, model,
+        e->found ? "disabled" : "not registered");
     imagine_card(ctx, "model", value);
     return;
   }
@@ -1126,14 +1256,39 @@ imagine_card_model(const cmd_ctx_t *ctx, const img_model_lookup_t *s)
   // The id is the elastic cell and pays for whatever the name and the
   // service spend; three spaces and the separator are the rest.
   left = IMG_CARD_VALUE_COLS - (int)display_vis_len(model) - 3 - 5
-      - (int)display_vis_len(s->service);
+      - (int)display_vis_len(e->service);
 
-  display_fit(s->model_id, left > 8 ? left : 8, cell, sizeof(cell), "…");
+  display_fit(e->model_id, left > 8 ? left : 8, cell, sizeof(cell), "…");
 
   snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_GRAY
       "%s" CLR_RESET "  ·  " CLR_CYAN "%s" CLR_RESET, model, cell,
-      s->service);
+      e->service);
   imagine_card(ctx, "model", value);
+}
+
+// `then` — the rest of the list, in the order !imagine falls through to
+// it. An entry it will skip is red and crossed: the list still reads as
+// written, which is what the operator has to edit.
+static void
+imagine_card_then(const cmd_ctx_t *ctx, const img_model_lookup_t *st)
+{
+  const img_models_t *list = &st->scope->list;
+  char                value[IMG_CMD_REPLY_SZ];
+
+  value[0] = '\0';
+
+  for(uint32_t i = 1; i < list->n; i++)
+  {
+    if(i > 1)
+      strlcat(value, CLR_GRAY " → " CLR_RESET, sizeof value);
+
+    strlcat(value, st->entry[i].usable ? CLR_WHITE : CLR_RED, sizeof value);
+    strlcat(value, list->name[i], sizeof value);
+    strlcat(value, st->entry[i].usable ? "" : " ✗", sizeof value);
+    strlcat(value, CLR_RESET, sizeof value);
+  }
+
+  imagine_card(ctx, "then", value);
 }
 
 // `style` — the prepend file, which silently rewrites every prompt this
@@ -1142,8 +1297,7 @@ imagine_card_model(const cmd_ctx_t *ctx, const img_model_lookup_t *s)
 // ⚠ Read fresh at request time, so an unreadable path is a per-request
 // DEBUG line and nothing else — this is the only place it surfaces.
 static void
-imagine_card_style(const cmd_ctx_t *ctx, const char *bot_name,
-    const char *method_kind)
+imagine_card_style(const cmd_ctx_t *ctx, const char *bot_name)
 {
   imagine_tiered_t style;
   char             cell [IMG_CELL_SZ];
@@ -1151,7 +1305,7 @@ imagine_card_style(const cmd_ctx_t *ctx, const char *bot_name,
   FILE            *fp;
   bool             readable;
 
-  imagine_tier_resolve(bot_name, method_kind, "prompt_prepend_file", &style);
+  imagine_tier_resolve(bot_name, "prompt_prepend_file", &style);
 
   if(style.value == NULL)
     return;                    // nothing prepended; nothing to report
@@ -1224,15 +1378,14 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   imagine_scope_t    scope;
   img_model_lookup_t models;
   const char        *bot_name;
-  const char        *method_kind;
+  const char        *first;
   uint32_t           depth;
   uint32_t           running;
   uint32_t           max_inflight;
 
   bot_name     = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  method_kind  = imagine_method(ctx);
   max_inflight = imagine_kv_count("plugin.imagine.max_inflight", 1);
-  imagine_scope_resolve(bot_name, method_kind, &scope);
+  imagine_scope_resolve(bot_name, &scope);
 
   memset(&models, 0, sizeof(models));
   models.scope = &scope;
@@ -1246,10 +1399,14 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   cmd_reply(ctx, CLR_BOLD "imagine" CLR_RESET
       "  ·  text-to-image over the inference engine");
 
-  imagine_card_model(ctx, &models);
+  first = scope.list.n > 0 ? scope.list.name[0] : NULL;
+  imagine_card_model(ctx, &models.entry[0], first);
 
-  if(scope.def_model.value != NULL)
-    imagine_card_text(ctx, "from", CLR_GRAY, scope.def_model.key);
+  if(scope.list.n > 1)
+    imagine_card_then(ctx, &models);
+
+  if(first != NULL)
+    imagine_card_text(ctx, "from", CLR_GRAY, scope.models.key);
 
   // ⛔ Never a dimension the plugin would not send: an empty size means
   // the request omits the field entirely and the provider chooses.
@@ -1257,10 +1414,9 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   // the wire beyond the prompt — llm_image_params_t carries size, n (fixed
   // at 1) and a timeout, and has nowhere to put steps, seed or guidance.
   imagine_card_text(ctx, "size", CLR_WHITE,
-      (scope.size != NULL && scope.size[0] != '\0') ? scope.size
-          : "provider default");
+      scope.size.value != NULL ? scope.size.value : "provider default");
 
-  imagine_card_style(ctx, bot_name, method_kind);
+  imagine_card_style(ctx, bot_name);
   imagine_card_hosting(ctx);
   imagine_card_queue(ctx, running, max_inflight, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
@@ -1417,9 +1573,9 @@ show_imagine_queue_handler(const cmd_ctx_t *ctx)
 static const char imagine_cmd_help[] =
     "Generate an image from a text prompt and print a public URL.\n"
     "\n"
-    "  imagine <prompt>          generate with the bot's default image model\n"
+    "  imagine <prompt>          generate with the bot's image models, in order\n"
     "  ig <prompt>               short alias\n"
-    "  imagine -m <model> ...    pick a specific model from the allowlist\n"
+    "  imagine -m <model> ...    exactly that model, from the allowlist\n"
     "  show imagine              the model, settings and hosting in force\n"
     "  show imagine queue        what is running and what is waiting\n"
     "\n"
@@ -1427,13 +1583,18 @@ static const char imagine_cmd_help[] =
     "directory and the reply is a link to it. Requires an operator to have\n"
     "configured plugin.imagine.output_dir and plugin.imagine.public_base.\n"
     "\n"
+    "Without -m the prompt goes to the first model on the bot's list (show\n"
+    "imagine prints it). If that model is down or busy, the next one draws\n"
+    "it and the reply says so. A model that refuses the prompt is not\n"
+    "skipped past. With -m it is that model or nothing.\n"
+    "\n"
     "Renders run a few at a time and the rest queue, each tagged with an\n"
     "id. You may hold one queue entry at a time; everyone who has not\n"
     "identified shares a single entry between them.\n"
     "\n"
     "Examples:\n"
     "  !imagine a red panda in a chef hat\n"
-    "  !ig -m nanoflash a neon city skyline at dusk\n"
+    "  !ig -m noctq4 a neon city skyline at dusk\n"
     "  !show imagine\n"
     "  !show imagine queue";
 
@@ -1500,10 +1661,12 @@ imagine_cmd_init(void)
   }
 
   // The plugin tier came from the descriptor's schema, registered by the
-  // loader before init; the bot and method tiers attach in their callbacks.
-  kv_set_check("plugin.imagine.default", imagine_default_check, NULL);
+  // loader before init. Every bot grows its own imagine.* override tier;
+  // core back-fills existing bots immediately, so a hot-reload re-attaches
+  // the keys. No method callback: there is no per-method tier.
+  kv_set_check("plugin.imagine.models", imagine_models_check, NULL);
 
-  bot_kv_contributor_register(imagine_kv_bot_cb, imagine_kv_method_cb,
+  bot_kv_contributor_register(imagine_kv_bot_cb, NULL,
       (void *)&imagine_kv_cookie);
 
   clam(CLAM_INFO, IMG_CMD_CTX, "imagine command plugin initialized");

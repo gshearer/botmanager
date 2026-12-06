@@ -5,9 +5,9 @@
 // generation: `!imagine <prompt>` (alias `!ig`) runs a prompt against a
 // resolved image model through the inference engine, decodes the base64
 // the model returns, writes it into a KV-configured web-served directory,
-// and replies with a public URL. `-m <model>` selects from a per-bot
-// allowlist; `!show imagine` renders the queue and the model menu with the
-// default starred.
+// and replies with a public URL. Without `-m` the prompt goes to the first
+// model on the bot's list that can draw it, and on to the next when one is
+// down; `-m <model>` names exactly one, from a per-bot allowlist.
 //
 // Nothing on this path blocks. The handler resolves policy, enqueues, and
 // returns; the engine's curl worker delivers the bytes to a completion
@@ -44,7 +44,10 @@
 #define IMG_SIZE_SZ        32     // "1024x1024" and friends
 #define IMG_FILENAME_SZ    64     // "imagine-<uuid>.png"
 #define IMG_FULLPATH_SZ    (IMG_PATH_SZ + IMG_FILENAME_SZ + 2)  // dir + '/' + file
-#define IMG_URL_LINE_SZ    (IMG_FULLPATH_SZ + IMG_MODEL_SZ + 32)  // "[#N model Ms] " + URL
+#define IMG_MODELS_MAX     4      // entries in an imagine.models list
+#define IMG_TRIED_SZ       256    // "noctq4 no reply · gemini-x 503"
+#define IMG_URL_LINE_SZ    (IMG_FULLPATH_SZ + IMG_MODEL_SZ + IMG_TRIED_SZ + 40)
+                                  // "[#N model Ms — tried] " + URL
 #define IMG_PREVIEW_CHARS  30     // prompt chars shown per queue row
 #define IMG_SHOW_MAX       24     // queue rows listed before "+N more"
 
@@ -56,45 +59,57 @@
 // reserved-name rule nobody would remember.
 #define IMG_ANON_OWNER     "anonymous"
 
+// An imagine.models list, parsed: registry names in the order they are tried.
+typedef struct
+{
+  char     name[IMG_MODELS_MAX][IMG_MODEL_SZ];
+  uint32_t n;
+} img_models_t;
+
 // Per-request closure, and a node in exactly one of the two lists below:
 // the pending FIFO, or the in-flight set. The command context and message
 // are copied in so the reply survives past the originating dispatch frame,
 // and every resolved policy value is snapshotted at enqueue so the curl
 // worker thread reads no live KV.
+//
+// `models` is every candidate, and `cur` the one on the wire. `cur` is
+// written under img_lock, because `!show imagine queue` reads it from
+// another thread; `tried` is what each model before `cur` answered, read
+// and written only by the request's owner.
 typedef struct img_req
 {
   struct img_req *next;                    // FIFO / in-flight link
   cmd_ctx_t       ctx;
   method_msg_t    msg;
   char            owner      [USERNS_USER_SZ];  // caller, or IMG_ANON_OWNER
-  char            model      [IMG_MODEL_SZ];
+  img_models_t    models;
+  uint32_t        cur;
+  char            tried      [IMG_TRIED_SZ];
   char            size       [IMG_SIZE_SZ];     // "" = provider default
   char            prompt     [IMG_PROMPT_SZ];
   char            output_dir [IMG_PATH_SZ];
   char            public_base[IMG_PATH_SZ];
   uint32_t        id;                      // monotonic within a busy period
-  time_t          begin;                   // submit time, for elapsed reporting
+  time_t          begin;                   // first submit, for elapsed reporting
 } img_req_t;
 
 // One cascading knob, resolved: the winning value together with the full
-// KV key that produced it. imagine_first_nonempty returns the value and
-// throws the key away, which is why a `show imagine` disagreeing with
-// `show kv plugin.imagine.default` has no way to say which tier won.
+// KV key that produced it, so `show imagine` can say which tier won.
 typedef struct
 {
   const char *value;           // NULL when no tier is set
   char        key[KV_KEY_SZ];  // "" when value is NULL
 } imagine_tiered_t;
 
-// Resolved per-request scope: the effective default model, the three
-// allowlist tiers (each a membership filter), and the effective size.
+// Resolved per-request scope: the model list, the two allowlist tiers
+// (each a membership filter), and the effective size.
 typedef struct
 {
-  imagine_tiered_t  def_model;     // most-specific non-empty, or .value NULL
+  imagine_tiered_t  models;        // the winning list as written, and its key
+  img_models_t      list;          // the same list, parsed
   const char       *allow_plugin;  // absolute list
   const char       *allow_bot;     // narrows plugin (NULL/empty/"*" = no-op)
-  const char       *allow_method;  // narrows bot    (NULL/empty/"*" = no-op)
-  const char       *size;          // most-specific non-empty, or NULL
+  imagine_tiered_t  size;          // bot's, else plugin's; .value NULL if neither
 } imagine_scope_t;
 
 // One queue entry captured under the lock for display, so `!show imagine`
@@ -112,8 +127,8 @@ typedef struct
   char     text[IMG_PREVIEW_CHARS + 4];    // preview + "…" + NUL
 } img_snap_t;
 
-// What the card needs out of the registry: the default model's id and the
-// service that serves it.
+// What the card needs out of the registry, per list entry: the model's id,
+// the service that serves it, and whether !imagine will send to it.
 //
 // ⛔ This is NOT a row collector any more. `show imagine` listed every
 // image model until 2026-08-23 and the operator ruled the list redundant:
@@ -121,15 +136,21 @@ typedef struct
 // counters, and both cards now point at it instead. What is left here is
 // one by-name lookup, which the registry has no shim for.
 //
-// The default is captured before any kind or enabled filter, so a default
-// pointing at a disabled model — or at a chat model — still reports as
-// registered rather than as missing.
+// An entry is captured before any kind or enabled filter, so one naming a
+// disabled model — or a chat model — reports as such rather than as
+// missing.
+typedef struct
+{
+  bool found;                       // registered at all
+  bool usable;                      // enabled, and an image model
+  char service [IMG_MODEL_SZ];
+  char model_id[IMG_MODEL_ID_SZ];
+} img_model_entry_t;
+
 typedef struct
 {
   const imagine_scope_t *scope;
-  bool                   found;
-  char                   service [IMG_MODEL_SZ];
-  char                   model_id[IMG_MODEL_ID_SZ];
+  img_model_entry_t      entry[IMG_MODELS_MAX];   // one per list name
 } img_model_lookup_t;
 
 // Column widths for the queue table. `who` fits an IRC nick, `age` a
@@ -138,7 +159,7 @@ typedef struct
 #define IMG_Q_LEAD    2
 #define IMG_Q_ID      4     // "#128"
 #define IMG_Q_WHO    12
-#define IMG_Q_MODEL   7     // "gpti1m"
+#define IMG_Q_MODEL   7     // "noctq4"; a longer name widens its own row
 #define IMG_Q_AGE     5     // "132s"
 
 // A fitted cell: display_fit bounds it by columns, this bounds it by
