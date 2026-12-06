@@ -64,7 +64,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   { "plugin.ask.effort_allow", KV_STR, "*",
     "Absolute allowlist of reasoning_effort values !ask may be asked for"
     " ('*' = any the model declares); the bot tier may only narrow this. A raised effort spends the operator's paid quota" },
-  { "plugin.ask.max_tokens", KV_UINT32, "1024",
+  { "plugin.ask.max_tokens", KV_UINT32, "3000",
     "Hard ceiling on max_tokens per !ask; the bot tier may only lower it" },
   { "plugin.ask.max_lines",  KV_UINT32, "30",
     "Hard ceiling on reply lines per answer (flood guard); the bot tier may"
