@@ -329,39 +329,40 @@ apply_val(kv_entry_t *e, const kv_val_t *new_val)
   return(SUCCESS);
 }
 
+// What a log line may print for `key`'s value: the value itself, or
+// KV_REDACTED_VALUE for a credential. Every clam() that names a value goes
+// through this — a DEBUG log is a file on disk, not the operator's socket.
+static const char *
+kv_log_val(const char *key, const char *val)
+{
+  return(kv_is_secret_key(key) ? KV_REDACTED_VALUE : val);
+}
+
+// The value travels as a bind parameter, never in the statement text:
+// db_query logs every statement at DEBUG, and until 2026-12-06 that line
+// carried every credential the operator ever set, in plaintext, into
+// LOG_PATH.
 static bool
 persist_entry(kv_entry_t *e)
 {
   char         val_str[KV_VAL_BUF];
-  char        *esc_key;
-  char        *esc_val;
-  char         sql[512 + KV_KEY_SZ + KV_VAL_BUF];
+  char         type_str[16];
+  const char  *params[3];
   db_result_t *r;
   bool         ret;
 
   val_to_str(e->type, &e->val, val_str, sizeof(val_str));
+  snprintf(type_str, sizeof(type_str), "%d", (int)e->type);
 
-  esc_key = db_escape(e->key);
-  esc_val = db_escape(val_str);
-
-  if(esc_key == NULL || esc_val == NULL)
-  {
-    if(esc_key != NULL) mem_free(esc_key);
-    if(esc_val != NULL) mem_free(esc_val);
-    return(FAIL);
-  }
-
-  snprintf(sql, sizeof(sql),
-      "INSERT INTO kv (key, type, value) VALUES ('%s', %d, '%s') "
-      "ON CONFLICT (key) DO UPDATE SET type = EXCLUDED.type, "
-      "value = EXCLUDED.value",
-      esc_key, (int)e->type, esc_val);
-
-  mem_free(esc_key);
-  mem_free(esc_val);
+  params[0] = e->key;
+  params[1] = type_str;
+  params[2] = val_str;
 
   r = db_result_alloc();
-  ret = db_query(sql, r);
+  ret = db_query_params(
+      "INSERT INTO kv (key, type, value) VALUES ($1, $2, $3) "
+      "ON CONFLICT (key) DO UPDATE SET type = EXCLUDED.type, "
+      "value = EXCLUDED.value", params, 3, r);
 
   db_result_free(r);
 
@@ -488,7 +489,7 @@ kv_register_owned(const char *key, kv_type_t type, const char *default_val,
   {
     clam(CLAM_WARN, "kv_register",
         "invalid default '%s' for '%s' (type: %s)",
-        default_val, key, kv_type_name(type));
+        kv_log_val(key, default_val), key, kv_type_name(type));
     return(FAIL);
   }
 
@@ -586,7 +587,7 @@ kv_register_owned(const char *key, kv_type_t type, const char *default_val,
 
         clam(CLAM_DEBUG, "kv_register",
             "'%s' (%s) = %s [rehydrated from db]",
-            key, kv_type_name(type), db_str);
+            key, kv_type_name(type), kv_log_val(key, db_str));
         return(SUCCESS);
       }
 
@@ -608,18 +609,18 @@ kv_register_owned(const char *key, kv_type_t type, const char *default_val,
         clam(CLAM_WARN, "kv_register",
             "'%s': persisted row is %s '%s' but the schema declares %s — "
             "using default '%s'; the row is untouched",
-            key, kv_type_name((kv_type_t)db_type), db_str,
-            kv_type_name(type), default_val);
+            key, kv_type_name((kv_type_t)db_type), kv_log_val(key, db_str),
+            kv_type_name(type), kv_log_val(key, default_val));
     }
 
     clam(CLAM_DEBUG, "kv_register", "'%s' (%s) = %s",
-        key, kv_type_name(type), default_val);
+        key, kv_type_name(type), kv_log_val(key, default_val));
     return(SUCCESS);
   }
 
   pthread_mutex_unlock(&kv_mutex);
   clam(CLAM_DEBUG, "kv_register", "'%s' (%s) = %s",
-      key, kv_type_name(type), default_val);
+      key, kv_type_name(type), kv_log_val(key, default_val));
   return(SUCCESS);
 }
 
@@ -1964,7 +1965,7 @@ load_apply_row(kv_entry_t *e, const char *db_key,
     clam(CLAM_WARN, "kv_load",
         "'%s': persisted row is %s '%s' but the schema declares %s — "
         "using default; the row is untouched",
-        db_key, kv_type_name((kv_type_t)type_id), db_val,
+        db_key, kv_type_name((kv_type_t)type_id), kv_log_val(db_key, db_val),
         kv_type_name(e->type));
     return(false);
   }
@@ -1977,7 +1978,7 @@ load_apply_row(kv_entry_t *e, const char *db_key,
     pthread_mutex_unlock(&kv_mutex);
     clam(CLAM_WARN, "kv_load",
         "invalid value for '%s': '%s' — using default; the row is untouched",
-        db_key, db_val);
+        db_key, kv_log_val(db_key, db_val));
     return(false);
   }
 

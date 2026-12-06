@@ -44,6 +44,7 @@
 #define LOG_SZ 4096
 
 static char rec_log[LOG_SZ];
+static char rec_stmt[LOG_SZ];   // statement text only — what db.c logs
 static int  rec_handle;   // an address, never dereferenced
 
 static void *
@@ -85,7 +86,32 @@ rec_query(void *handle, const char *sql, db_result_t *result)
 
   strlcat(rec_log, sql, sizeof(rec_log));
   strlcat(rec_log, "|", sizeof(rec_log));
+  strlcat(rec_stmt, sql, sizeof(rec_stmt));
 
+  result->ok = true;
+  return(SUCCESS);
+}
+
+// persist_entry binds its values (they must never reach the logged
+// statement), so the recorder writes each one after the statement, quoted
+// the way the inline form used to carry it — the cases match on that.
+static bool
+rec_query_params(void *handle, const char *sql, const char *const *params,
+    uint16_t n_params, db_result_t *result)
+{
+  (void)handle;
+
+  strlcat(rec_log, sql, sizeof(rec_log));
+  strlcat(rec_stmt, sql, sizeof(rec_stmt));
+
+  for(uint16_t i = 0; i < n_params; i++)
+  {
+    strlcat(rec_log, " '", sizeof(rec_log));
+    strlcat(rec_log, params[i] != NULL ? params[i] : "", sizeof(rec_log));
+    strlcat(rec_log, "'", sizeof(rec_log));
+  }
+
+  strlcat(rec_log, "|", sizeof(rec_log));
   result->ok = true;
   return(SUCCESS);
 }
@@ -116,7 +142,7 @@ static const db_driver_t rec_driver = {
   .reset        = rec_reset,
   .query        = rec_query,
   .query_stream = NULL,
-  .query_params = NULL,
+  .query_params = rec_query_params,
   .txn          = NULL,
   .escape       = rec_escape,
   .error        = rec_error,
@@ -125,7 +151,8 @@ static const db_driver_t rec_driver = {
 static void
 rec_clear(void)
 {
-  rec_log[0] = '\0';
+  rec_log[0]  = '\0';
+  rec_stmt[0] = '\0';
 }
 
 static bool
@@ -196,12 +223,30 @@ case_a_cleared_value_is_written_too(void)
   {
     char expect[64];
 
-    snprintf(expect, sizeof(expect), "'t.clr', %d, ''", (int)KV_STR);
+    snprintf(expect, sizeof(expect), "'t.clr' '%d' ''", (int)KV_STR);
 
     test_check_bool(SUITE, "and it is stored empty — a stale row here is "
         "what re-attaches a detached strategy",
         true, rec_saw(expect));
   }
+}
+
+// db.c logs every statement at DEBUG into LOG_PATH, so a value must ride
+// as a bind parameter and never in the statement text — until 2026-12-06
+// every credential the operator set was in the log in plaintext.
+static void
+case_a_value_never_reaches_the_statement_text(void)
+{
+  kv_register("t.creds.apikey", KV_STR, "", NULL, NULL, "");
+  kv_set("t.creds.apikey", "hunter2");
+
+  rec_clear();
+  kv_flush();
+
+  test_check_bool(SUITE, "the credential is written",
+      true, rec_saw("'hunter2'"));
+  test_check_bool(SUITE, "but only as a parameter, never in the logged SQL",
+      true, strstr(rec_stmt, "hunter2") == NULL);
 }
 
 // The reclaim is still a reclaim. A persist that left the entry behind
@@ -272,6 +317,7 @@ main(void)
 
   case_a_dirty_value_is_written_before_its_owner_is_unmapped();
   case_a_cleared_value_is_written_too();
+  case_a_value_never_reaches_the_statement_text();
   case_the_entry_is_still_gone();
   case_a_clean_entry_costs_no_write();
   case_another_owners_key_is_untouched();

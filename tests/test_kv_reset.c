@@ -88,6 +88,29 @@ rec_query(void *handle, const char *sql, db_result_t *result)
 // NULL as a failure to build the statement, so the recorder has to hand
 // back real storage — an escape that answered NULL would suppress the
 // very statements these cases read.
+// persist_entry binds its values (they must never reach the logged
+// statement), so the recorder writes each one after the statement, quoted
+// the way the inline form used to carry it — the cases match on that.
+static bool
+rec_query_params(void *handle, const char *sql, const char *const *params,
+    uint16_t n_params, db_result_t *result)
+{
+  (void)handle;
+
+  strlcat(rec_log, sql, sizeof(rec_log));
+
+  for(uint16_t i = 0; i < n_params; i++)
+  {
+    strlcat(rec_log, " '", sizeof(rec_log));
+    strlcat(rec_log, params[i] != NULL ? params[i] : "", sizeof(rec_log));
+    strlcat(rec_log, "'", sizeof(rec_log));
+  }
+
+  strlcat(rec_log, "|", sizeof(rec_log));
+  result->ok = true;
+  return(SUCCESS);
+}
+
 static char *
 rec_escape(void *handle, const char *input)
 {
@@ -110,7 +133,7 @@ static const db_driver_t rec_driver = {
   .reset        = rec_reset,
   .query        = rec_query,
   .query_stream = NULL,
-  .query_params = NULL,
+  .query_params = rec_query_params,
   .txn          = NULL,
   .escape       = rec_escape,
   .error        = rec_error,
