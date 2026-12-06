@@ -5,6 +5,7 @@ inference_sources = [
   'llm.c',
   'llm_anthropic.c',
   'llm_cmd.c',
+  'llm_show.c',
   'knowledge.c',
   'knowledge_rank.c',
   'knowledge_cmd.c',

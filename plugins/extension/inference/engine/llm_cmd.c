@@ -1,6 +1,6 @@
 // botmanager — MIT
 // LLM registry admin commands: /llm (add/del service|model, service
-// refresh, probe, test) and /show llm [models|service].
+// refresh, probe, test). The /show llm surfaces live in llm_show.c.
 
 #include "llm_priv.h"
 
@@ -23,7 +23,7 @@
 #include <string.h>
 #include <time.h>
 
-// Commands: /llm *, /show llm
+// Commands: /llm *; registration of /show llm *
 
 // The canonical wire id for a model, given whatever an operator typed or a
 // provider listed.
@@ -43,7 +43,7 @@
 //
 // The test is the exact literal prefix, so a provider whose ids genuinely
 // contain a slash (vLLM's "nvidia/Gemma-4-31B-IT-NVFP4") is untouched.
-static const char *
+const char *
 llm_model_id_canon(const char *model_id)
 {
   static const char prefix[] = "models/";
@@ -52,520 +52,6 @@ llm_model_id_canon(const char *model_id)
     return(model_id + sizeof(prefix) - 1);
 
   return(model_id);
-}
-
-// -----------------------------------------------------------------------
-// The model table
-//
-// One grid, two layouts. `show llm models` is a survey across every kind
-// and leads with `kind`; `show llm models chat` drops that column — the
-// command already said it — and spends what it saved on `ctx`. The two
-// layouts cost exactly the same, which is why one elastic budget serves
-// both.
-//
-// The rule behind every column here: a column whose value is identical on
-// every row carries no information, so it belongs in the header or in the
-// command. It is also why the per-service settings — reasoning_effort,
-// priority — are not in this table. They would repeat down the page; they
-// live on llm_service_line instead.
-// -----------------------------------------------------------------------
-
-#define LLM_LIST_MAX_ROWS  64
-#define LLM_EFFORTS_SZ     128
-
-// Column widths, measured against the live registry. The lead gutter is
-// two glyph slots — the default star and the disabled cross — plus the
-// space that separates it from the first cell.
-#define LLM_TBL_LEAD    3
-#define LLM_TBL_SVC    13     // "hiigara-image"
-#define LLM_TBL_NAME    9     // "gpt56luna"
-// 7 digits, because a declared context window is now a real one: the
-// Gemini rows carry 1,048,576. The two columns come out of the elastic
-// model-id cell below, which had five to spare.
-#define LLM_TBL_MID     8     // `kind` in the survey, `ctx`/`dim` when filtered
-#define LLM_TBL_REQ     5
-#define LLM_TBL_ERR     4
-#define LLM_TBL_AVG     6     // "123.4s"
-#define LLM_TBL_SEP     2
-
-// The model id is elastic and takes whatever is left of DISPLAY_COLS —
-// twenty-nine columns when every cell before it fits its own, still past
-// the twenty-six of "RadixArk/Qwen3.8-27B-NVFP4".
-
-typedef struct
-{
-  char       name[LLM_MODEL_NAME_SZ];
-  char       service[LLM_MODEL_NAME_SZ];
-  char       model_id[LLM_MODEL_ID_SZ];
-  char       efforts[LLM_EFFORTS_SZ];   // the declared set; "" is UNDECLARED
-  llm_kind_t kind;
-  uint32_t   embed_dim;
-  uint32_t   max_context;
-  bool       enabled;
-  bool       is_default;                // an engine default names this model
-  bool       thinking_only;             // a declared set that refuses "none"
-  uint64_t   requests;
-  uint64_t   errors;
-  uint64_t   ok_latency_ms;
-} llm_list_row_t;
-
-typedef struct
-{
-  bool           filtered;
-  llm_kind_t     want;
-  uint32_t       count;                 // matched, including rows not stored
-  uint32_t       n_rows;
-  llm_list_row_t rows[LLM_LIST_MAX_ROWS];
-} llm_list_state_t;
-
-// Snapshot only. llm_model_iterate runs this under the models rwlock, and
-// everything else a row needs — the KV declarations, the per-model
-// counters — takes a lock of its own, so those wait for llm_list_annotate
-// below. One walk, never two: a second one retakes the rwlock and can see
-// a different set of models.
-static void
-llm_list_iter_cb(const char *name, llm_kind_t kind,
-    const char *service_name, const char *model_id, uint32_t embed_dim,
-    uint32_t max_context, float default_temp, bool enabled, void *user)
-{
-  llm_list_state_t *st = user;
-  llm_list_row_t   *row;
-  (void)default_temp;
-
-  if(st->filtered && kind != st->want)
-    return;
-
-  st->count++;
-
-  if(st->n_rows >= LLM_LIST_MAX_ROWS)
-    return;
-
-  row = &st->rows[st->n_rows++];
-  memset(row, 0, sizeof(*row));
-
-  strlcpy(row->name,     name,         sizeof row->name);
-  strlcpy(row->service,  service_name, sizeof row->service);
-  strlcpy(row->model_id, model_id,     sizeof row->model_id);
-
-  row->kind        = kind;
-  row->embed_dim   = embed_dim;
-  row->max_context = max_context;
-  row->enabled     = enabled;
-}
-
-static void
-llm_list_annotate(llm_list_state_t *st)
-{
-  // Interned, so both pointers outlive the loop (include/kv.h).
-  const char *def_chat  = kv_get_str("llm.default_chat_model");
-  const char *def_embed = kv_get_str("llm.default_embed_model");
-
-  for(uint32_t i = 0; i < st->n_rows; i++)
-  {
-    llm_list_row_t   *row = &st->rows[i];
-    llm_model_stats_t stats;
-    char              key[LLM_KV_KEY_SZ];
-    const char       *csv;
-
-    // ⛔ Only the engine's own two knobs may star a row. plugin.imagine
-    // .default looks like the missing third and is not ours: it belongs to
-    // a plugin above this one (PLUGIN.md §Layer Rules), and `show imagine`
-    // stars it from inside that plugin, where it belongs.
-    if(row->kind == LLM_KIND_CHAT)
-      row->is_default = def_chat != NULL && strcmp(def_chat, row->name) == 0;
-
-    else if(row->kind == LLM_KIND_EMBED)
-      row->is_default = def_embed != NULL && strcmp(def_embed, row->name) == 0;
-
-    if(row->kind == LLM_KIND_CHAT)
-    {
-      snprintf(key, sizeof(key), "llm.model.%s.efforts", row->name);
-      csv = kv_get_str(key);
-
-      if(csv != NULL)
-        strlcpy(row->efforts, csv, sizeof row->efforts);
-
-      // An empty set is UNDECLARED and admits everything, so it says
-      // nothing about `none` either way. Only a populated set that refuses
-      // it means the provider will not take the field omitted — which is
-      // the 200-with-empty-content failure the engine warns about after
-      // the fact, and this is where a reader sees it coming.
-      row->thinking_only = row->efforts[0] != '\0'
-          && !llm_effort_set_admits(row->efforts, LLM_EFFORT_NONE);
-    }
-
-    if(llm_model_stats(row->name, &stats) == SUCCESS)
-    {
-      row->requests      = stats.requests;
-      row->errors        = stats.errors;
-      row->ok_latency_ms = stats.ok_latency_ms;
-    }
-  }
-}
-
-// One fixed-width cell plus the grid's separator. The cell arrives already
-// coloured: markers count no columns, so padding sees through them
-// (include/display.h).
-static void
-llm_tbl_cell(char *line, size_t cap, const char *text, int width, bool right)
-{
-  char cell[256];
-
-  strlcpy(cell, text, sizeof cell);
-
-  if(right)
-    display_align_right(cell, sizeof cell, width);
-  else
-    display_align_left(cell, sizeof cell, width);
-
-  display_cat(line, cap, cell);
-  display_cat(line, cap, "  ");
-}
-
-// `llm  ·  chat models` on the left, the counter window on the right. The
-// window is not decoration: a /plugin reload inference zeroes every number
-// under it, and a table that does not say so reads as history.
-static void
-llm_list_emit_title(const cmd_ctx_t *ctx, const llm_list_state_t *st,
-    time_t since)
-{
-  char      left[128];
-  char      when[48];
-  char      line[256];
-  struct tm tm;
-  size_t    pad;
-
-  snprintf(left, sizeof(left), CLR_BOLD "llm" CLR_RESET "  ·  %s models",
-      st->filtered ? llm_kind_to_str(st->want) : "registered");
-
-  when[0] = '\0';
-
-  if(since > 0 && localtime_r(&since, &tm) != NULL)
-    strftime(when, sizeof(when), "counters since %H:%M", &tm);
-
-  if(when[0] == '\0')
-  {
-    cmd_reply(ctx, left);
-    return;
-  }
-
-  pad = DISPLAY_COLS - display_vis_len(left) - strlen(when);
-
-  // Unsigned, so a title wider than the house width comes out enormous
-  // rather than negative. One space is the floor either way.
-  if(pad == 0 || pad > DISPLAY_COLS)
-    pad = 1;
-
-  snprintf(line, sizeof(line), "%s%*s" CLR_GRAY "%s" CLR_RESET,
-      left, (int)pad, "", when);
-  cmd_reply(ctx, line);
-}
-
-static void
-llm_list_emit_head(const cmd_ctx_t *ctx, const llm_list_state_t *st)
-{
-  char line[512];
-
-  // Indent first, emphasis second: cmd_reply_table_head reads the margin
-  // off the head with strspn, and a leading colour marker would hide it.
-  snprintf(line, sizeof(line), "%*s" CLR_BOLD, LLM_TBL_LEAD, "");
-
-  if(!st->filtered)
-    llm_tbl_cell(line, sizeof(line), "kind", LLM_TBL_MID, false);
-
-  llm_tbl_cell(line, sizeof(line), "service", LLM_TBL_SVC,  false);
-  llm_tbl_cell(line, sizeof(line), "model",   LLM_TBL_NAME, false);
-
-  if(st->filtered)
-    llm_tbl_cell(line, sizeof(line),
-        st->want == LLM_KIND_EMBED ? "dim" : "ctx", LLM_TBL_MID, true);
-
-  llm_tbl_cell(line, sizeof(line), "req", LLM_TBL_REQ, true);
-  llm_tbl_cell(line, sizeof(line), "err", LLM_TBL_ERR, true);
-  llm_tbl_cell(line, sizeof(line), "avg", LLM_TBL_AVG, true);
-  display_cat(line, sizeof(line), "model id" CLR_RESET);
-  cmd_reply_table_head(ctx, line);
-}
-
-// The declared effort set, under its model's row.
-//
-// At twenty-three columns a set costs more than the three counters together
-// and is empty for four of the five kinds, so it is not a column. Truncating
-// it into a column is worse than a second line: `low medium high minimal`
-// cut to twelve reads `low medium…`, which is nothing a caller can type
-// into `!ask -e`.
-static void
-llm_list_emit_thinking(const cmd_ctx_t *ctx, const llm_list_state_t *st,
-    const llm_list_row_t *row)
-{
-  char set[LLM_EFFORTS_SZ];
-  char line[256];
-  int  indent = LLM_TBL_LEAD + LLM_TBL_SVC + LLM_TBL_SEP
-      + (st->filtered ? 0 : LLM_TBL_MID + LLM_TBL_SEP);
-
-  // Space-separated so it reads as a set rather than a CSV to paste back,
-  // and otherwise verbatim: an unrecognised token is the operator's typo,
-  // and swallowing it here hides the refusal `!ask -e` will hand back.
-  strlcpy(set, row->efforts, sizeof set);
-
-  for(char *p = set; *p != '\0'; p++)
-    if(*p == ',')
-      *p = ' ';
-
-  snprintf(line, sizeof(line), "%*s" CLR_GRAY "thinking:" CLR_RESET " %s%s",
-      indent, "", set,
-      row->thinking_only ? "  " CLR_YELLOW "⚠" CLR_RESET : "");
-  cmd_reply(ctx, line);
-}
-
-static void
-llm_list_emit_row(const cmd_ctx_t *ctx, const llm_list_state_t *st,
-    const llm_list_row_t *row)
-{
-  char line[512];
-  char cell[256];
-  int  left;
-
-  // The lead gutter carries two independent facts: a model an engine
-  // default points at, and a model an operator has switched off. Both at
-  // once is a broken config, and it shows as both.
-  snprintf(line, sizeof(line), "%s%s ",
-      row->is_default ? CLR_YELLOW "★" CLR_RESET : " ",
-      row->enabled    ? " " : CLR_RED "✗" CLR_RESET);
-
-  if(!st->filtered)
-  {
-    snprintf(cell, sizeof(cell), CLR_GRAY "%s" CLR_RESET,
-        llm_kind_to_str(row->kind));
-    llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_MID, false);
-  }
-
-  snprintf(cell, sizeof(cell), CLR_CYAN "%s" CLR_RESET, row->service);
-  llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_SVC, false);
-
-  snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, row->name);
-  llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_NAME, false);
-
-  // An embed model's vector width is the fact worth this column; every
-  // other kind wants its context size.
-  if(st->filtered)
-  {
-    snprintf(cell, sizeof(cell), "%u",
-        row->kind == LLM_KIND_EMBED ? row->embed_dim : row->max_context);
-    llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_MID, true);
-  }
-
-  if(row->requests > 0)
-    snprintf(cell, sizeof(cell), "%" PRIu64, row->requests);
-  else
-    strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
-
-  llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_REQ, true);
-
-  if(row->errors > 0)
-    snprintf(cell, sizeof(cell), CLR_RED "%" PRIu64 CLR_RESET, row->errors);
-  else
-    strlcpy(cell, row->requests > 0 ? "0" : CLR_GRAY "—" CLR_RESET,
-        sizeof cell);
-
-  llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_ERR, true);
-
-  // The mean excludes failures, so a model that has only ever failed has no
-  // mean to report — and that is the divide-by-zero guard as well.
-  //
-  // Milliseconds below a second: an embed round trip is tens of them, and
-  // one decimal of seconds renders the whole embed table as "0.0s".
-  if(row->requests > row->errors)
-  {
-    uint64_t mean = row->ok_latency_ms / (row->requests - row->errors);
-
-    if(mean < 1000)
-      snprintf(cell, sizeof(cell), "%" PRIu64 "ms", mean);
-    else
-      snprintf(cell, sizeof(cell), "%.1fs", (double)mean / 1000.0);
-  }
-
-  else
-    strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
-
-  llm_tbl_cell(line, sizeof(line), cell, LLM_TBL_AVG, true);
-
-  // Measured rather than assumed: display_align_left lets a cell wider than
-  // its column win, by design (include/display.h), so a long model name
-  // shifts everything right of it. The id is the column that pays for that.
-  // ⚠ One column off the budget for the ellipsis: display_fit reserves its
-  // mark out of the BYTE budget, not the column budget, and a last cell has
-  // no padding to absorb the extra.
-  left = DISPLAY_COLS - (int)display_vis_len(line) - 1;
-
-  display_fit(row->model_id, left > 1 ? left : 1, cell, sizeof(cell), "…");
-  display_cat(line, sizeof(line), CLR_GRAY);
-  display_cat(line, sizeof(line), cell);
-  display_cat(line, sizeof(line), CLR_RESET);
-  cmd_reply(ctx, line);
-
-  if(row->efforts[0] != '\0')
-    llm_list_emit_thinking(ctx, st, row);
-}
-
-// What a ★ actually names. "default" alone was read as "the model I will
-// get", which is the one thing it does not mean: llm.c registers both knobs
-// and reads neither, and every consumer above resolves its own chain before
-// it ever falls back to one.
-//
-// Only CHAT and EMBED rows can be starred (llm_list_annotate), so a filtered
-// view that reaches here is one of those two kinds.
-static const char *
-llm_list_star_knob(const llm_list_state_t *st)
-{
-  if(!st->filtered)
-    return("the engine default for its kind");
-
-  if(st->want == LLM_KIND_CHAT)
-    return("llm.default_chat_model");
-
-  return("llm.default_embed_model");
-}
-
-// Join one legend clause onto `line`, with the separator every clause but
-// the first carries. `line` must already be a string.
-static void
-llm_legend_part(char *line, size_t cap, bool *first, const char *text)
-{
-  if(!*first)
-    display_cat(line, cap, " · ");
-
-  display_cat(line, cap, text);
-  *first = false;
-}
-
-static void
-llm_list_emit_legend(const cmd_ctx_t *ctx, const llm_list_state_t *st)
-{
-  bool starred  = false;
-  bool disabled = false;
-  bool warn     = false;
-  bool undecl   = false;
-  bool first    = true;
-  char line[256];
-
-  for(uint32_t i = 0; i < st->n_rows; i++)
-  {
-    const llm_list_row_t *row = &st->rows[i];
-
-    // Separate flags, not one `marks`: a table with a disabled row and no
-    // default was captioning a star nothing on it wore.
-    starred  = starred  || row->is_default;
-    disabled = disabled || !row->enabled;
-    warn     = warn     || row->thinking_only;
-    undecl   = undecl
-        || (row->kind == LLM_KIND_CHAT && row->efforts[0] == '\0');
-  }
-
-  if(starred || disabled || warn)
-  {
-    strlcpy(line, "  " CLR_GRAY, sizeof line);
-
-    if(starred)
-      llm_legend_part(line, sizeof(line), &first, "★ default");
-
-    if(disabled)
-      llm_legend_part(line, sizeof(line), &first, "✗ disabled");
-
-    if(warn)
-      llm_legend_part(line, sizeof(line), &first,
-          "⚠ thinking-only: omitting the field returns empty");
-
-    display_cat(line, sizeof(line), CLR_RESET);
-    cmd_reply(ctx, line);
-  }
-
-  // ⚠ The star names a knob, not an outcome, and the knob is the fact worth
-  // printing: !ask never reads either one, chat reaches one only when
-  // bot.<n>.chat_model is empty, and !imagine has a third of its own. A
-  // reader who stops at the glyph has the right answer for no surface in
-  // particular. Its own line — folded into the key above, the three-clause
-  // case runs past DISPLAY_COLS.
-  if(starred)
-  {
-    snprintf(line, sizeof(line), "  " CLR_GRAY "★ = %s — a fallback, not a"
-        " promise" CLR_RESET, llm_list_star_knob(st));
-    cmd_reply(ctx, line);
-
-    if(!st->filtered || st->want == LLM_KIND_CHAT)
-      cmd_reply(ctx, "  " CLR_GRAY "what a surface really uses: !show ask"
-          " · !show imagine · !show bot <n> model" CLR_RESET);
-  }
-
-  // ⚠ Absent means UNDECLARED, not "accepts nothing". Without this line a
-  // reader draws the opposite conclusion from a blank.
-  if(undecl)
-    cmd_reply(ctx, "  " CLR_GRAY "a model with no thinking line has no"
-        " declared effort set — not \"none accepted\"" CLR_RESET);
-}
-
-static void
-llm_render_models(const cmd_ctx_t *ctx, bool filtered, llm_kind_t want)
-{
-  llm_list_state_t st;
-  llm_stats_t      window;
-  char             line[256];
-
-  st = (llm_list_state_t){ .filtered = filtered, .want = want };
-
-  llm_model_iterate(llm_list_iter_cb, &st);
-  llm_list_annotate(&st);
-
-  llm_get_stats(&window);
-  llm_list_emit_title(ctx, &st, window.since);
-
-  if(st.n_rows == 0)
-  {
-    if(filtered)
-      snprintf(line, sizeof(line), "  " CLR_GRAY "(no %s models registered)"
-          CLR_RESET, llm_kind_to_str(want));
-    else
-      strlcpy(line, "  " CLR_GRAY "(none)" CLR_RESET, sizeof line);
-
-    cmd_reply(ctx, line);
-    return;
-  }
-
-  llm_list_emit_head(ctx, &st);
-
-  for(uint32_t i = 0; i < st.n_rows; i++)
-    llm_list_emit_row(ctx, &st, &st.rows[i]);
-
-  // ⛔ Never silently: a cut-off table reads as "that is all of them".
-  if(st.count > st.n_rows)
-  {
-    snprintf(line, sizeof(line), "  " CLR_GRAY "… +%u more" CLR_RESET,
-        st.count - st.n_rows);
-    cmd_reply(ctx, line);
-  }
-
-  llm_list_emit_legend(ctx, &st);
-}
-
-static void
-cmd_llm_list(const cmd_ctx_t *ctx)
-{
-  llm_kind_t want     = LLM_KIND_CHAT;
-  bool       filtered = false;
-
-  if(ctx->parsed != NULL && ctx->parsed->argc > 0)
-  {
-    // Same closed vocabulary, refused in the same words as `llm add model`.
-    if(llm_kind_from_str(ctx->parsed->argv[0], &want) != SUCCESS)
-    {
-      cmd_reply(ctx, "error: type must be 'chat', 'embed', 'image', 'stt' or 'tts'");
-      return;
-    }
-
-    filtered = true;
-  }
-
-  llm_render_models(ctx, filtered, want);
 }
 
 // -----------------------------------------------------------------------
@@ -583,6 +69,116 @@ typedef struct
 {
   char name[LLM_MODEL_NAME_SZ];
 } llm_refresh_ctx_t;
+
+// One /models item, converted. Every field but the id is optional, and each
+// is either a rendering the database will take as-is or "".
+typedef struct
+{
+  char model_id[LLM_MODEL_ID_SZ];
+  char ctx[24];                 // decimal tokens
+  char output[24];              // decimal tokens
+  char created[11];             // YYYY-MM-DD
+  char retires[11];             // YYYY-MM-DD
+} llm_listing_t;
+
+// A positive integer field, rendered in decimal; false when absent or not
+// positive. Bounded at INT32_MAX because the column is an INTEGER.
+static bool
+llm_listing_int(struct json_object *obj, const char *key, char *out,
+    size_t cap)
+{
+  int64_t v = 0;
+
+  if(obj == NULL || !json_get_int64(obj, key, &v) || v <= 0 || v > INT32_MAX)
+    return(false);
+
+  snprintf(out, cap, "%" PRId64, v);
+  return(true);
+}
+
+// True when `s` opens with YYYY-MM-DD, digits where digits belong. The
+// loop stops at the first mismatch, so a shorter string's NUL fails it
+// before anything past it is read.
+static bool
+llm_listing_ymd(const char *s)
+{
+  for(int i = 0; i < 10; i++)
+    if((i == 4 || i == 7) ? s[i] != '-' : (s[i] < '0' || s[i] > '9'))
+      return(false);
+
+  return(true);
+}
+
+// A date field, as either a Unix time or an ISO-8601 string. Only the
+// leading YYYY-MM-DD of a string is kept, and only if it is digits where
+// digits belong — anything else is "not published" rather than a value
+// handed to the database to refuse.
+static bool
+llm_listing_date(struct json_object *obj, const char *key, char *out,
+    size_t cap)
+{
+  char      s[32];
+  int64_t   epoch = 0;
+  struct tm tm;
+  time_t    t;
+
+  // json-c renders a number as a string on request, so a Unix time reads
+  // here too; it simply fails the shape test and falls to the integer path.
+  if(json_get_str(obj, key, s, sizeof s) && llm_listing_ymd(s))
+  {
+    s[10] = '\0';
+    strlcpy(out, s, cap);
+    return(true);
+  }
+
+  if(!json_get_int64(obj, key, &epoch) || epoch <= 0)
+    return(false);
+
+  t = (time_t)epoch;
+
+  if(gmtime_r(&t, &tm) == NULL)
+    return(false);
+
+  return(strftime(out, cap, "%Y-%m-%d", &tm) == 10);
+}
+
+// The listing fields every provider spells its own way:
+//   context  vLLM max_model_len · Anthropic max_input_tokens ·
+//            xAI context_length · llama.cpp meta.n_ctx
+//   output   Anthropic max_tokens
+//   created  OpenAI/xAI/llama.cpp `created` (Unix) · Anthropic created_at
+//   retires  OpenAI shutdown_date · Anthropic retires_at
+// ⚠ llama.cpp's `created` is when the server started, not when the model
+// was made; it is what that server publishes.
+static bool
+llm_listing_parse(struct json_object *item, llm_listing_t *l)
+{
+  char raw[LLM_MODEL_ID_SZ];
+
+  memset(l, 0, sizeof(*l));
+
+  if(!json_get_str(item, "id", raw, sizeof raw) || raw[0] == '\0')
+    return(false);
+
+  strlcpy(l->model_id, llm_model_id_canon(raw), sizeof l->model_id);
+
+  if(!llm_listing_int(item, "max_model_len", l->ctx, sizeof l->ctx)
+      && !llm_listing_int(item, "max_input_tokens", l->ctx, sizeof l->ctx)
+      && !llm_listing_int(item, "context_length", l->ctx, sizeof l->ctx))
+    llm_listing_int(json_get_obj(item, "meta"), "n_ctx", l->ctx,
+        sizeof l->ctx);
+
+  llm_listing_int(item, "max_tokens", l->output, sizeof l->output);
+
+  if(!llm_listing_date(item, "created", l->created, sizeof l->created))
+    llm_listing_date(item, "created_at", l->created, sizeof l->created);
+
+  if(!llm_listing_date(item, "shutdown_date", l->retires,
+      sizeof l->retires))
+    llm_listing_date(item, "retires_at", l->retires, sizeof l->retires);
+
+  return(true);
+}
 
 // Replace the cached model list for one service from a /models JSON body:
 // clear the service's rows, then upsert one per data[] item (id + optional
@@ -631,44 +227,30 @@ llm_service_models_store(const char *service, struct json_object *root)
   for(int i = 0; i < n; i++)
   {
     struct json_object *item = json_object_array_get_idx(data, i);
-    char    model_id[LLM_MODEL_ID_SZ];
-    char   *e_mid;
-    int64_t max_len = 0;
-    if(item == NULL)
+    llm_listing_t       l;
+    const char         *params[6];
+
+    if(item == NULL || !llm_listing_parse(item, &l))
       continue;
 
-    memset(model_id, 0, sizeof(model_id));
-    json_get_str(item, "id", model_id, sizeof(model_id));
-
-    if(model_id[0] == '\0')
-      continue;
-
-    e_mid = db_escape(llm_model_id_canon(model_id));
-
-    if(e_mid == NULL)
-      continue;
-
-    // vLLM says max_model_len; Anthropic says max_input_tokens.
-    if((json_get_int64(item, "max_model_len", &max_len) && max_len > 0)
-        || (json_get_int64(item, "max_input_tokens", &max_len) && max_len > 0))
-      snprintf(sql, sizeof(sql),
-          "INSERT INTO llm_service_models (service_name, model_id, "
-          "max_model_len) VALUES ('%s', '%s', %" PRId64 ") "
-          "ON CONFLICT (service_name, model_id) DO UPDATE "
-          "SET max_model_len=EXCLUDED.max_model_len, fetched=NOW()",
-          e_svc, e_mid, max_len);
-    else
-      snprintf(sql, sizeof(sql),
-          "INSERT INTO llm_service_models (service_name, model_id) "
-          "VALUES ('%s', '%s') "
-          "ON CONFLICT (service_name, model_id) DO UPDATE SET fetched=NOW()",
-          e_svc, e_mid);
-
-    mem_free(e_mid);
+    params[0] = service;
+    params[1] = l.model_id;
+    params[2] = l.ctx[0]     != '\0' ? l.ctx     : NULL;
+    params[3] = l.output[0]  != '\0' ? l.output  : NULL;
+    params[4] = l.created[0] != '\0' ? l.created : NULL;
+    params[5] = l.retires[0] != '\0' ? l.retires : NULL;
 
     res = db_result_alloc();
 
-    if(db_query(sql, res) == SUCCESS && res->ok)
+    if(db_query_params(
+        "INSERT INTO llm_service_models (service_name, model_id,"
+        " max_model_len, max_output, created, retires)"
+        " VALUES ($1, $2, $3, $4, $5, $6)"
+        " ON CONFLICT (service_name, model_id) DO UPDATE"
+        " SET max_model_len = EXCLUDED.max_model_len,"
+        " max_output = EXCLUDED.max_output, created = EXCLUDED.created,"
+        " retires = EXCLUDED.retires, fetched = NOW()",
+        params, 6, res) == SUCCESS && res->ok)
       stored++;
 
     db_result_free(res);
@@ -2100,311 +1682,6 @@ cmd_llm_test(const cmd_ctx_t *ctx)
 }
 
 // -----------------------------------------------------------------------
-// /show llm [models|service]
-// -----------------------------------------------------------------------
-
-static void
-llm_show_iter_cb(const char *model_name, llm_kind_t kind, bool streaming,
-    uint32_t elapsed_secs, void *data)
-{
-  const cmd_ctx_t *ctx = data;
-  char line[256];
-
-  snprintf(line, sizeof(line),
-      "    " CLR_WHITE "%-*s" CLR_RESET " " CLR_GRAY "%-*s" CLR_RESET
-      "  %s  elapsed %us",
-      LLM_TBL_NAME, model_name,
-      LLM_TBL_MID, llm_kind_to_str(kind),
-      streaming ? "streaming" : "buffered",
-      elapsed_secs);
-
-  cmd_reply(ctx, line);
-}
-
-// Both registries are short lists read under their own rwlock, so these are
-// snapshots rather than promises — which is all the header line claims.
-static uint32_t
-llm_service_count(void)
-{
-  uint32_t n = 0;
-
-  pthread_rwlock_rdlock(&llm_services_lock);
-
-  for(const llm_service_t *s = llm_services_head; s != NULL; s = s->next)
-    n++;
-
-  pthread_rwlock_unlock(&llm_services_lock);
-
-  return(n);
-}
-
-static uint32_t
-llm_model_count(void)
-{
-  uint32_t n = 0;
-
-  pthread_rwlock_rdlock(&llm_models_lock);
-
-  for(const llm_model_t *m = llm_models_head; m != NULL; m = m->next)
-    n++;
-
-  pthread_rwlock_unlock(&llm_models_lock);
-
-  return(n);
-}
-
-static void
-cmd_show_llm(const cmd_ctx_t *ctx)
-{
-  llm_stats_t s;
-  char        buf[512];
-  char        when[48];
-  struct tm   tm;
-  uint64_t    avg_ms;
-
-  llm_get_stats(&s);
-
-  avg_ms = s.total_requests > 0
-      ? s.total_latency_ms / s.total_requests : 0;
-
-  when[0] = '\0';
-
-  if(s.since > 0 && localtime_r(&s.since, &tm) != NULL)
-    strftime(when, sizeof(when), "   since %H:%M", &tm);
-
-  snprintf(buf, sizeof(buf),
-      CLR_BOLD "llm" CLR_RESET "  ·  %u services, %u models, %u in flight",
-      llm_service_count(), llm_model_count(), s.active);
-  cmd_reply(ctx, buf);
-
-  snprintf(buf, sizeof(buf),
-      "  traffic : %" PRIu64 " requests · %" PRIu64 " errors · %" PRIu64
-      " retries · avg %" PRIu64 " ms" CLR_GRAY "%s" CLR_RESET,
-      s.total_requests, s.total_errors, s.total_retries, avg_ms, when);
-  cmd_reply(ctx, buf);
-
-  snprintf(buf, sizeof(buf),
-      "  tokens  : %" PRIu64 " prompt · %" PRIu64 " completion",
-      s.total_prompt_tokens, s.total_completion_tokens);
-  cmd_reply(ctx, buf);
-
-  llm_render_models(ctx, false, LLM_KIND_CHAT);
-
-  if(s.active > 0)
-  {
-    cmd_reply(ctx, CLR_BOLD "  in flight" CLR_RESET);
-    llm_iterate_active(llm_show_iter_cb, (void *)ctx);
-  }
-}
-
-// Render one colorized service summary line. The API token is checked for
-// presence only — its value is NEVER printed.
-static void
-llm_service_line(const cmd_ctx_t *ctx, const char *name, const char *base,
-    const char *refreshed, const char *cached, const char *defined,
-    const char *probe_http, const char *api)
-{
-  char        key[LLM_KV_KEY_SZ];
-  const char *token;
-  const char *effort;
-  bool        key_set;
-  long        probe;
-  char        note[96];
-  char        eff[64];
-  char        line[768];
-  if(name == NULL)
-    return;
-
-  snprintf(key, sizeof(key), "llm.service.%s.creds.apikey", name);
-  token   = kv_get_str(key);
-  key_set = token != NULL && token[0] != '\0';
-
-  // reasoning_effort is per SERVICE, so it belongs here and not in the
-  // model table, where it would repeat down the page. This line is
-  // free-form and deliberately not on DISPLAY_COLS; one short token is
-  // what it can afford.
-  snprintf(key, sizeof(key), "llm.service.%s.reasoning_effort", name);
-  effort = kv_get_str(key);
-  eff[0] = '\0';
-
-  if(effort != NULL && effort[0] != '\0')
-    snprintf(eff, sizeof(eff), "  effort=%s", effort);
-
-  // Translate the last /models probe status into an at-a-glance note.
-  // -1 = never probed; 0 = transport failure; 401/403 = auth wall.
-  probe   = (probe_http && probe_http[0]) ? strtol(probe_http, NULL, 10) : -1;
-  note[0] = '\0';
-
-  if(probe == 401 || probe == 403)
-    snprintf(note, sizeof(note), "  " CLR_RED "needs API key" CLR_RESET);
-  else if(probe == 0)
-    snprintf(note, sizeof(note), "  " CLR_RED "probe failed" CLR_RESET);
-  else if(probe > 0 && probe != 200)
-    snprintf(note, sizeof(note),
-        "  " CLR_RED "probe http=%ld" CLR_RESET, probe);
-
-  snprintf(line, sizeof(line),
-      CLR_BOLD "%s" CLR_RESET "  " CLR_GRAY "%s" CLR_RESET
-      "  " CLR_CYAN "models=%s" CLR_RESET "  defined=%s  key=%s%s" CLR_RESET
-      "%s%s%s  " CLR_GRAY "refreshed=%s" CLR_RESET "%s",
-      name,
-      base ? base : "",
-      cached ? cached : "0",
-      defined ? defined : "0",
-      key_set ? CLR_GREEN : CLR_RED,
-      key_set ? "set" : "unset",
-      eff,
-      (api != NULL && strcmp(api, "openai") != 0) ? "  api=" : "",
-      (api != NULL && strcmp(api, "openai") != 0) ? api : "",
-      (refreshed && refreshed[0]) ? refreshed : "never",
-      note);
-
-  cmd_reply(ctx, line);
-}
-
-static void
-cmd_show_llm_service_models(const cmd_ctx_t *ctx, const char *name)
-{
-  char        *e_name;
-  db_result_t *res;
-  char         sql[512];
-  uint32_t     shown = 0;
-
-  e_name = db_escape(name);
-
-  if(e_name == NULL)
-  {
-    cmd_reply(ctx, "error: database unavailable");
-    return;
-  }
-
-  snprintf(sql, sizeof(sql),
-      "SELECT model_id, max_model_len FROM llm_service_models "
-      "WHERE service_name='%s' ORDER BY model_id", e_name);
-  mem_free(e_name);
-
-  res = db_result_alloc();
-
-  if(db_query(sql, res) == SUCCESS && res->ok)
-  {
-    char line[256];
-
-    for(uint32_t r = 0; r < res->rows; r++)
-    {
-      const char *mid = db_result_get(res, r, 0);
-      const char *ml  = db_result_get(res, r, 1);
-
-      if(ml != NULL && ml[0] != '\0')
-        snprintf(line, sizeof(line),
-            "  %s  " CLR_GRAY "ctx=%s" CLR_RESET, mid ? mid : "?", ml);
-      else
-        snprintf(line, sizeof(line), "  %s", mid ? mid : "?");
-
-      cmd_reply(ctx, line);
-      shown++;
-    }
-  }
-
-  db_result_free(res);
-
-  if(shown == 0)
-  {
-    char msg[256];
-    snprintf(msg, sizeof(msg),
-        "  (none — run `llm service %s refresh`)", name);
-    cmd_reply(ctx, msg);
-  }
-}
-
-// Shared SELECT for the list (0-arg) and detail (<name>) surfaces; the
-// WHERE clause is appended by the caller (empty for the full list).
-static void
-cmd_show_llm_service_summary(const cmd_ctx_t *ctx, const char *where_name)
-{
-  db_result_t *res;
-  char         sql[1024];
-  char         where[128];
-  uint32_t     shown = 0;
-
-  where[0] = '\0';
-
-  if(where_name != NULL)
-  {
-    char *e_name = db_escape(where_name);
-
-    // An unescapable filter must not widen into "list everything".
-    if(e_name == NULL)
-    {
-      cmd_reply(ctx, "error: database unavailable");
-      return;
-    }
-
-    snprintf(where, sizeof(where), " WHERE s.name='%s'", e_name);
-    mem_free(e_name);
-  }
-
-  snprintf(sql, sizeof(sql),
-      "SELECT s.name, s.base_url, s.refreshed, "
-      "(SELECT count(*) FROM llm_service_models c "
-      "WHERE c.service_name=s.name), "
-      "(SELECT count(*) FROM llm_models m WHERE m.service_name=s.name), "
-      "s.probe_http, s.api "
-      "FROM llm_services s%s ORDER BY s.name", where);
-
-  res = db_result_alloc();
-
-  if(db_query(sql, res) == SUCCESS && res->ok)
-  {
-    for(uint32_t r = 0; r < res->rows; r++)
-    {
-      llm_service_line(ctx,
-          db_result_get(res, r, 0), db_result_get(res, r, 1),
-          db_result_get(res, r, 2), db_result_get(res, r, 3),
-          db_result_get(res, r, 4), db_result_get(res, r, 5),
-          db_result_get(res, r, 6));
-      shown++;
-    }
-  }
-
-  db_result_free(res);
-
-  if(shown == 0)
-  {
-    if(where_name != NULL)
-      cmd_reply(ctx, "error: no such service");
-    else
-      cmd_reply(ctx,
-          "  (none — add one with `llm add service <name> <base_url>`)");
-  }
-}
-
-static void
-cmd_show_llm_service(const cmd_ctx_t *ctx)
-{
-  const char *name;
-
-  // 0 args → colorized list of all services.
-  if(ctx->parsed == NULL || ctx->parsed->argc < 1)
-  {
-    cmd_reply(ctx, CLR_BOLD "llm services" CLR_RESET);
-    cmd_show_llm_service_summary(ctx, NULL);
-    return;
-  }
-
-  name = ctx->parsed->argv[0];
-
-  // `<name> models` → cached /models list.
-  if(ctx->parsed->argc >= 2 && strcmp(ctx->parsed->argv[1], "models") == 0)
-  {
-    cmd_show_llm_service_models(ctx, name);
-    return;
-  }
-
-  // `<name>` → one-service detail.
-  cmd_show_llm_service_summary(ctx, name);
-}
-
-// -----------------------------------------------------------------------
 // Registration
 // -----------------------------------------------------------------------
 
@@ -2453,6 +1730,10 @@ static const cmd_arg_desc_t ad_llm_test[] = {
 
 static const cmd_arg_desc_t ad_show_models[] = {
   { "type", CMD_ARG_NONE, CMD_ARG_OPTIONAL, 16, NULL },
+};
+
+static const cmd_arg_desc_t ad_show_model[] = {
+  { "name", CMD_ARG_NONE, CMD_ARG_REQUIRED, LLM_MODEL_NAME_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_show_service[] = {
@@ -2709,18 +1990,34 @@ static const cmd_decl_t show_llm_models_decl = {
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_llm_list,
+  .cb          = cmd_show_llm_models,
   .parent_path = "show/llm",
   .abbrev      = "m",
   .arg_desc    = ad_show_models,
   .arg_count   = (uint8_t)(sizeof(ad_show_models) / sizeof(ad_show_models[0])),
 };
 
+// Same standing as `models`: names, ids, settings and counters, and no URL
+// or key — those are on `show llm service <name>`, which stays admin.
+static const cmd_decl_t show_llm_model_decl = {
+  .module      = "llm",
+  .name        = "model",
+  .usage       = "show llm model <name>",
+  .description = "Show one LLM model: settings, dialect and traffic",
+  .group       = USERNS_GROUP_USER,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_show_llm_model,
+  .parent_path = "show/llm",
+  .arg_desc    = ad_show_model,
+  .arg_count   = (uint8_t)(sizeof(ad_show_model) / sizeof(ad_show_model[0])),
+};
+
 static const cmd_decl_t show_llm_service_decl = {
   .module      = "llm",
   .name        = "service",
   .usage       = "show llm service [<name> [models]]",
-  .description = "Show LLM services (list, detail, or cached /models)",
+  .description = "Show LLM services (table, one service, or its /models)",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -2761,10 +2058,10 @@ llm_register_commands(void)
   cmd_register(&llm_test_decl);
   cmd_register(&show_llm_decl);
 
-  // ⭐ The one verb in this file that is not admin (operator's ruling,
-  // 2026-08-23). It prints service names, model names, model ids and
-  // context sizes — no URL and no key, both of which live on
-  // llm_service_line, which is not this renderer. Every other command
+  // ⭐ The two verbs in this file that are not admin (operator's ruling
+  // on `models`, 2026-08-23; `model` shares it). They print names, ids,
+  // settings and counters — no URL and no key, both of which live on
+  // `show llm service <name>`. Every other command
   // registered here stays USERNS_GROUP_ADMIN, `show llm` included: a
   // parent's group does not gate a child's, since dispatch and
   // cmd_permits both read the resolved leaf (core/cmd.c) and neither
@@ -2772,5 +2069,6 @@ llm_register_commands(void)
   // is refused with not_authenticated, which is a named refusal telling
   // them to identify rather than a missing surface.
   cmd_register(&show_llm_models_decl);
+  cmd_register(&show_llm_model_decl);
   cmd_register(&show_llm_service_decl);
 }

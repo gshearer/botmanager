@@ -113,13 +113,21 @@ static time_t           llm_stat_since    = 0;
 typedef struct
 {
   char     name[LLM_MODEL_NAME_SZ];
-  uint64_t requests;        // every delivery, ok or not
-  uint64_t errors;          // deliveries with ok == false
-  uint64_t ok_latency_ms;   // summed over the ok ones ONLY
+  uint64_t requests;            // every delivery, ok or not
+  uint64_t errors;              // deliveries with ok == false
+  uint64_t ok_latency_ms;       // summed over the ok ones ONLY
+  uint64_t prompt_tokens;       // as the provider reported them
+  uint64_t completion_tokens;
 } llm_model_stat_t;
 
+// Two tables of the same shape: one keyed by registered model name, one by
+// service name. The service's is kept rather than summed from its models at
+// render time because a deleted model takes its row's meaning with it — a
+// service's traffic is still its traffic after a model is retired.
 static llm_model_stat_t llm_model_stats_tbl[LLM_MODEL_STATS_MAX];
 static uint32_t         llm_model_stats_n = 0;
+static llm_model_stat_t llm_service_stats_tbl[LLM_MODEL_STATS_MAX];
+static uint32_t         llm_service_stats_n = 0;
 
 // Small utilities
 
@@ -1039,6 +1047,13 @@ llm_ensure_tables(void)
       " PRIMARY KEY (service_name, model_id)"
       ")",
 
+      // What else a listing says about a model, where the provider says it
+      // (llm_listing_parse). A cache, so NULL is "not published", never 0.
+      "ALTER TABLE llm_service_models"
+      " ADD COLUMN IF NOT EXISTS max_output INTEGER,"
+      " ADD COLUMN IF NOT EXISTS created    DATE,"
+      " ADD COLUMN IF NOT EXISTS retires    DATE",
+
       "CREATE TABLE IF NOT EXISTS llm_models ("
       " name          VARCHAR(64)  PRIMARY KEY,"
       " kind          VARCHAR(16)  NOT NULL,"
@@ -1800,7 +1815,7 @@ llm_model_params_cache_put(const char *service, const char *model_id,
 
 // Copy the cached directive set for (service, model_id) into out[] (up to
 // max). Returns the count copied. Takes the read lock.
-static uint32_t
+uint32_t
 llm_model_params_lookup(const char *service, const char *model_id,
     llm_directive_t *out, uint32_t max)
 {
@@ -2417,6 +2432,20 @@ llm_parse_embed_response(llm_request_t *req, const char *body, size_t len)
   uint32_t dim = 0;
 
   const char *scan = p;
+  const char *usage;
+
+  // The traffic counters' only token figure for an embedding: the input it
+  // cost. Floats cannot spell the key, so a body-wide search is exact.
+  usage = util_memstr(body, len, "\"usage\"");
+
+  if(usage != NULL)
+  {
+    long v = 0;
+
+    if(llm_extract_int(usage, len - (size_t)(usage - body),
+        "\"prompt_tokens\"", &v) == SUCCESS && v > 0)
+      req->prompt_tokens = (uint32_t)v;
+  }
 
   size_t vi;
   while(scan < end)
@@ -2818,19 +2847,21 @@ llm_curl_chunk_cb(const curl_response_t *partial, const char *chunk,
 
 static bool llm_issue_request(llm_request_t *req);
 
-// Per-model half of the accumulation below. Caller holds llm_stat_mutex.
+// Per-model and per-service half of the accumulation below. Caller holds
+// llm_stat_mutex.
 //
-// Find-or-insert on the registered name: a `llm del model` + `llm add model`
-// keeps the counters, which is right — this is traffic, not configuration.
+// Find-or-insert on the name: a `llm del model` + `llm add model` keeps the
+// counters, which is right — this is traffic, not configuration.
 static void
-llm_model_stat_bump(const char *name, bool ok, uint64_t ms)
+llm_stat_row_bump(llm_model_stat_t *tbl, uint32_t *n, const char *name,
+    const llm_request_t *req, bool ok, uint64_t ms)
 {
   llm_model_stat_t *m = NULL;
 
-  for(uint32_t i = 0; i < llm_model_stats_n; i++)
-    if(strcmp(llm_model_stats_tbl[i].name, name) == 0)
+  for(uint32_t i = 0; i < *n; i++)
+    if(strcmp(tbl[i].name, name) == 0)
     {
-      m = &llm_model_stats_tbl[i];
+      m = &tbl[i];
       break;
     }
 
@@ -2838,14 +2869,16 @@ llm_model_stat_bump(const char *name, bool ok, uint64_t ms)
   {
     // A full table drops the sample silently rather than allocating on the
     // delivery path; the renderer's own row count is what would say so.
-    if(llm_model_stats_n >= LLM_MODEL_STATS_MAX)
+    if(*n >= LLM_MODEL_STATS_MAX)
       return;
 
-    m = &llm_model_stats_tbl[llm_model_stats_n++];
+    m = &tbl[(*n)++];
     strlcpy(m->name, name, sizeof m->name);
   }
 
   m->requests++;
+  m->prompt_tokens     += req->prompt_tokens;
+  m->completion_tokens += req->completion_tokens;
 
   // A failed request's elapsed time is a timeout, not a speed: averaging it
   // in makes a healthy model look slow.
@@ -2872,7 +2905,10 @@ llm_accumulate_stats(llm_request_t *req, bool ok)
   llm_stat_compl   += req->completion_tokens;
   llm_stat_time_ms += ms;
 
-  llm_model_stat_bump(req->model_name, ok, ms);
+  llm_stat_row_bump(llm_model_stats_tbl, &llm_model_stats_n,
+      req->model_name, req, ok, ms);
+  llm_stat_row_bump(llm_service_stats_tbl, &llm_service_stats_n,
+      req->service_name, req, ok, ms);
 
   pthread_mutex_unlock(&llm_stat_mutex);
 }
@@ -3985,8 +4021,9 @@ llm_get_stats(llm_stats_t *out)
 // FAIL means this model has no row, which is NOT the same as zero requests:
 // a registered model that has never run was never inserted. `out->since` is
 // filled either way, so a caller can report the window whatever it finds.
-bool
-llm_model_stats(const char *name, llm_model_stats_t *out)
+static bool
+llm_stat_row_read(const llm_model_stat_t *tbl, const uint32_t *n,
+    const char *name, llm_model_stats_t *out)
 {
   bool found = false;
 
@@ -3997,13 +4034,15 @@ llm_model_stats(const char *name, llm_model_stats_t *out)
 
   pthread_mutex_lock(&llm_stat_mutex);
 
-  for(uint32_t i = 0; i < llm_model_stats_n; i++)
-    if(strcmp(llm_model_stats_tbl[i].name, name) == 0)
+  for(uint32_t i = 0; i < *n; i++)
+    if(strcmp(tbl[i].name, name) == 0)
     {
-      out->requests      = llm_model_stats_tbl[i].requests;
-      out->errors        = llm_model_stats_tbl[i].errors;
-      out->ok_latency_ms = llm_model_stats_tbl[i].ok_latency_ms;
-      found              = true;
+      out->requests          = tbl[i].requests;
+      out->errors            = tbl[i].errors;
+      out->ok_latency_ms     = tbl[i].ok_latency_ms;
+      out->prompt_tokens     = tbl[i].prompt_tokens;
+      out->completion_tokens = tbl[i].completion_tokens;
+      found                  = true;
       break;
     }
 
@@ -4012,6 +4051,20 @@ llm_model_stats(const char *name, llm_model_stats_t *out)
   pthread_mutex_unlock(&llm_stat_mutex);
 
   return(found ? SUCCESS : FAIL);
+}
+
+bool
+llm_model_stats(const char *name, llm_model_stats_t *out)
+{
+  return(llm_stat_row_read(llm_model_stats_tbl, &llm_model_stats_n, name,
+      out));
+}
+
+bool
+llm_service_stats(const char *name, llm_model_stats_t *out)
+{
+  return(llm_stat_row_read(llm_service_stats_tbl, &llm_service_stats_n,
+      name, out));
 }
 
 void

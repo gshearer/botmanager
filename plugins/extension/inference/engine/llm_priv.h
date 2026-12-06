@@ -10,6 +10,7 @@
 
 #include "common.h"
 #include "clam.h"
+#include "cmd.h"
 #include "curl.h"
 #include "kv.h"
 #include "alloc.h"
@@ -117,6 +118,10 @@ void llm_get_stats(llm_stats_t *out);
 
 // Per-model counters. Also exposed through inference.h's dlsym shim.
 bool llm_model_stats(const char *name, llm_model_stats_t *out);
+
+// The same counters keyed by service name: every delivery through any of
+// its models, including models since deleted. FAIL means no traffic yet.
+bool llm_service_stats(const char *name, llm_model_stats_t *out);
 
 typedef void (*llm_iter_cb_t)(const char *model_name, llm_kind_t kind,
     bool streaming, uint32_t elapsed_secs, void *data);
@@ -440,6 +445,20 @@ const char *llm_api_to_str(llm_api_t a);
 // The service's protocol by name (rdlocks the service list). FAIL if no
 // such service.
 bool        llm_service_api(const char *name, llm_api_t *out);
+
+// The learned dialect directives for (service, model_id), copied into
+// out[] (at most max). Returns the count. Takes the params read lock.
+uint32_t    llm_model_params_lookup(const char *service,
+                const char *model_id, llm_directive_t *out, uint32_t max);
+
+// The show surfaces (llm_show.c), registered by llm_cmd.c.
+void        cmd_show_llm(const cmd_ctx_t *ctx);
+void        cmd_show_llm_models(const cmd_ctx_t *ctx);
+void        cmd_show_llm_model(const cmd_ctx_t *ctx);
+void        cmd_show_llm_service(const cmd_ctx_t *ctx);
+
+// Canonical wire id: Google's "models/" listing prefix stripped (llm_cmd.c).
+const char *llm_model_id_canon(const char *model_id);
 
 // Attach the credential headers `api` expects. A NULL or empty key sends
 // no credential; an Anthropic request still gets its version header,

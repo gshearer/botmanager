@@ -351,7 +351,7 @@ typedef void (*llm_tts_done_cb_t)(const llm_tts_response_t *resp);
 // retakes that lock recursively or takes a second one beneath it, and
 // both `!show ask` and `!show imagine` did until 2026-08-23. Snapshot
 // from the parameters here and do everything else after the walk;
-// llm_cmd.c's llm_list_iter_cb / llm_list_annotate is the shape.
+// llm_show.c's llm_show_models_cb / llm_show_models_snapshot is the shape.
 #ifndef BM_LLM_MODEL_ITER_CB_T_DEFINED
 #define BM_LLM_MODEL_ITER_CB_T_DEFINED
 typedef void (*llm_model_iter_cb_t)(const char *name, llm_kind_t kind,
@@ -379,6 +379,8 @@ typedef struct
   uint64_t requests;
   uint64_t errors;
   uint64_t ok_latency_ms;
+  uint64_t prompt_tokens;          // as each provider reported them
+  uint64_t completion_tokens;
   time_t   since;
 } llm_model_stats_t;
 
