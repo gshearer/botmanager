@@ -896,9 +896,10 @@ ask_submit_from(ask_req_t *r)
 // Whether a failure is the model's to own, so the next candidate may take
 // the same question. A 400 is about the request — the question, a
 // parameter — and the next model would refuse it too, on somebody else's
-// bill; so would any other 4xx but auth, a missing model, a timeout and a
-// rate limit. No status at all is a transfer that never got an answer, and
-// a 2xx here is a body that could not be read.
+// bill; so would any other 4xx but auth, an account out of credit (402 —
+// Google's prepay ran dry 12-06), a missing model, a timeout and a rate
+// limit. No status at all is a transfer that never got an answer, and a
+// 2xx here is a body that could not be read.
 static bool
 ask_failure_moves_on(long status)
 {
@@ -908,6 +909,7 @@ ask_failure_moves_on(long status)
   switch(status)
   {
     case 401:
+    case 402:
     case 403:
     case 404:
     case 408:
