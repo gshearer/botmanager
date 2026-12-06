@@ -64,8 +64,11 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   { "plugin.ask.effort_allow", KV_STR, "*",
     "Absolute allowlist of reasoning_effort values !ask may be asked for"
     " ('*' = any the model declares); the bot tier may only narrow this. A raised effort spends the operator's paid quota" },
-  { "plugin.ask.max_tokens", KV_UINT32, "3000",
-    "Hard ceiling on max_tokens per !ask; the bot tier may only lower it" },
+  { "plugin.ask.max_tokens", KV_UINT32, "0",
+    "Ceiling on max_tokens per !ask; the bot tier may only lower it. 0 ="
+    " no !ask cap: the service's llm.service.<n>.max_tokens applies, and"
+    " none there leaves it to the provider. Thinking spends from this, and"
+    " max_lines is the flood guard, so leave it 0 unless a model runs away" },
   { "plugin.ask.max_lines",  KV_UINT32, "30",
     "Hard ceiling on reply lines per answer (flood guard); the bot tier may"
     " only lower it" },
@@ -395,7 +398,9 @@ ask_scope_resolve(const char *bot_name, ask_scope_t *s)
   s->effort_bot    = ask_kv_bot(bot_name, "effort_allow");
 
   s->max_lines  = ask_ceiling(bot_name, "max_lines",  1);
-  s->max_tokens = ask_ceiling(bot_name, "max_tokens", 1);
+  // Floor 0, not 1: 0 is "no !ask cap, defer to the service", which the
+  // engine resolves at submit (llm_max_tokens_in_force).
+  s->max_tokens = ask_ceiling(bot_name, "max_tokens", 0);
   s->max_cols   = ask_ceiling(bot_name, "max_cols",   ASK_WRAP_COLS_MIN);
 
   // Clamp to what the emit buffer can carry: a wider setting would leave
@@ -1128,8 +1133,11 @@ ask_done(const llm_chat_response_t *resp)
   // (that path prints its own "…(truncated)" — a different cause).
   if(!flood_capped && resp->finish_reason != NULL
       && strcasecmp(resp->finish_reason, "length") == 0)
-    cmd_reply(&ctx, "⋯ (answer cut off at the model's token limit — ask a"
-        " narrower question or raise plugin.ask.max_tokens)");
+    cmd_reply(&ctx, r->max_tokens > 0
+        ? "⋯ (answer cut off at the model's token limit — ask a"
+          " narrower question or raise plugin.ask.max_tokens)"
+        : "⋯ (answer cut off at the model's token limit — ask a"
+          " narrower question)");
 
   mem_free(text);
 
@@ -1674,8 +1682,13 @@ show_ask_handler(const cmd_ctx_t *ctx)
     }
 
   // Ceilings a caller hits without ever being told the number.
-  snprintf(value, sizeof(value), "%u tokens  ·  %u lines  ·  %u columns",
-      scope.max_tokens, scope.max_lines, scope.max_cols);
+  if(scope.max_tokens > 0)
+    snprintf(value, sizeof(value), "%u tokens  ·  %u lines  ·  %u columns",
+        scope.max_tokens, scope.max_lines, scope.max_cols);
+  else
+    snprintf(value, sizeof(value), "service's tokens  ·  %u lines  ·  %u"
+        " columns", scope.max_lines, scope.max_cols);
+
   ask_card(ctx, "limits", value);
 
   // The constraint, not a catalogue. With every tier open there is nothing

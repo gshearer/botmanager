@@ -222,8 +222,11 @@ typedef enum
 #define LLM_ANTH_VERSION        "2026-10-21"
 
 // The Messages API requires max_tokens on every request; this is what a
-// request that resolved to "no cap" (0) sends instead.
-#define LLM_ANTH_MAX_TOKENS     8192
+// request that resolved to "no cap" (0) sends instead. It stands in for
+// "no cap", so it is sized for thinking, which spends from it: Claude
+// thinks before every answer. Generous, not the model's 128K maximum —
+// llm.timeout_secs ends a non-streamed request long before that.
+#define LLM_ANTH_MAX_TOKENS     32768
 
 // Growable string builder for request bodies (llm.c). Shared with
 // llm_anthropic.c, which writes the Messages dialect into the same buffer.
