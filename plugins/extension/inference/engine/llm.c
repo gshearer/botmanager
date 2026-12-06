@@ -11,6 +11,7 @@
 #include "userns.h"
 #include "util.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
@@ -1553,10 +1554,41 @@ llm_extract_squoted(const char *body, size_t len, const char *anchor,
   return(SUCCESS);
 }
 
-// Parse an OpenAI-style invalid_request_error body into one candidate
-// directive. Returns SUCCESS if the grammar matched. The offending field is
-// taken verbatim from the message; the caller gates it against the set of
-// fields the builder actually emits.
+// Copy the bare identifier ([A-Za-z0-9_]+) that begins immediately after
+// `anchor` within [body, +len) into out. SUCCESS if a non-empty one fits.
+static bool
+llm_extract_ident(const char *body, size_t len, const char *anchor,
+    char *out, size_t out_sz)
+{
+  const char *a = util_memstr(body, len, anchor);
+  const char *end = body + len;
+  const char *p;
+  const char *q;
+  size_t      n;
+
+  if(a == NULL)
+    return(FAIL);
+
+  p = a + strlen(anchor);
+
+  for(q = p; q < end && (isalnum((unsigned char)*q) || *q == '_'); q++)
+    ;
+
+  n = (size_t)(q - p);
+
+  if(n == 0 || n >= out_sz)
+    return(FAIL);
+
+  memcpy(out, p, n);
+  out[n] = '\0';
+  return(SUCCESS);
+}
+
+// Parse a parameter-rejection 400 body into one candidate directive.
+// Returns SUCCESS if a grammar matched. The offending field is taken
+// verbatim from the message; the caller gates it against the set of fields
+// the builder actually emits, which is what bounds a false match to a field
+// whose provider default we would have accepted anyway.
 static bool
 llm_negotiate_parse(const char *body, size_t len, llm_directive_t *out)
 {
@@ -1564,6 +1596,24 @@ llm_negotiate_parse(const char *body, size_t len, llm_directive_t *out)
   char repl[LLM_DIR_FIELD_SZ];
 
   memset(out, 0, sizeof(*out));
+
+  // xAI: {"code":"400","error":"Argument not supported: size"} — unquoted,
+  // no error type, never a replacement, so always a DROP. Measured
+  // 2026-12-06 on grok-imagine-image-2.0's images endpoint, which takes no
+  // `size` at all.
+  if(llm_extract_ident(body, len, "Argument not supported: ",
+      field, sizeof(field)) == SUCCESS)
+  {
+    snprintf(out->field, sizeof(out->field), "%s", field);
+    out->action = LLM_DIR_DROP;
+    return(SUCCESS);
+  }
+
+  // Every grammar below is OpenAI's, and OpenAI types the error; requiring
+  // the type keeps a stray phrase in some other server's prose from
+  // matching.
+  if(util_memstr(body, len, "invalid_request_error") == NULL)
+    return(FAIL);
 
   // "Unsupported parameter: '<P>' is not supported ... [Use '<Q>' instead]"
   // "Unknown parameter: '<P>'." — the images endpoint's wording for a field
@@ -3265,20 +3315,19 @@ llm_curl_done_cb(const curl_response_t *resp)
           "http %ld", resp->status);
   }
 
-  // Dialect negotiation (LLM-DIALECT-1): an OpenAI-style 400 parameter error
-  // names its own fix. Parse it off the raw body (not the truncated errbuf),
-  // learn the directive, and schedule a corrective retry with a rebuilt body.
-  // Gated to the two kinds that keep a rebuildable prefix (chat, image), and
-  // for chat to requests that haven't streamed any bytes.
+  // Dialect negotiation (LLM-DIALECT-1): a 400 parameter error names its
+  // own fix. Parse it off the raw body (not the truncated errbuf), learn the
+  // directive, and schedule a corrective retry with a rebuilt body. Gated to
+  // the two kinds that keep a rebuildable prefix (chat, image), and for chat
+  // to requests that haven't streamed any bytes. Which bodies are
+  // recognisable is llm_negotiate_parse's to say.
   if(!ok
       && (req->type == LLM_REQ_CHAT || req->type == LLM_REQ_IMAGE)
-      && req->api == LLM_API_OPENAI   // the parser reads OpenAI's phrasing
+      && req->api == LLM_API_OPENAI   // the OpenAI-compatible request shape
       && resp->status == 400
       && resp->curl_code == 0
       && (!req->streaming || req->bytes_seen == 0)
-      && resp->body != NULL && resp->body_len > 0
-      && util_memstr(resp->body, resp->body_len,
-             "invalid_request_error") != NULL)
+      && resp->body != NULL && resp->body_len > 0)
   {
     llm_directive_t d;
 
