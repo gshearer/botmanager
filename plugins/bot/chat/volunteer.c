@@ -894,7 +894,7 @@ volunteer_submit(chatbot_state_t *st, const volunteer_job_t *job,
   // it keeps the bridge — a volunteered line may legitimately reach for
   // a command.
   chatbot_reply_submit(st, &msg, false, false, false, false, NULL,
-      &job->chunk);
+      &job->chunk, NULL);
   method_release(method);
 }
 

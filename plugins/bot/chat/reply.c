@@ -795,7 +795,7 @@ nl_bridge_ask_task(task_t *t)
     // momentarily finished.
     if(!chatbot_hold_disowned(&d->hold))
       chatbot_reply_submit(d->st, &d->msg, false, d->was_addressed,
-          d->is_direct, true, NULL, NULL);
+          d->is_direct, true, NULL, NULL, NULL);
 
     chatbot_hold_unlink(&d->hold);
     mem_free(d);
@@ -4282,7 +4282,8 @@ req_load_channel_dossier(chatbot_req_t *r, const char *botname)
 void
 chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
     bool is_heard, bool was_addressed, bool is_direct_address,
-    bool nl_bridge_off, const char *fallback, const knowledge_chunk_t *pin)
+    bool nl_bridge_off, const char *fallback, const knowledge_chunk_t *pin,
+    const char *text)
 {
   uint32_t top_k;
   uint32_t rr_cap;
@@ -4331,7 +4332,9 @@ chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
   // the coalesce path already prepended "* <sender> ". Without this, the
   // non-coalesced path would hand the LLM a bare verb ("tosses lessclam
   // a donut") with no structural signal that this is an action.
-  if(msg->is_action && strncmp(msg->text, "* ", 2) != 0)
+  if(text != NULL)
+    strlcpy(r->text, text, sizeof(r->text));
+  else if(msg->is_action && strncmp(msg->text, "* ", 2) != 0)
     snprintf(r->text, sizeof(r->text), "* %s %s", msg->sender, msg->text);
   else
     strlcpy(r->text, msg->text, sizeof(r->text));

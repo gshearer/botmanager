@@ -41,10 +41,11 @@
 // degrades to verbatim delivery at the bridge, never to silence.
 #define INTERPRET_SLOTS        8
 
-// Capture cap. The cue must fit METHOD_TEXT_SZ (2048) alongside its
-// header and the question excerpt, so the fence budget is what is
-// left of that at build time; this buffer only bounds accumulation.
-#define INTERPRET_BUF_SZ       2048
+// Capture cap: what the persona may read of a command's output. Sized
+// for a whole help page (the longest, `ask -v`, is 2.4 KB) with room
+// to grow; the cue carries all of it (INTERPRET_CUE_SZ below), so this
+// is the one bound on the fence.
+#define INTERPRET_BUF_SZ       4096
 
 // The premise is the cue's opening sentence, composed by whoever
 // opened the capture — "X asked '…' and you ran /y" from the bridge,
@@ -55,13 +56,15 @@
 #define INTERPRET_PREMISE_SZ   768
 
 // The cue's fixed head: `[internal cue: ` + premise + ' ' + the rendered
-// block + the fence opener. Derived, so its worst case (1830) always
-// leaves the fence and its truncated tail room inside METHOD_TEXT_SZ.
+// block + the fence opener. The whole cue is that head, the capture and
+// the longer closing tail, so every capture fits whole and nothing but
+// INTERPRET_BUF_SZ ever truncates it.
 #define INTERPRET_HEAD_SZ \
   (15 + INTERPRET_PREMISE_SZ + 1 + CHATBOT_CUE_BLOCK_SZ + 22)
+#define INTERPRET_CUE_SZ  (INTERPRET_HEAD_SZ + INTERPRET_BUF_SZ + 64)
 
-_Static_assert(INTERPRET_HEAD_SZ + 128 < METHOD_TEXT_SZ,
-    "interpret cue head leaves no room for the command's output");
+_Static_assert(INTERPRET_CUE_SZ <= CHATBOT_REQ_TEXT_SZ,
+    "an interpret cue must fit a request's text whole");
 
 #define INTERPRET_SETTLE_MIN_MS      100
 
@@ -259,10 +262,11 @@ interpret_sink_cb(void *data, const char *line, cmd_result_t result)
   pthread_mutex_unlock(&interpret_mutex);
 }
 
-// Build the internal cue into msg->text. The premise and header are
-// fixed spend; the fence gets whatever budget remains, truncating at
-// the cap with an explicit marker so the model never mistakes a cut
-// block for a complete one.
+// Build the internal cue into `out` (INTERPRET_CUE_SZ). The premise and
+// header are fixed spend and the buffer is sized to carry the whole
+// capture after them; the fence still truncates at whatever budget
+// remains, with an explicit marker, so a head that somehow outgrew its
+// arithmetic costs output the model is told it lost, never an overrun.
 //
 // The addressee is named imperatively ("Answer <nick> now"), the shape
 // the soul delivery cues use — the earlier possessive framing ("to
@@ -270,7 +274,7 @@ interpret_sink_cb(void *data, const char *line, cmd_result_t result)
 // in the ack, while the imperative shape ran 12/12 right-nick across
 // the SOUL-2/3 batteries.
 static void
-interpret_build_cue(method_msg_t *msg, const char *sender,
+interpret_build_cue(char *out, size_t out_sz, const char *sender,
     const char *premise, const char *capture, bool truncated,
     const chatbot_base_t *base, bool spoken, cmd_result_t result)
 {
@@ -320,8 +324,7 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
           "promise to retry, follow up, or fetch anything later — you "
           "cannot.", sender);
 
-    snprintf(msg->text, sizeof(msg->text), "[internal cue: %s %s]",
-        premise, body);
+    snprintf(out, out_sz, "[internal cue: %s %s]", premise, body);
     return;
   }
 
@@ -335,8 +338,7 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
           "retry, follow up, or fetch anything later — you cannot.",
           sender);
 
-    snprintf(msg->text, sizeof(msg->text), "[internal cue: %s %s]",
-        premise, body);
+    snprintf(out, out_sz, "[internal cue: %s %s]", premise, body);
     return;
   }
 
@@ -360,7 +362,7 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
         sizeof(head));
 
   hlen = strlen(head);
-  memcpy(msg->text, head, hlen + 1);
+  memcpy(out, head, hlen + 1);
   o = hlen;
 
   // Fence budget: leave room for the truncation marker + closing fence.
@@ -372,8 +374,8 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
     // `o` is now a function of an authored block, so the subtraction
     // that used to be provably positive is a claim. An unchecked
     // underflow here is a 2 KB memcpy from a size_t near SIZE_MAX.
-    cap  = (o + sizeof(tail_trunc)) < sizeof(msg->text)
-        ? sizeof(msg->text) - 1 - o - (sizeof(tail_trunc) - 1)
+    cap  = (o + sizeof(tail_trunc)) < out_sz
+        ? out_sz - 1 - o - (sizeof(tail_trunc) - 1)
         : 0;
     clen = strlen(capture);
 
@@ -383,23 +385,23 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
       truncated = true;
     }
 
-    memcpy(msg->text + o, capture, clen);
+    memcpy(out + o, capture, clen);
     o += clen;
 
     if(truncated)
     {
-      memcpy(msg->text + o, tail_trunc, sizeof(tail_trunc));
+      memcpy(out + o, tail_trunc, sizeof(tail_trunc));
       o += sizeof(tail_trunc) - 1;
     }
 
     else
     {
-      memcpy(msg->text + o, tail_full, sizeof(tail_full));
+      memcpy(out + o, tail_full, sizeof(tail_full));
       o += sizeof(tail_full) - 1;
     }
   }
 
-  msg->text[o] = '\0';
+  out[o] = '\0';
 }
 
 // Close a capture and hand its block to the persona. `deadline` covers
@@ -414,6 +416,7 @@ interpret_flush(uint32_t idx, uint64_t sink_id, bool deadline)
   char     premise[INTERPRET_PREMISE_SZ];
   char     cmd[CMD_NAME_SZ];
   char     capture[INTERPRET_BUF_SZ];
+  char     cue[INTERPRET_CUE_SZ];
   char     sender[METHOD_SENDER_SZ];
   bool     truncated;
   bool     was_addressed;
@@ -472,8 +475,8 @@ interpret_flush(uint32_t idx, uint64_t sink_id, bool deadline)
       deadline ? ", deadline" : "");
 
   base = chatbot_base_load();
-  interpret_build_cue(&msg, sender, premise, capture, truncated, base,
-      spoken, result);
+  interpret_build_cue(cue, sizeof(cue), sender, premise, capture,
+      truncated, base, spoken, result);
   chatbot_base_free(base);
 
   msg.timestamp     = time(NULL);
@@ -486,7 +489,7 @@ interpret_flush(uint32_t idx, uint64_t sink_id, bool deadline)
   // putting one on the wire unvoiced is the bare tool dump this module
   // exists to prevent.
   chatbot_reply_submit(st, &msg, false, was_addressed, is_direct, true,
-      lines == 1 ? capture : NULL, NULL);
+      lines == 1 ? capture : NULL, NULL, cue);
 }
 
 uint64_t

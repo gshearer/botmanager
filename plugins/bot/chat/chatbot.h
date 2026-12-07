@@ -43,16 +43,21 @@
 // COMMANDS preamble at roughly 500 bytes; the rest are a paragraph.
 #define CHATBOT_BASE_RENDER_SZ  2048
 
-// …except in the interpret cue, where the block shares one METHOD_TEXT_SZ
-// message with the premise AND the command's own output. The head there
-// carries `[internal cue: ` + premise (INTERPRET_PREMISE_SZ) + ' ' + this
-// + the fence opener, and is sized from these constants
-// (INTERPRET_HEAD_SZ). Raising either one narrows what is left for the
-// answer the persona is being asked to read. ⚠ The render cuts at this
-// size SILENTLY, so it must hold [[tool-answer]] with $ROOM expanded:
-// at 704 the written-room render (745 bytes) lost its closing "never
-// promise to retry" sentence on every bridged reply.
-#define CHATBOT_CUE_BLOCK_SZ    1024
+// …and in the interpret cue, which carries `[internal cue: ` + premise +
+// ' ' + this + the fenced command output in one CHATBOT_REQ_TEXT_SZ turn
+// (interpret.c derives the arithmetic and asserts it). ⚠ The render cuts
+// at this size SILENTLY, so it must hold [[tool-answer]] with $ROOM
+// expanded — the spoken room is the long one (1300 bytes 12-07). At 704
+// the written render (745) lost its closing "never promise to retry"
+// sentence on every bridged reply, and a spoken one lost half the room.
+#define CHATBOT_CUE_BLOCK_SZ    2048
+
+// A request's text: a heard line, framed "* <sender> <text>" when it is
+// an emote, or an internal cue. A cue is NOT bounded by METHOD_TEXT_SZ —
+// interpret's carries a whole captured command output (a help page runs
+// to 2.4 KB) under its own instructions — so it rides beside the message
+// (chatbot_reply_submit's `text`) rather than in it.
+#define CHATBOT_REQ_TEXT_SZ     8192
 #define CHATBOT_BASE_BLOCKS_MAX 32
 #define CHATBOT_BASE_TOKEN_SZ   32
 
@@ -913,9 +918,13 @@ bool chatbot_label_is_zip(const char *label);
 // pin is a knowledge chunk the turn is ABOUT — rendered first in the
 // KNOWLEDGE block under CHATBOT_PIN_LABEL whatever retrieval returns.
 // NULL on every submit but volunteer's. Copied; the caller keeps it.
+// text, when non-NULL, is the turn's text in place of msg->text — up to
+// CHATBOT_REQ_TEXT_SZ, which a method message cannot carry. NULL on
+// every submit but interpret's, whose cue holds a captured output.
 void chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
     bool is_heard, bool was_addressed, bool is_direct_address,
-    bool nl_bridge_off, const char *fallback, const knowledge_chunk_t *pin);
+    bool nl_bridge_off, const char *fallback, const knowledge_chunk_t *pin,
+    const char *text);
 
 // Image-vision sibling of chatbot_reply_submit. Seeds the vision
 // fields (image_b64 ownership transfers in from the caller; mime is
@@ -1197,9 +1206,9 @@ typedef struct
   char            channel[METHOD_CHANNEL_SZ];
   char            reply_target[METHOD_CHANNEL_SZ];
   // Holds the *framed* line, not the raw one: an emote arrives as a bare
-  // verb and is re-framed "* <sender> <text>" before the model sees it,
-  // so the field is a whole method text plus that prefix.
-  char            text[METHOD_TEXT_SZ + METHOD_SENDER_SZ + 2];
+  // verb and is re-framed "* <sender> <text>" before the model sees it —
+  // or an internal cue, which outgrows a method text (CHATBOT_REQ_TEXT_SZ).
+  char            text[CHATBOT_REQ_TEXT_SZ];
 
   uint32_t        ns_id;
   int             user_id;
