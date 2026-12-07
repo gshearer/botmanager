@@ -41,7 +41,7 @@ static void
 wm_cmd_whenmoon_mw_parent(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /whenmoon mw <enable|disable|global> <exchange|on|off>");
+      "usage: whenmoon mw <enable|disable|global> <exchange|on|off>");
 }
 
 static void
@@ -55,7 +55,7 @@ wm_cmd_whenmoon_mw_enable(const cmd_ctx_t *ctx)
 
   if(!wm_dl_next_token(&p, exch_tok, sizeof(exch_tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon mw enable <exchange>");
+    cmd_reply(ctx, "usage: whenmoon mw enable <exchange>");
     return;
   }
 
@@ -83,7 +83,7 @@ wm_cmd_whenmoon_mw_disable(const cmd_ctx_t *ctx)
 
   if(!wm_dl_next_token(&p, exch_tok, sizeof(exch_tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon mw disable <exchange>");
+    cmd_reply(ctx, "usage: whenmoon mw disable <exchange>");
     return;
   }
 
@@ -111,7 +111,7 @@ wm_cmd_whenmoon_mw_global(const cmd_ctx_t *ctx)
 
   if(!wm_dl_next_token(&p, arg_tok, sizeof(arg_tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon mw global <on|off>");
+    cmd_reply(ctx, "usage: whenmoon mw global <on|off>");
     return;
   }
 

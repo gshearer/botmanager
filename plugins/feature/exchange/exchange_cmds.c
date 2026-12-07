@@ -309,7 +309,7 @@ exch_cmd_tickers(const cmd_ctx_t *ctx)
   if(!exch_first_token(ctx != NULL ? ctx->args : NULL,
         exch_tok, sizeof(exch_tok)))
   {
-    cmd_reply(ctx, "usage: /exchange tickers <exchange>");
+    cmd_reply_usage(ctx, "exchange tickers <exchange>");
     return;
   }
 
@@ -375,7 +375,7 @@ exch_cmd_tickers(const cmd_ctx_t *ctx)
 static void
 exch_cmd_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /exchange tickers <exchange>");
+  cmd_reply_usage(ctx, "exchange tickers <exchange>");
 }
 
 static const cmd_decl_t exchange_decl = {

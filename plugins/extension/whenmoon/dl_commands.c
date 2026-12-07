@@ -392,7 +392,7 @@ wm_dl_cmd_download_cancel(const cmd_ctx_t *ctx, whenmoon_state_t *st,
 
   if(!wm_dl_next_token(&p, tok, sizeof(tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon download cancel <job_id>");
+    cmd_reply(ctx, "usage: whenmoon download cancel <job_id>");
     return;
   }
 
@@ -438,9 +438,9 @@ wm_dl_cmd_download(const cmd_ctx_t *ctx)
   if(!wm_dl_next_token(&p, first_tok, sizeof(first_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon download <exch>-<base>-<quote>"
+        "usage: whenmoon download <exch>-<base>-<quote>"
         " [--gaps] [<date> [<date>]]"
-        " | /whenmoon download cancel <job_id>"
+        " | whenmoon download cancel <job_id>"
         "  (no dates = freshen the tail; --gaps = full gap scan;"
         " date = MM/dd/yyyy or YYYY-MM-DD)");
     return;
@@ -561,7 +561,7 @@ wm_dl_cmd_show_download_candles(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, end_tok,   sizeof(end_tok)))
   {
     cmd_reply(ctx,
-        "usage: /show whenmoon download candles"
+        "usage: show whenmoon download candles"
         " <exch>-<base>-<quote>"
         " <date> <date>  (date = MM/dd/yyyy or YYYY-MM-DD)");
     return;
@@ -588,11 +588,20 @@ wm_dl_cmd_show_download_candles(const cmd_ctx_t *ctx)
     return;
   }
 
-  market_id = wm_market_lookup_or_create(exch, base, quote, symbol);
+  // HA-WM-3: a show verb looks up only. A pair with no registry row has
+  // no candles to show, and creating its row here would let a typo
+  // write to the registry.
+  if(wm_market_lookup(exch, symbol, &market_id) != SUCCESS)
+  {
+    cmd_reply(ctx, "market lookup failed");
+    return;
+  }
 
   if(market_id < 0)
   {
-    cmd_reply(ctx, "market lookup/create failed");
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    snprintf(line, sizeof(line), "no such market: %s", pair);
+    cmd_reply(ctx, line);
     return;
   }
 
@@ -651,7 +660,7 @@ static void
 wm_dl_parent_show_download(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /show whenmoon download <status|candles> ...");
+      "usage: show whenmoon download <status|candles> ...");
 }
 
 // ------------------------------------------------------------------ //

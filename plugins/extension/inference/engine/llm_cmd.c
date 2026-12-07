@@ -1590,7 +1590,7 @@ cmd_llm_test(const cmd_ctx_t *ctx)
   if(k != LLM_KIND_CHAT && k != LLM_KIND_IMAGE && k != LLM_KIND_EMBED)
   {
     cmd_reply(ctx, "error: `llm test` does not cover the speech kinds — "
-        "try `/bot <name> say <text>` for a tts model, and speak to the robot "
+        "try `bot <name> say <text>` for a tts model, and speak to the robot "
         "for an stt one");
     return;
   }
@@ -1744,7 +1744,7 @@ static const cmd_arg_desc_t ad_show_service[] = {
 static void
 cmd_llm_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /llm <add|del|set|service|probe|test> ...");
+  cmd_reply_usage(ctx, "llm <add|del|set|service|probe|test> ...");
 }
 
 static void

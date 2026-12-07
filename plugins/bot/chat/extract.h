@@ -53,7 +53,23 @@ void extract_register_config(void);
 // is wearing right now, or one of its `bot.<n>.aka` short names.
 bool extract_is_bot_name(const char *alias);
 
-size_t extract_run_once(const char *bot_name, uint32_t ns_id);
+// Why a sweep wrote what it wrote. Only an operator asking by hand
+// reads it (bot <name> dossiersweep): a sweep that ran and found nothing
+// and one that never ran both return 0 facts, and they mean opposite
+// things. EXTRACT_RAN is the only value under which the model was asked.
+typedef enum
+{
+  EXTRACT_RAN = 0,
+  EXTRACT_NOT_READY,     // the extractor is not initialised
+  EXTRACT_DISABLED,      // behavior.fact_extract.enabled is 0
+  EXTRACT_RATE_LIMITED,  // behavior.fact_extract.max_per_hour reached
+  EXTRACT_NOTHING_NEW,   // no logged message past the high-water mark
+  EXTRACT_NO_MODEL,      // neither chat_model nor llm.default_chat_model
+} extract_outcome_t;
+
+// `why` may be NULL.
+size_t extract_run_once(const char *bot_name, uint32_t ns_id,
+    extract_outcome_t *why);
 
 // Start / stop a periodic extraction sweep for a bot instance.
 // extract_schedule is idempotent: calling it twice for the same bot

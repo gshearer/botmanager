@@ -65,6 +65,7 @@ typedef struct
   tmdb_media_t forced;
   bool         verbose;
   bool         weekly;
+  bool         type_clash;              // two different type flags: refuse
   char         query[TMDBCMD_QUERY_SZ];
 } tmdb_args_t;
 

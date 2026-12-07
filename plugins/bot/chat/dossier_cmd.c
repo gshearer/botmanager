@@ -26,15 +26,36 @@ llm_verb_dossiersweep(const cmd_ctx_t *ctx)
 
   userns_t *ns = bot_get_userns(bot);
   long ms;
-  char buf[128];
+  char buf[160];
   size_t n;
   struct timespec t0, t1;
+  extract_outcome_t why;
+  const char *skip = NULL;
 
   if(ns == NULL) { cmd_reply(ctx, "bot has no userns bound"); return; }
 
   clock_gettime(CLOCK_MONOTONIC, &t0);
-  n = extract_run_once(bot_inst_name(bot), ns->id);
+  n = extract_run_once(bot_inst_name(bot), ns->id, &why);
   clock_gettime(CLOCK_MONOTONIC, &t1);
+
+  switch(why)
+  {
+    case EXTRACT_RAN:          break;
+    case EXTRACT_NOT_READY:    skip = "the extractor is not running"; break;
+    case EXTRACT_DISABLED:
+      skip = "behavior.fact_extract.enabled is off for this bot"; break;
+    case EXTRACT_RATE_LIMITED:
+      skip = "behavior.fact_extract.max_per_hour is reached"; break;
+    case EXTRACT_NOTHING_NEW:  skip = "nothing new has been said"; break;
+    case EXTRACT_NO_MODEL:     skip = "the bot has no chat model"; break;
+  }
+
+  if(skip != NULL)
+  {
+    snprintf(buf, sizeof(buf), "no sweep: %s", skip);
+    cmd_reply(ctx, buf);
+    return;
+  }
 
   ms = (t1.tv_sec - t0.tv_sec) * 1000
           + (t1.tv_nsec - t0.tv_nsec) / 1000000;
@@ -54,11 +75,10 @@ static const cmd_decl_t bot_dossiersweep_decl = {
       "Reads the conversation this bot has logged since its last sweep\n"
       "and asks its chat model what the people in it said about\n"
       "themselves, now rather than on the schedule. Waits for the model\n"
-      "and reports how many facts it wrote and how long it took.\n"
-      "\n"
-      "Reports 0 without saying why when behavior.fact_extract.enabled\n"
-      "is off for the bot, when behavior.fact_extract.max_per_hour has\n"
-      "been reached, or when nothing new has been said.\n"
+      "and reports how many facts it wrote and how long it took. When\n"
+      "there is no sweep to run it says why: extraction off for the bot\n"
+      "(behavior.fact_extract.enabled), the hourly limit reached\n"
+      "(behavior.fact_extract.max_per_hour), or nothing new said.\n"
       "\n"
       "Example:\n"
       "  bot mybot dossiersweep",

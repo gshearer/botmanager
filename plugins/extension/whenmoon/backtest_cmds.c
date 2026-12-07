@@ -973,6 +973,9 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
   bool                       have_axes     = false;
   bool                       have_walk     = false;
   bool                       have_oos      = false;
+  bool                       top_n_given   = false;  // --top-n seen
+  uint32_t                   threads_asked = 0;      // --threads before cap
+  char                       threads_note[96]      = {0};  // cap notice
   bool                       charts_force  = false;  // --charts seen
   bool                       holdout_flag  = false;  // --holdout seen
   bool                       holdout_run   = false;  // range past cutoff
@@ -991,7 +994,7 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, name_tok, sizeof(name_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon backtest run <path.wm> <strategy>"
+        "usage: whenmoon backtest run <path.wm> <strategy>"
         " [<name>=<v|[v,...]|lo:step:hi>] (repeatable)"
         " [--fee-bps N] [--slip-bps N] [--size-frac F] [--cash N]"
         " [--config <path.json>] [--threads N]"
@@ -1159,7 +1162,18 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
           return;
         }
 
-        sweep_plan.workers = w == 0 ? 1u : (uint32_t)w;
+        // HA-WM-5: max_threads bounds an explicit request too, and the
+        // reply says when it did.
+        threads_asked      = w == 0 ? 1u
+            : (uint32_t)(w > (long)UINT32_MAX ? (long)UINT32_MAX : w);
+        sweep_plan.workers = wm_bt_sweep_threads_cap(threads_asked);
+
+        if(sweep_plan.workers < threads_asked)
+          snprintf(threads_note, sizeof(threads_note),
+              " (capped from %u by plugin.whenmoon.backtest.max_threads)",
+              threads_asked);
+        else
+          threads_note[0] = '\0';
       }
       else if(strcmp(tok, "--rank-by") == 0)
       {
@@ -1189,6 +1203,7 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
         }
 
         sweep_plan.top_k = (uint32_t)k;
+        top_n_given      = true;
       }
       else if(strcmp(tok, "--perfold-top") == 0)
       {
@@ -1322,8 +1337,9 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
 
   // Default top_k when sweeping. When --oos-tail is set together with
   // sweep axes, the OOS post-pass also wants a non-trivial top-K so
-  // the validation iteration has work to do.
-  if(have_axes && sweep_plan.top_k == 1)
+  // the validation iteration has work to do. Only the default: an
+  // explicit --top-n (1 included) is the operator's answer (HA-WM-4).
+  if(have_axes && !top_n_given)
     sweep_plan.top_k = WM_BT_DEFAULT_TOP_K;
 
   if(wm_bt_sweep_plan_finalize(&sweep_plan,
@@ -1447,15 +1463,15 @@ wm_bt_cmd_run(const cmd_ctx_t *ctx)
     // `snap` and may free it, so `snap->*` must not be read afterward.
     snprintf(reply, sizeof(reply),
         "run queued: '%s' (pri %u) — %u 1m bars from %s [%s..%s]"
-        " mode=%s%s N=%u threads=%u rank_by=%s top_n=%u;"
-        " poll /show tasks, results -> %s/iterations.jsonl",
+        " mode=%s%s N=%u threads=%u%s rank_by=%s top_n=%u;"
+        " poll show tasks, results -> %s/iterations.jsonl",
         task_name, WM_BT_RUN_TASK_PRIORITY,
         snap->bars_loaded_1m, snap->source_market_id,
         snap->range_start, snap->range_end,
         sweep_mode.mode == WM_BT_MODE_WALK_FORWARD ? "walk" :
         sweep_mode.mode == WM_BT_MODE_OOS          ? "oos"  : "full",
         params.fill_next_open ? " fill=next-open" : "",
-        sweep_plan.total_iters, sweep_plan.workers,
+        sweep_plan.total_iters, sweep_plan.workers, threads_note,
         wm_bt_sweep_score_name(sweep_plan.score), sweep_plan.top_k,
         sweep_dir);
 
@@ -1513,14 +1529,14 @@ wm_bt_cmd_reload(const cmd_ctx_t *ctx)
   if(!wm_dl_next_token(&p, name_tok, sizeof(name_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon backtest reload <strategy_name>");
+        "usage: whenmoon backtest reload <strategy_name>");
     return;
   }
 
   err[0] = '\0';
 
-  if(wm_bt_sweep_reload_strategy(st, name_tok, &n_detached,
-         &n_reattached, err, sizeof(err)) != SUCCESS)
+  if(wm_bt_sweep_reload_strategy(st, name_tok, /*wait=*/true, NULL,
+         &n_detached, &n_reattached, err, sizeof(err)) != SUCCESS)
   {
     snprintf(reply, sizeof(reply), "reload failed: %s",
         err[0] != '\0' ? err : "unknown");
@@ -1535,7 +1551,7 @@ wm_bt_cmd_reload(const cmd_ctx_t *ctx)
 
   if(n_reattached < n_detached)
     cmd_reply(ctx,
-        "  re-attach missing: /whenmoon strategy attach <market_id> <name>");
+        "  re-attach missing: whenmoon strategy attach <market_id> <name>");
 }
 
 // ----------------------------------------------------------------------- //
@@ -1671,7 +1687,7 @@ wm_bt_compile_task_cb(task_t *t)
   {
     clam(CLAM_WARN, WM_BT_CMD_CTX,
         "compile %s: no 1m candles persisted;"
-        " run /whenmoon download %s ...",
+        " run whenmoon download %s ...",
         job->market, job->market);
     goto done;
   }
@@ -1809,7 +1825,7 @@ wm_bt_cmd_compile(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, path_tok, sizeof(path_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon backtest compile <market> <path.wm>"
+        "usage: whenmoon backtest compile <market> <path.wm>"
         " [<days>] [--until <date>]");
     return;
   }
@@ -1919,7 +1935,7 @@ wm_bt_cmd_compile(const cmd_ctx_t *ctx)
 
   snprintf(reply, sizeof(reply),
       "task created: '%s' (pri %u) — compiling %s%s%s%s -> %s;"
-      " watch /show tasks, result lands in the log",
+      " watch show tasks, result lands in the log",
       task_name, WM_BT_COMPILE_TASK_PRIORITY, pair_tok,
       days == 0 ? " (full history)" : "",
       until_ms > 0 ? " until " : "",
@@ -1947,7 +1963,7 @@ wm_bt_cmd_inspect(const cmd_ctx_t *ctx)
 
   if(!wm_dl_next_token(&p, path_tok, sizeof(path_tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon backtest inspect <path.wm>");
+    cmd_reply(ctx, "usage: whenmoon backtest inspect <path.wm>");
     return;
   }
 
@@ -2130,7 +2146,7 @@ wm_bt_cmd_show(const cmd_ctx_t *ctx)
 
   if(!wm_dl_next_token(&p, sweep_tok, sizeof(sweep_tok)))
   {
-    cmd_reply(ctx, "usage: /whenmoon backtest show <sweep_id>");
+    cmd_reply(ctx, "usage: whenmoon backtest show <sweep_id>");
     return;
   }
 
@@ -2190,7 +2206,7 @@ static void
 wm_bt_parent_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /whenmoon backtest"
+      "usage: whenmoon backtest"
       " <run|compile|inspect|list|show|reload> ...");
 }
 
@@ -2250,8 +2266,8 @@ static const cmd_decl_t whenmoon_backtest_run_decl = {
       "  --cash N            starting cash, quote currency (default 10000)\n"
       "  --config <file>     sweep values from JSON {\"params\": {\"<name>\":\n"
       "                      value|[list]|{start,step,end}}}; inline wins\n"
-      "  --threads N         workers, 1-64 (default: CPUs minus 2, capped by\n"
-      "                      plugin.whenmoon.backtest.max_threads)\n"
+      "  --threads N         workers, 1-64 (default: CPUs minus 2); either\n"
+      "                      way capped by plugin.whenmoon.backtest.max_threads\n"
       "  --rank-by M         realized (default), sharpe, sortino, equity,\n"
       "                      pf (profit factor) or sat (see below)\n"
       "  --top-n K           best rows kept and validated (default 20 when\n"

@@ -746,6 +746,18 @@ help_ext_next_tok(const char *p, char *buf, size_t sz)
 
 // ---- unified-tree help extender helpers --------------------------------
 
+static void
+help_list_line(help_list_ctx_t *wp, const char *name, const char *abbr,
+    const char *desc)
+{
+  char line[256];
+
+  snprintf(line, sizeof(line), "  %-14s %-6s %s",
+      name, (abbr && abbr[0] != '\0') ? abbr : "-", desc ? desc : "");
+  cmd_reply(wp->ctx, line);
+  wp->count++;
+}
+
 // Per-child callback for help_list_children_for_bot.
 // Emits one line when the child is reachable and its name is
 // user-addressable (non-empty, not a ":*" sentinel).
@@ -756,7 +768,6 @@ help_list_iter_cb(const cmd_def_t *c, void *data)
   const char *name = cmd_get_name(c);
   const char *abbr;
   const char *desc;
-  char line[256];
 
   if(name == NULL || name[0] == '\0' || name[0] == ':')
     return;
@@ -771,26 +782,28 @@ help_list_iter_cb(const cmd_def_t *c, void *data)
 
   abbr = cmd_get_abbrev(c);
   desc = cmd_get_description(c);
-  snprintf(line, sizeof(line), "  %-14s %-6s %s",
-      name, (abbr && abbr[0] != '\0') ? abbr : "-",
-      desc ? desc : "");
-  cmd_reply(wp->ctx, line);
-  wp->count++;
+  help_list_line(wp, name, abbr, desc);
 }
 
 // List the children of `parent` that `inst` can reach, one line each,
 // via cmd_reply. A NULL `inst` lists every child -- that is the
 // bot-less "/help bot" survey, not a bot with no methods. Children with
 // empty or ":*" names are skipped (the default handler is not a
-// user-addressable verb). Returns the number of verbs listed.
+// user-addressable verb). `with_core` adds show bot's "core" verb, which
+// the dispatcher answers itself rather than through a registered child.
+// Returns the number of verbs listed.
 static uint32_t
 help_list_children_for_bot(const cmd_ctx_t *ctx,
-    const cmd_def_t *parent, const bot_inst_t *inst)
+    const cmd_def_t *parent, const bot_inst_t *inst, bool with_core)
 {
   help_list_ctx_t w = { ctx, inst, 0 };
 
   if(parent == NULL)
     return(0);
+
+  if(with_core)
+    help_list_line(&w, "core", NULL,
+        "core's view: state, methods, message counts");
 
   cmd_iterate_children(parent, help_list_iter_cb, &w);
 
@@ -851,7 +864,7 @@ help_ext_bot(const cmd_ctx_t *ctx, const char *rest)
   {
     cmd_reply(ctx, "");
     cmd_reply(ctx, "available bot <name> verbs (every bot, every method):");
-    help_list_children_for_bot(ctx, bot_root, NULL);
+    help_list_children_for_bot(ctx, bot_root, NULL, false);
     return;
   }
 
@@ -873,7 +886,7 @@ help_ext_bot(const cmd_ctx_t *ctx, const char *rest)
 
     snprintf(hdr, sizeof(hdr), "verbs for bot %s:", name);
     cmd_reply(ctx, hdr);
-    help_list_children_for_bot(ctx, bot_root, inst);
+    help_list_children_for_bot(ctx, bot_root, inst, false);
     return;
   }
 
@@ -906,7 +919,7 @@ help_ext_show_bot(const cmd_ctx_t *ctx, const char *rest)
     cmd_reply(ctx, "");
     cmd_reply(ctx,
         "available show bot <name> verbs (every bot, every method):");
-    help_list_children_for_bot(ctx, show_bot, NULL);
+    help_list_children_for_bot(ctx, show_bot, NULL, true);
     return;
   }
 
@@ -928,7 +941,7 @@ help_ext_show_bot(const cmd_ctx_t *ctx, const char *rest)
 
     snprintf(hdr, sizeof(hdr), "verbs for show bot %s:", name);
     cmd_reply(ctx, hdr);
-    help_list_children_for_bot(ctx, show_bot, inst);
+    help_list_children_for_bot(ctx, show_bot, inst, true);
     return;
   }
 
@@ -962,9 +975,11 @@ cmd_show_bot(const cmd_ctx_t *ctx)
     return;
 
   // Method-scoped verb dispatch against the unified command tree:
-  //   /show bot <name>                -> ":default" (if any) else identity
-  //   /show bot <name> <verb> [args]  -> a child under show/bot this bot
-  //                                      has the methods to reach
+  //   show bot <name>                -> ":default" (if any) else identity
+  //   show bot <name> core           -> identity, always: core's own view,
+  //                                     which a ":default" would hide
+  //   show bot <name> <verb> [args]  -> a child under show/bot this bot
+  //                                     has the methods to reach
   {
     const cmd_def_t *show_root = cmd_find("show");
     const cmd_def_t *show_bot  =
@@ -1008,7 +1023,9 @@ cmd_show_bot(const cmd_ctx_t *ctx)
       // Fall through to identity render.
     }
 
-    else
+    // "core" is answered here, not by a registered child: it is the
+    // render below, the one a ":default" child takes the bare form from.
+    else if(strcmp(verb, "core") != 0)
     {
       const cmd_def_t *child;
       cmd_ctx_t sub;
@@ -1385,13 +1402,16 @@ static const cmd_decl_t show_bot_decl = {
   .description = "Show a bot's summary or one of its views",
   .help_long   =
       "With just <name>, shows a summary of the bot (a chat bot answers\n"
-      "with its own: persona, model, commands). With a verb, runs\n"
-      "that read-only view for the bot; a verb only answers on a bot\n"
-      "with the method it needs. help show bot lists every verb, and\n"
-      "help show bot <name> lists the ones that bot can reach.\n"
+      "with its own: persona, model, commands). show bot <name> core\n"
+      "always gives core's view: state, methods and message counts. With\n"
+      "any other verb, runs that read-only view for the bot; a verb only\n"
+      "answers on a bot with the method it needs. help show bot lists\n"
+      "every verb, and help show bot <name> lists the ones that bot can\n"
+      "reach.\n"
       "\n"
       "Examples:\n"
       "  show bot botman\n"
+      "  show bot botman core\n"
       "  show bot botman model",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,

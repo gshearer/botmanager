@@ -30,7 +30,7 @@ reachycmd_bot_prefix(const cmd_ctx_t *ctx, char *out, size_t cap)
   if(ctx->bot == NULL)
   {
     cmd_reply(ctx, "reachy: this verb belongs to a bot — say "
-        "`/bot <name> ...`, and the bot needs the reachy method bound.");
+        "`bot <name> ...`, and the bot needs the reachy method bound.");
     return(FAIL);
   }
 
@@ -39,7 +39,7 @@ reachycmd_bot_prefix(const cmd_ctx_t *ctx, char *out, size_t cap)
   if(!bot_has_method_kind(ctx->bot, REACHYCMD_METHOD_KIND))
   {
     snprintf(line, sizeof(line), "reachy: %s has no robot — give it one "
-        "with `/bot %s addmethod reachy`.", name, name);
+        "with `bot %s addmethod reachy`.", name, name);
     cmd_reply(ctx, line);
     return(FAIL);
   }
@@ -287,7 +287,7 @@ reachycmd_list_done(const reachy_moves_t *r)
 
   else
     snprintf(line, sizeof(line), CLR_GRAY
-        "%zu moves — play one with /bot %s do <move>" CLR_RESET, kept,
+        "%zu moves — play one with bot %s do <move>" CLR_RESET, kept,
         l->bot);
 
   cmd_reply(&l->hold.ctx, line);
@@ -724,7 +724,7 @@ reachycmd_track(const cmd_ctx_t *ctx)
 
   if(reachycmd_flag(ctx->parsed->argv[0], &on) != SUCCESS)
   {
-    cmd_reply(ctx, "Usage: /bot <name> track <on|off> [weight 0.0-1.0]");
+    cmd_reply_usage(ctx, "bot <name> track <on|off> [weight 0.0-1.0]");
     return;
   }
 
@@ -774,7 +774,7 @@ reachycmd_wobble(const cmd_ctx_t *ctx)
 
   if(reachycmd_flag(ctx->parsed->argv[0], &on) != SUCCESS)
   {
-    cmd_reply(ctx, "Usage: /bot <name> wobble <on|off>");
+    cmd_reply_usage(ctx, "bot <name> wobble <on|off>");
     return;
   }
 

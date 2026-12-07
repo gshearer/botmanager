@@ -1353,7 +1353,8 @@ msg_channel_cmp(const void *a, const void *b)
 }
 
 size_t
-extract_run_once(const char *bot_name, uint32_t ns_id)
+extract_run_once(const char *bot_name, uint32_t ns_id,
+    extract_outcome_t *why)
 {
   size_t written;
   const char *cm;
@@ -1367,6 +1368,12 @@ extract_run_once(const char *bot_name, uint32_t ns_id)
   uint32_t max_per_hour;
   int64_t hwm;
   uint32_t batch_cap;
+  extract_outcome_t outcome_sink;
+
+  if(why == NULL)
+    why = &outcome_sink;
+
+  *why = EXTRACT_NOT_READY;
 
   if(!extract_ready || bot_name == NULL || bot_name[0] == '\0')
     return(0);
@@ -1374,6 +1381,8 @@ extract_run_once(const char *bot_name, uint32_t ns_id)
   STAT_BUMP(sweeps_total);
 
   // Read per-bot KV.
+  *why = EXTRACT_DISABLED;
+
   if(kv_get_bot_uint(bot_name, "behavior.fact_extract.enabled") == 0)
     return(0);
 
@@ -1396,6 +1405,7 @@ extract_run_once(const char *bot_name, uint32_t ns_id)
   {
     pthread_mutex_unlock(&extract_sched_mutex);
     STAT_BUMP(sweeps_skipped_rate_limited);
+    *why = EXTRACT_RATE_LIMITED;
     return(0);
   }
   pthread_mutex_unlock(&extract_sched_mutex);
@@ -1407,7 +1417,10 @@ extract_run_once(const char *bot_name, uint32_t ns_id)
       msgs, sizeof(msgs)/sizeof(msgs[0]), &new_hwm);
 
   if(n_msgs == 0)
+  {
+    *why = EXTRACT_NOTHING_NEW;
     return(0);
+  }
 
   // Chat model lookup.
   cm = kv_get_bot_str(bot_name, "chat_model");
@@ -1417,8 +1430,11 @@ extract_run_once(const char *bot_name, uint32_t ns_id)
   if(cm == NULL || cm[0] == '\0')
   {
     clam(CLAM_WARN, "extract", "no chat model for bot '%s'", bot_name);
+    *why = EXTRACT_NO_MODEL;
     return(0);
   }
+
+  *why = EXTRACT_RAN;
 
   // Partition the batch by channel before dispatch
   // (CHAT-EXTRACT-PARTITION-1): each channel's rows extract as their
@@ -1496,7 +1512,7 @@ extract_sweep_task_cb(task_t *t)
   pthread_mutex_unlock(&extract_sched_mutex);
 
   if(active && extract_ready)
-    (void)extract_run_once(bot_name, ns_id);
+    (void)extract_run_once(bot_name, ns_id, NULL);
 
   // Leaving the task alive on inactive so we don't wrestle with the
   // task system's lifecycle. Returning without TASK_ENDED here ends

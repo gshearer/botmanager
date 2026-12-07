@@ -2541,12 +2541,11 @@ irc_deinit(void)
   // when method_unregister() is called from bot_stop()/bot_destroy().
 
   // /irc and everything under it: network|server|channel and their
-  // add/del/list leaves, plus join, part and irc-schema.
+  // add/del/list leaves, plus join, part and schema.
   cmd_unregister_path("irc");
 
-  // The /show irc subtree. Its root is registered under the internal
-  // name "show-irc" (abbrev "irc") to avoid colliding with root /irc.
-  cmd_unregister_path("show/show-irc");
+  // The show irc subtree.
+  cmd_unregister_path("show/irc");
 }
 
 // KV schema and plugin descriptor

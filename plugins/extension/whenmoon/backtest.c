@@ -200,7 +200,7 @@ wm_backtest_preflight_gap(int32_t market_id_db,
 
     snprintf(err, err_cap,
         "no 1m candles in %s..%s; run"
-        " /whenmoon download %s %s %s",
+        " whenmoon download %s %s %s",
         gap.first_ts, gap.last_ts,
         market_id_str != NULL ? market_id_str : "<market_id>",
         start_date, end_date);
@@ -445,7 +445,7 @@ wm_backtest_snapshot_build(int32_t market_id_db,
       if(err != NULL)
         snprintf(err, err_cap,
             "no 1m candles in %s..%s; run"
-            " /whenmoon download <market> first",
+            " whenmoon download <market> first",
             range_start, range_end);
       goto fail;
     }

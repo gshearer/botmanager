@@ -2178,10 +2178,16 @@ cmd_reply_table_head(const cmd_ctx_t *ctx, const char *head)
 // this grid, so they are written once here rather than twice below.
 // An absent abbreviation is a gray dash: the column is a fact about
 // the command, and leaving it blank reads as a rendering slip.
+//
+// The COMMAND and ABBREV cells are as wide as their longest entry, not
+// the 20 and 12 the description is fitted against: a bot reads this
+// page through a 4 KiB capture, and `help -v show` spent a quarter of
+// it on padding. The description keeps its fixed fit, so a narrower
+// listing is shorter rather than wider.
 #define CMD_HELP_HEAD \
-    "  " CLR_BOLD "COMMAND              ABBREV       DESCRIPTION" CLR_RESET
+    "  " CLR_BOLD "%-*s %-*s DESCRIPTION" CLR_RESET
 #define CMD_HELP_ROW \
-    "  " CLR_CYAN "%-20s" CLR_RESET " " CLR_GRAY "%-12s" CLR_RESET " %s"
+    "  " CLR_CYAN "%-*s" CLR_RESET " " CLR_GRAY "%-*s" CLR_RESET " %s"
 
 // What the row costs before its description starts: two of indent, the
 // twenty-column COMMAND cell, the twelve-column ABBREV cell, and the
@@ -2401,16 +2407,33 @@ help_index_columns(const cmd_ctx_t *ctx, const help_row_t *rows,
 static void
 help_draw_grid(const cmd_ctx_t *ctx, const help_row_t *rows, uint32_t n)
 {
+  int name_w = (int)(sizeof "COMMAND" - 1);
+  int abbr_w = (int)(sizeof "ABBREV" - 1);
+  char head[128];
   uint32_t i;
 
-  cmd_reply_table_head(ctx, CMD_HELP_HEAD);
+  for(i = 0; i < n; i++)
+  {
+    int nl = (int)strlen(rows[i].name);
+    int al = (int)strlen(rows[i].abbrev);
+
+    if(nl > name_w)
+      name_w = nl;
+
+    if(al > abbr_w)
+      abbr_w = al;
+  }
+
+  snprintf(head, sizeof(head), CMD_HELP_HEAD,
+      name_w, "COMMAND", abbr_w, "ABBREV");
+  cmd_reply_table_head(ctx, head);
 
   for(i = 0; i < n; i++)
   {
     char line[512];
 
     snprintf(line, sizeof(line), CMD_HELP_ROW,
-        rows[i].name, rows[i].abbrev, rows[i].desc);
+        name_w, rows[i].name, abbr_w, rows[i].abbrev, rows[i].desc);
     cmd_reply(ctx, line);
 
     // The row says what the verb does; this says how to type it. It is
@@ -2886,13 +2909,30 @@ cmd_builtin_help(const cmd_ctx_t *ctx)
   // both trailing tokens (e.g. /help show bot pacman llm personas)
   // and bare invocations (e.g. /help show bot) where the extender
   // can list dynamic verbs that aren't in the static child tree.
+  // Asked about the command itself (no deeper token), -v still owes its
+  // own description and page first: the extender only knows the verbs.
   ext = d->help_ext;
   if(ext != NULL)
   {
     const char *usage_copy = d->usage;
+
+    description = d->description;
+    help_long = d->help_long;
     pthread_mutex_unlock(&cmd_mutex);
 
     cmd_reply_usage(ctx, usage_copy);
+
+    if(verbose && *rest == '\0')
+    {
+      if(description != NULL && description[0] != '\0')
+        cmd_reply(ctx, description);
+
+      if(help_long != NULL && help_long[0] != '\0')
+      {
+        cmd_reply(ctx, "");
+        cmd_reply_lines(ctx, help_long);
+      }
+    }
 
     ext(ctx, rest);
     return;

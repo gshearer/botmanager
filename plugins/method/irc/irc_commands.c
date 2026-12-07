@@ -679,7 +679,7 @@ irc_cmd_part(const cmd_ctx_t *ctx)
 static void
 irc_cmd_channel(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /irc channel <subcommand> ...");
+  cmd_reply_usage(ctx, "irc channel <subcommand> ...");
 }
 
 // /irc root and /show irc subcommands
@@ -688,7 +688,7 @@ irc_cmd_channel(const cmd_ctx_t *ctx)
 static void
 irc_cmd_irc(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /irc <subcommand> ...");
+  cmd_reply_usage(ctx, "irc <subcommand> ...");
 }
 
 // /irc schema [group] — show entity schemas declared by the IRC plugin.
@@ -712,7 +712,7 @@ irc_cmd_schema(const cmd_ctx_t *ctx)
 
       snprintf(line, sizeof(line),
           "  " CLR_CYAN "%-12s" CLR_RESET " " CLR_GRAY "—" CLR_RESET
-          " %s " CLR_GRAY "(/irc %s)" CLR_RESET,
+          " %s " CLR_GRAY "(irc %s)" CLR_RESET,
           irc_kv_groups[i].name,
           irc_kv_groups[i].description,
           irc_kv_groups[i].cmd_name);
@@ -748,7 +748,7 @@ irc_cmd_schema(const cmd_ctx_t *ctx)
   snprintf(hdr, sizeof(hdr), "  key pattern: %s", g->key_prefix);
   cmd_reply(ctx, hdr);
 
-  snprintf(hdr, sizeof(hdr), "  command: /irc %s", g->cmd_name);
+  snprintf(hdr, sizeof(hdr), "  command: irc %s", g->cmd_name);
   cmd_reply(ctx, hdr);
   cmd_reply(ctx, "  properties:");
   cmd_reply_table_head(ctx,
@@ -772,7 +772,7 @@ irc_cmd_schema(const cmd_ctx_t *ctx)
 static void
 irc_cmd_show_irc(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /show irc <subcommand> ...");
+  cmd_reply_usage(ctx, "show irc <subcommand> ...");
 }
 
 // /show irc networks — list defined networks.
@@ -1077,7 +1077,7 @@ static const cmd_decl_t irc_part_decl = {
 
 static const cmd_decl_t irc_irc_schema_decl = {
   .module      = "irc",
-  .name        = "irc-schema",
+  .name        = "schema",
   .usage       = "irc schema [group]",
   .description = "Show IRC entity schemas",
   .help_long   =
@@ -1094,12 +1094,11 @@ static const cmd_decl_t irc_irc_schema_decl = {
   .methods     = METHOD_T_ANY,
   .cb          = irc_cmd_schema,
   .parent_path = "irc",
-  .abbrev      = "schema",
 };
 
 static const cmd_decl_t show_show_irc_decl = {
   .module      = "irc",
-  .name        = "show-irc",
+  .name        = "irc",
   .usage       = "show irc <subcommand> ...",
   .description = "IRC network and server information",
   .help_long   =
@@ -1111,7 +1110,6 @@ static const cmd_decl_t show_show_irc_decl = {
   .methods     = METHOD_T_ANY,
   .cb          = irc_cmd_show_irc,
   .parent_path = "show",
-  .abbrev      = "irc",
 };
 
 static const cmd_decl_t show_irc_networks_decl = {
@@ -1126,7 +1124,7 @@ static const cmd_decl_t show_irc_networks_decl = {
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = irc_cmd_show_networks,
-  .parent_path = "show-irc",
+  .parent_path = "show/irc",
   .abbrev      = "n",
 };
 
@@ -1146,7 +1144,7 @@ static const cmd_decl_t show_irc_servers_decl = {
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = irc_cmd_show_servers,
-  .parent_path = "show-irc",
+  .parent_path = "show/irc",
   .abbrev      = "s",
   .arg_desc    = ad_irc_srv_list,
   .arg_count   = 1,
@@ -1175,9 +1173,8 @@ irc_register_commands(void)
   cmd_register(&irc_part_decl);
   cmd_register(&irc_irc_schema_decl);
 
-  // Register /show irc subcommand tree.
-  // Internal name "show-irc" avoids collision with root /irc.
-  // Abbreviation "irc" allows /show irc resolution.
+  // The show irc subtree. Its name may repeat the root irc command's:
+  // names are unique among siblings only.
   cmd_register(&show_show_irc_decl);
   cmd_register(&show_irc_networks_decl);
   cmd_register(&show_irc_servers_decl);

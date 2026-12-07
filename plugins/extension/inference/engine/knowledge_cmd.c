@@ -21,13 +21,13 @@
 static void
 cmd_knowledge_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /knowledge <subcommand>");
+  cmd_reply_usage(ctx, "knowledge <subcommand>");
   cmd_reply(ctx, "  ingest <corpus> <path>      — ingest a file or directory");
   cmd_reply(ctx, "  corpus upsert <name>        — create (or ensure) a named corpus");
   cmd_reply(ctx, "  corpus del <name>           — delete a corpus (cascades)");
   cmd_reply(ctx, "  corpus prune <name> <url>   — delete one source's chunks");
   cmd_reply(ctx, "  stats [<corpus>]            — subsystem or per-corpus stats");
-  cmd_reply(ctx, "reads: /show knowledge corpora | /show knowledge corpus <name>");
+  cmd_reply(ctx, "reads: show knowledge corpora | show knowledge corpus <name>");
 }
 
 // ---- /knowledge ingest <corpus> <path> ----
@@ -117,7 +117,7 @@ cmd_knowledge_ingest(const cmd_ctx_t *ctx)
 
   snprintf(line, sizeof(line),
       "embeds submitted: %llu; failed: %llu. "
-      "(Completion is asynchronous; /show knowledge tracks progress.)",
+      "(Completion is asynchronous; show knowledge tracks progress.)",
       (unsigned long long)st.embed_ok,
       (unsigned long long)st.embed_fail);
   cmd_reply(ctx, line);
@@ -150,7 +150,7 @@ cmd_knowledge_ingest(const cmd_ctx_t *ctx)
 static void
 cmd_knowledge_corpus_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /knowledge corpus <subcommand>");
+  cmd_reply_usage(ctx, "knowledge corpus <subcommand>");
   cmd_reply(ctx, "  upsert <name>       — create a named corpus (idempotent)");
   cmd_reply(ctx, "  del    <name>       — delete a corpus (cascades)");
   cmd_reply(ctx, "  prune  <name> <url> — delete the chunks one source left behind");

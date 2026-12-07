@@ -26,6 +26,7 @@
 
 #define CHATBOT_INTERNAL
 #include "chatbot.h"
+#include "fact_vocab.h"
 
 #include "clam.h"
 #include "db.h"
@@ -53,29 +54,6 @@
 // birthday on a later tick the same day, and the key carries the year,
 // so even a purge months later cannot resurrect one.
 #define OCCASIONS_CLAIM_TTL_SECS  (9 * 86400)
-
-// MM-DD, zero-padded, year deliberately absent — a birthday is a date
-// in the year, not a date. Anything else in the column is somebody
-// else's schema (a hand-seeded fact, an older extractor, model slop)
-// and is skipped rather than guessed at.
-static bool
-occasions_date_valid(const char *v)
-{
-  uint32_t mon;
-  uint32_t day;
-
-  if(v == NULL || strnlen(v, 6) != 5 || v[2] != '-')
-    return(false);
-
-  for(size_t i = 0; i < 5; i++)
-    if(i != 2 && (v[i] < '0' || v[i] > '9'))
-      return(false);
-
-  mon = (uint32_t)(((v[0] - '0') * 10) + (v[1] - '0'));
-  day = (uint32_t)(((v[3] - '0') * 10) + (v[4] - '0'));
-
-  return(mon >= 1 && mon <= 12 && day >= 1 && day <= 31);
-}
 
 static bool
 occasions_is_leap(int year)
@@ -220,7 +198,10 @@ chatbot_occasions_run(const char *bot_name, uint32_t ns_id, bot_inst_t *bot)
     if(label[0] == '\0')
       continue;
 
-    if(!occasions_date_valid(mmdd))
+    // Anything but MM-DD is somebody else's schema (a hand-seeded fact,
+    // an older extractor, model slop): skipped rather than guessed at.
+    // remember refuses it at the door; the extractor does not.
+    if(!fact_vocab_mmdd_valid(mmdd))
     {
       clam(CLAM_DEBUG, OCCASIONS_CTX,
           "bot=%s birthday '%s' for %s is not MM-DD — skipped",

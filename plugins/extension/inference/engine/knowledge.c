@@ -181,10 +181,10 @@ knowledge_register_kv(void)
   kv_register(KW_KV_FETCH_UA, KV_STR,
       "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
       NULL, NULL,
-      "User-Agent sent when /knowledge ingest fetches a URL");
+      "User-Agent sent when knowledge ingest fetches a URL");
   kv_register(KW_KV_FETCH_TIMEOUT, KV_UINT32, "20",
       NULL, NULL,
-      "HTTP timeout in seconds for a /knowledge ingest URL fetch");
+      "HTTP timeout in seconds for a knowledge ingest URL fetch");
 
   // Reply-pipeline image/citation knobs. reply.c reads them directly
   // via kv_get_* at submit time, so no cfg cache slot is needed; the

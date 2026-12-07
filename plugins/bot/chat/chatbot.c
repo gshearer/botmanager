@@ -202,17 +202,17 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " change takes effect on the next fire.", NULL },
   { "behavior.soul.deferred.max_pending", KV_UINT32, "10",
     "How many undelivered items one person may have waiting at once —"
-    " reminders and scheduled commands together. A further /remind or"
-    " /in is refused until one fires or is cancelled. 0 = the default"
+    " reminders and scheduled commands together. A further remind or in"
+    " command is refused until one fires or is cancelled. 0 = the default"
     " 10.", NULL },
   { "behavior.soul.deferred.back_quiet_secs", KV_UINT32, "1800",
-    "How long 'back' waits before it starts watching for you. '/in back"
-    " <command>' and '/remind back <message>' hold their work until you"
+    "How long 'back' waits before it starts watching for you. 'in back"
+    " <command>' and 'remind back <message>' hold their work until you"
     " are next seen speaking, but you are speaking when you ask — so the"
     " row stays disarmed for this long first, and the next thing you say"
     " after that delivers it. 0 = the default 1800 (30 minutes).", NULL },
   { "behavior.soul.deferred.target_repeat_min_secs", KV_UINT32, "14400",
-    "The shortest interval '/remind <nick> every <interval> …' may repeat"
+    "The shortest interval 'remind <nick> every <interval> …' may repeat"
     " at when the reminder is for somebody other than the asker. A"
     " reminder you set for yourself is held only to the 5-minute floor"
     " every repeat has, and a weekly rule ('every thursday at 5pm') fires"
@@ -222,7 +222,7 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Proactive weather watch: each sweep takes one location per person"
     " — a stated postal_code, else location, else the newest"
     " city_of_interest the NL bridge observer wrote after a successful"
-    " /weather — fetches active NWS alerts per distinct coordinate and"
+    " weather — fetches active NWS alerts per distinct coordinate and"
     " announces fresh ones in persona, once per alert, claimed as"
     " 'wxalert:<id>' in the soul's shared chat_soul_claims ledger. Off"
     " by default: unprompted speech is an operator decision.", NULL },
@@ -266,9 +266,9 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     "Price watch: each sweep takes one bulk-ticker snapshot from the"
     " exchange below, prices this bot's watchlist ('bot <name> watchlist"
     " add BTC-USD') and reports the first crossing of any threshold a"
-    " user set with /pricewatch — once per watch, in the venue they"
+    " user set with pricewatch — once per watch, in the venue they"
     " asked from. Public market data only; the bot never trades. Off by"
-    " default, and while it is off /pricewatch refuses rather than"
+    " default, and while it is off pricewatch refuses rather than"
     " storing a promise nothing will keep.", NULL },
   { "behavior.soul.pricewatch.interval_secs", KV_UINT32, "300",
     "Seconds between price sweeps (min 5). This is the resolution of the"

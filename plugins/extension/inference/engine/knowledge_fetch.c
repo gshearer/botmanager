@@ -286,7 +286,7 @@ kw_fetch_ingest_task(task_t *t)
 
   snprintf(line, sizeof(line),
       "embeds submitted: %llu; failed: %llu. "
-      "(Completion is asynchronous; /show knowledge tracks progress.)",
+      "(Completion is asynchronous; show knowledge tracks progress.)",
       (unsigned long long)st.embed_ok,
       (unsigned long long)st.embed_fail);
   cmd_reply(&fc->ctx, line);

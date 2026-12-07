@@ -1025,7 +1025,7 @@ llm_models_reload(void)
 
       if(!kv_exists(mkey))
         kv_register(mkey, KV_UINT32, "0", NULL, NULL,
-            "Most renders of this image model !imagine runs at once; the"
+            "Most renders of this image model imagine runs at once; the"
             " rest wait in its queue while other models' renders go ahead."
             " 0 = no limit of its own (plugin.imagine.max_running still"
             " bounds the total).");

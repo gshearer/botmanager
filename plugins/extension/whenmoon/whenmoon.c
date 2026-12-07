@@ -310,7 +310,7 @@ static void
 whenmoon_root_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /whenmoon <market|download|strategy|order|backtest|manual>"
+      "usage: whenmoon <market|download|strategy|order|backtest|manual>"
       " ... (market start|stop|mode|force,"
       " download <market> [--gaps]|cancel,"
       " strategy attach|detach|reload, order buy|sell|cancel,"
@@ -345,7 +345,7 @@ static void
 whenmoon_show_root_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /show whenmoon"
+      "usage: show whenmoon"
       " <markets|balances|indicators|download|strategy|exchange|market>"
       " ... (download has subverbs: status, candles)");
 }
@@ -700,9 +700,10 @@ whenmoon_init(void)
   // that (0 = no cap, [1, 64] pool bounds still apply).
   if(kv_register("plugin.whenmoon.backtest.max_threads",
          KV_UINT64, "64", NULL, NULL,
-         "Upper bound on the sweep default worker thread count."
-         " The unbounded default is max(1, nproc - 2) so the host"
-         " keeps two cores free; this KV caps further (0 = no cap)."
+         "Upper bound on a sweep's worker thread count, whether"
+         " defaulted or asked for with --threads. The default is"
+         " max(1, nproc - 2) so the host keeps two cores free; this"
+         " KV caps it and any --threads further (0 = no cap)."
          " Clamped to the sweep pool's [1, 64] bounds regardless."
          " Workers run at nice 19 so a long sweep never starves"
          " the rest of the daemon.") != SUCCESS)
@@ -717,7 +718,7 @@ whenmoon_init(void)
   // Set explicitly to override (e.g. a project-scoped corpus dir).
   if(kv_register("plugin.whenmoon.backtest.report_path",
          KV_STR, "", NULL, NULL,
-         "Root directory under which each /whenmoon backtest run"
+         "Root directory under which each whenmoon backtest run"
          " creates a sweep-id subdirectory (manifest.json +"
          " iterations.jsonl + top-N.txt + charts/). Empty resolves"
          " to $HOME/.local/share/botmanager/backtests at run time."

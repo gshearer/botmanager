@@ -296,7 +296,7 @@ memory_register_kv(void)
       " (dossier-scoped) blended into the RECALLED prompt block."
       " 0 disables semantic recall for replies, leaving the block to"
       " the name-mention rows alone — facts, logging and the"
-      " /show bot <name> memories verb are unaffected. It is the A/B"
+      " show bot <name> memories verb are unaffected. It is the A/B"
       " lever for judging whether recall improves a reply at all.");
   kv_register("memory.recall_min_cosine", KV_UINT32, "0",
       memory_kv_changed, NULL,
@@ -324,7 +324,7 @@ memory_register_kv(void)
       " the hubs are what score high. 0 disables the filter.");
   kv_register("memory.embed_batch_size", KV_UINT32, "32",
       memory_kv_changed, NULL,
-      "Rows per embed request during a /bot <name> embedbackfill run."
+      "Rows per embed request during a bot <name> embedbackfill run."
       " Higher means fewer round trips and better GPU utilisation on a"
       " batching-aware endpoint; bounded at compile time by"
       " MEM_EMBED_BATCH_MAX. Does not affect the live embed path, which"
@@ -332,7 +332,7 @@ memory_register_kv(void)
   kv_register("memory.recall_instruct", KV_STR, MEM_DEF_RECALL_INSTRUCT,
       memory_kv_changed, NULL,
       "Task sentence prefixed to the semantic-recall query for"
-      " /show bot <name> memories. Qwen3 embedders are asymmetric —"
+      " show bot <name> memories. Qwen3 embedders are asymmetric —"
       " the query is instructed, stored documents never are, so this"
       " needs no re-embed. Without it a bare one-word query embeds to"
       " a hub vector and returns the corpus's blandest line."

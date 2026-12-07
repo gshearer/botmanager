@@ -1159,7 +1159,7 @@ atk_cmd_heal(const cmd_ctx_t *ctx)
   {
     pthread_mutex_unlock(&atk_turn_lock);
     cmd_reply(ctx, "✚ Nothing is happening here. Start something with "
-                   "!attack <nick>.");
+                   "attack <nick>.");
     return;
   }
 
@@ -1366,7 +1366,7 @@ atk_cmd_defer(const cmd_ctx_t *ctx)
   {
     pthread_mutex_unlock(&atk_turn_lock);
     cmd_reply(ctx, "⏳ Nothing is happening here. Start something with "
-                   "!attack <nick>.");
+                   "attack <nick>.");
     return;
   }
 

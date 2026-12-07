@@ -726,9 +726,9 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
 
       if(name == NULL)
       {
-        cmd_reply(ctx, add
-            ? "Usage: !stock --add <list> <symbols…>"
-            : "Usage: !stock --del <list> <symbols…>");
+        cmd_reply_usage(ctx, add
+            ? "stock --add <list> <symbols…>"
+            : "stock --del <list> <symbols…>");
         return(false);
       }
 
@@ -749,7 +749,7 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
     if(tok[0] == '-')
     {
       snprintf(line, sizeof(line), "Unknown option '%s'. Lists: "
-          "!show stock list [list]", tok);
+          "show stock list [list]", tok);
       cmd_reply(ctx, line);
       return(false);
     }
@@ -837,7 +837,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
     if(a->verbose)
     {
       cmd_reply(ctx, "Verbose mode shows one symbol, not a list. "
-          "Example: !stock -v NVDA");
+          "Example: stock -v NVDA");
       return(false);
     }
 
@@ -849,7 +849,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
     if(rc == STOCK_LIST_NOSUCH)
     {
       snprintf(line, sizeof(line),
-          "No list called '%s'. Try !show stock list", it->text);
+          "No list called '%s'. Try show stock list", it->text);
       cmd_reply(ctx, line);
       return(false);
     }
@@ -909,8 +909,8 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
   if(a->nitems == 0)
   {
     cmd_reply(ctx, (a->op == STOCK_OP_ADD)
-        ? "Add what? Example: !stock --add tech AAPL MSFT"
-        : "Remove what? Example: !stock --del tech MSFT");
+        ? "Add what? Example: stock --add tech AAPL MSFT"
+        : "Remove what? Example: stock --del tech MSFT");
     return;
   }
 
@@ -932,7 +932,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
     {
       snprintf(line, sizeof(line),
           "@%s holds %u of %d symbols — that batch won't fit, so "
-          "nothing was added. Free some: !stock --del %s <symbol>",
+          "nothing was added. Free some: stock --del %s <symbol>",
           a->list, (unsigned)total, STOCK_LIST_MAX, a->list);
       cmd_reply(ctx, line);
       return;
@@ -952,7 +952,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
     }
 
     snprintf(line, sizeof(line),
-        CLR_GREEN "%s" CLR_RESET " @%s — %u symbol%s (view: !show stock list %s)",
+        CLR_GREEN "%s" CLR_RESET " @%s — %u symbol%s (view: show stock list %s)",
         (changed > 0) ? "Saved" : "No change", a->list, (unsigned)total,
         (total == 1) ? "" : "s", a->list);
     cmd_reply(ctx, line);
@@ -965,7 +965,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
   if(rc == STOCK_LIST_NOSUCH)
   {
     snprintf(line, sizeof(line),
-        "No list called '%s'. Try !show stock list", a->list);
+        "No list called '%s'. Try show stock list", a->list);
     cmd_reply(ctx, line);
     return;
   }
@@ -1022,7 +1022,7 @@ stock_cmd(const cmd_ctx_t *ctx)
   {
     if(a.query[0] == '\0')
     {
-      cmd_reply(ctx, "Search for what? Example: !stock -s tesla");
+      cmd_reply(ctx, "Search for what? Example: stock -s tesla");
       return;
     }
 
@@ -1051,9 +1051,9 @@ stock_cmd(const cmd_ctx_t *ctx)
 
   if(a.nsyms == 0)
   {
-    cmd_reply(ctx,
-        "Usage: !stock [-v] <@list|symbol…>  |  !stock -s <search words>"
-        "  |  !show stock list [list]");
+    cmd_reply_usage(ctx,
+        "stock [-v] <@list|symbol…>  |  stock -s <search words>"
+        "  |  show stock list [list]");
     return;
   }
 
@@ -1065,7 +1065,7 @@ stock_cmd(const cmd_ctx_t *ctx)
 
   if(a.verbose && a.nsyms != 1)
   {
-    cmd_reply(ctx, "Verbose mode shows one symbol. Example: !stock -v NVDA");
+    cmd_reply(ctx, "Verbose mode shows one symbol. Example: stock -v NVDA");
     return;
   }
 
@@ -1121,7 +1121,7 @@ static const cmd_nl_t stock_nl = {
 static void
 stock_show_cmd(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: !show stock list [list]");
+  cmd_reply_usage(ctx, "show stock list [list]");
 }
 
 // `show stock list` names every list in the namespace with its size;
@@ -1170,7 +1170,7 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
     if(count == 0)
     {
       cmd_reply(ctx, "No stock lists yet. "
-          "Make one: !stock --add tech AAPL MSFT NVDA");
+          "Make one: stock --add tech AAPL MSFT NVDA");
       return;
     }
 
@@ -1191,7 +1191,7 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
   if(rc == STOCK_LIST_NOSUCH)
   {
     snprintf(line, sizeof(line),
-        "No list called '%s'. Try !show stock list", name);
+        "No list called '%s'. Try show stock list", name);
     cmd_reply(ctx, line);
     return;
   }

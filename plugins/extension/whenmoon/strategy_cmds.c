@@ -8,6 +8,7 @@
 #include "market.h"
 #include "warmup.h"
 #include "dl_commands.h"
+#include "sweep.h"
 
 #include "cmd.h"
 #include "colors.h"
@@ -113,7 +114,7 @@ wm_strategy_cmd_attach(const cmd_ctx_t *ctx)
      wm_dl_next_token(&p, extra_tok, sizeof(extra_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon strategy attach <market_id> <strategy_name>");
+        "usage: whenmoon strategy attach <market_id> <strategy_name>");
     return;
   }
 
@@ -194,7 +195,7 @@ wm_strategy_cmd_detach(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, name_tok, sizeof(name_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon strategy detach <market_id> <strategy_name>");
+        "usage: whenmoon strategy detach <market_id> <strategy_name>");
     return;
   }
 
@@ -231,6 +232,9 @@ wm_strategy_cmd_detach(const cmd_ctx_t *ctx)
 // replay the attachments captured before the detach (WM-RELOAD-1 —
 // full contract on wm_strategy_reload in strategy.h). The reply
 // carries both counts; a re-attach shortfall prints the manual hint.
+// HA-WM-1: it goes through the sweep gate without waiting, so a running
+// backtest refuses it rather than losing the code under its workers;
+// `whenmoon backtest reload` is the variant that waits.
 
 static void
 wm_strategy_cmd_reload(const cmd_ctx_t *ctx)
@@ -242,6 +246,7 @@ wm_strategy_cmd_reload(const cmd_ctx_t *ctx)
   char              reply[256];
   uint32_t          n_detached   = 0;
   uint32_t          n_reattached = 0;
+  bool              busy         = false;
 
   st = whenmoon_get_state();
 
@@ -261,17 +266,27 @@ wm_strategy_cmd_reload(const cmd_ctx_t *ctx)
   if(!wm_dl_next_token(&p, name_tok, sizeof(name_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon strategy reload <strategy_name>");
+        "usage: whenmoon strategy reload <strategy_name>");
     return;
   }
 
   err[0] = '\0';
 
-  if(wm_strategy_reload(st, name_tok, &n_detached, &n_reattached,
-         err, sizeof(err)) != SUCCESS)
+  if(wm_bt_sweep_reload_strategy(st, name_tok, /*wait=*/false, &busy,
+         &n_detached, &n_reattached, err, sizeof(err)) != SUCCESS)
   {
-    snprintf(reply, sizeof(reply), "reload failed: %s",
-        err[0] != '\0' ? err : "unknown");
+    if(busy)
+    {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
+      snprintf(reply, sizeof(reply),
+          "not reloaded: %s — retry when it finishes, or use"
+          " whenmoon backtest reload %s to wait for it", err, name_tok);
+    }
+
+    else
+      snprintf(reply, sizeof(reply), "reload failed: %s",
+          err[0] != '\0' ? err : "unknown");
+
     cmd_reply(ctx, reply);
     return;
   }
@@ -283,7 +298,7 @@ wm_strategy_cmd_reload(const cmd_ctx_t *ctx)
 
   if(n_reattached < n_detached)
     cmd_reply(ctx,
-        "  re-attach missing: /whenmoon strategy attach <market_id> <name>");
+        "  re-attach missing: whenmoon strategy attach <market_id> <name>");
 }
 
 // ----------------------------------------------------------------------- //
@@ -623,7 +638,7 @@ static void
 wm_strategy_parent_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /whenmoon strategy <attach|detach|reload> ...");
+      "usage: whenmoon strategy <attach|detach|reload> ...");
 }
 
 // ----------------------------------------------------------------------- //
@@ -718,8 +733,8 @@ static const cmd_decl_t whenmoon_strategy_reload_decl = {
       "re-attaches it to the same markets. The reply counts how many were\n"
       "detached and re-attached; any that failed are named in the log and\n"
       "need whenmoon strategy attach by hand. Also recovers a strategy\n"
-      "that a plain plugin reload left unknown to whenmoon. To reload\n"
-      "while backtests may be running, use whenmoon backtest reload.\n"
+      "that a plain plugin reload left unknown to whenmoon. Refuses while\n"
+      "a backtest is running; whenmoon backtest reload waits for it.\n"
       "\n"
       "Example:\n"
       "  whenmoon strategy reload example_sma_cross",

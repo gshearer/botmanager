@@ -389,7 +389,7 @@ atk_show_round(const cmd_ctx_t *ctx)
   if(!atk_db_card_find(ns->id, method_inst_name(ctx->msg->inst),
         ctx->msg->channel, &card))
   {
-    cmd_reply(ctx, "☠ The pit is quiet. Open one with !attack <nick>.");
+    cmd_reply(ctx, "☠ The pit is quiet. Open one with attack <nick>.");
     return;
   }
 
@@ -1016,7 +1016,7 @@ atk_show_rules(const cmd_ctx_t *ctx)
 
   // ---- the swing --------------------------------------------------- //
 
-  atk_rules_head(ctx, "⚔", "THE SWING", "!attack <nick>");
+  atk_rules_head(ctx, "⚔", "THE SWING", "attack <nick>");
   snprintf(body, sizeof(body),
       "Damage is " CLR_YELLOW "1-%" PRIu32 CLR_RESET ", rolled "
       "the same way for everybody: your class chooses the words and never "
@@ -1030,7 +1030,7 @@ atk_show_rules(const cmd_ctx_t *ctx)
 
   // ---- the mend ---------------------------------------------------- //
 
-  atk_rules_head(ctx, "✚", "THE MEND", "!heal [nick]");
+  atk_rules_head(ctx, "✚", "THE MEND", "heal [nick]");
   snprintf(body, sizeof(body),
       "Only a class that knows healing may mend, and " CLR_CYAN
       "show attack classes" CLR_RESET " says which do. A minor mend "
@@ -1048,7 +1048,7 @@ atk_show_rules(const cmd_ctx_t *ctx)
 
   // ---- the wait ---------------------------------------------------- //
 
-  atk_rules_head(ctx, "⏳", "THE WAIT", "!defer");
+  atk_rules_head(ctx, "⏳", "THE WAIT", "defer");
   snprintf(body, sizeof(body),
       "Give up your turn to bank " CLR_YELLOW "%" PRIu32 "-%" PRIu32 "%%"
       CLR_RESET " on the next one. Deferrals ADD — " CLR_YELLOW "%" PRIu32

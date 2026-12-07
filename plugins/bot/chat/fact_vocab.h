@@ -27,13 +27,22 @@
 // `hint` is the value shape, written to be read by a model in the
 // prompt AND by a human in a `/remember` refusal — keep it one short
 // phrase in that voice.
+//
+// `valid` is NULL for a free-text value. A key a chore reads back by
+// format (birthday) names its test here, so `/remember` refuses what the
+// chore would later skip in silence, and both read one definition.
 
 typedef struct
 {
   const char      *key;
   mem_fact_kind_t  kind;
   const char      *hint;
+  bool           (*valid)(const char *value);
 } fact_vocab_t;
+
+// MM-DD, zero-padded, year deliberately absent — a birthday is a date
+// in the year, not a date.
+bool fact_vocab_mmdd_valid(const char *value);
 
 // Case-insensitive exact match. NULL when the key is not canonical,
 // which is not an error anywhere except the /remember verbs.

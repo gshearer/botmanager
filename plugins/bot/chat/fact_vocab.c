@@ -2,6 +2,8 @@
 // The canonical fact vocabulary: which keys mean the same thing twice.
 #include "fact_vocab.h"
 
+#include <stdint.h>
+#include <string.h>
 #include <strings.h>
 
 // Ordered for the prompt: attributes (what someone IS) before
@@ -19,7 +21,8 @@ static const fact_vocab_t fact_vocab[] =
   { "hometown",       MEM_FACT_ATTRIBUTE,
     "where they grew up, if different from where they live now" },
   { "birthday",       MEM_FACT_ATTRIBUTE,
-    "their own birthday as \"MM-DD\", zero-padded, no year" },
+    "their own birthday as \"MM-DD\", zero-padded, no year",
+    fact_vocab_mmdd_valid },
   { "timezone",       MEM_FACT_ATTRIBUTE,
     "the timezone they live in" },
   { "occupation",     MEM_FACT_ATTRIBUTE,
@@ -51,6 +54,25 @@ static const fact_vocab_t fact_vocab[] =
 
 static const size_t fact_vocab_n =
     sizeof(fact_vocab) / sizeof(fact_vocab[0]);
+
+bool
+fact_vocab_mmdd_valid(const char *v)
+{
+  uint32_t mon;
+  uint32_t day;
+
+  if(v == NULL || strnlen(v, 6) != 5 || v[2] != '-')
+    return(false);
+
+  for(size_t i = 0; i < 5; i++)
+    if(i != 2 && (v[i] < '0' || v[i] > '9'))
+      return(false);
+
+  mon = (uint32_t)(((v[0] - '0') * 10) + (v[1] - '0'));
+  day = (uint32_t)(((v[3] - '0') * 10) + (v[4] - '0'));
+
+  return(mon >= 1 && mon <= 12 && day >= 1 && day <= 31);
+}
 
 const fact_vocab_t *
 fact_vocab_lookup(const char *key)

@@ -97,7 +97,7 @@ wm_market_cmd_start(const cmd_ctx_t *ctx)
   }
 
   if(wm_market_take_id_arg(ctx,
-         "usage: /whenmoon market start <exch>-<base>-<quote>[@<instance>]",
+         "usage: whenmoon market start <exch>-<base>-<quote>[@<instance>]",
          exch,     sizeof(exch),
          base,     sizeof(base),
          quote,    sizeof(quote),
@@ -145,7 +145,7 @@ wm_market_cmd_stop(const cmd_ctx_t *ctx)
   }
 
   if(wm_market_take_id_arg(ctx,
-         "usage: /whenmoon market stop <exch>-<base>-<quote>[@<instance>]",
+         "usage: whenmoon market stop <exch>-<base>-<quote>[@<instance>]",
          exch,     sizeof(exch),
          base,     sizeof(base),
          quote,    sizeof(quote),
@@ -214,6 +214,7 @@ wm_market_cmd_indicators(const cmd_ctx_t *ctx)
   char                exch[32];
   char                base[16];
   char                quote[16];
+  char                instance[WM_INSTANCE_LABEL_SZ] = {0};
   char                id_tok[64] = {0};
   char                gran_tok[8] = {0};
   char                tail_tok[16] = {0};
@@ -240,25 +241,30 @@ wm_market_cmd_indicators(const cmd_ctx_t *ctx)
   if(!wm_dl_next_token(&p, id_tok, sizeof(id_tok)))
   {
     cmd_reply(ctx,
-        "usage: /show whenmoon indicators <exch>-<base>-<quote>"
-        " <1m|5m|15m|1h|4h|1d> latest");
+        "usage: show whenmoon indicators"
+        " <exch>-<base>-<quote>[@<instance>] <1m|5m|15m|1h|4h|1d> latest");
     return;
   }
 
-  if(wm_market_parse_id(id_tok, exch, sizeof(exch), base, sizeof(base),
-         quote, sizeof(quote)) != SUCCESS)
+  // HA-WM-2: each running instance owns its own grain rings, so the
+  // instance named is the one read; no label means the sole instance.
+  if(wm_market_parse_instance_id(id_tok, exch, sizeof(exch),
+         base, sizeof(base), quote, sizeof(quote),
+         instance, sizeof(instance)) != SUCCESS)
   {
-    cmd_reply(ctx, "bad market id (expected <exch>-<base>-<quote>)");
+    cmd_reply(ctx,
+        "bad market id (expected <exch>-<base>-<quote>[@<instance>])");
     return;
   }
 
-  wm_market_format_id(exch, base, quote, id_str, sizeof(id_str));
+  wm_market_format_instance_id(exch, base, quote, instance,
+      id_str, sizeof(id_str));
 
   if(!wm_dl_next_token(&p, gran_tok, sizeof(gran_tok)))
   {
     cmd_reply(ctx,
-        "usage: /show whenmoon indicators <exch>-<base>-<quote>"
-        " <1m|5m|15m|1h|4h|1d> latest");
+        "usage: show whenmoon indicators"
+        " <exch>-<base>-<quote>[@<instance>] <1m|5m|15m|1h|4h|1d> latest");
     return;
   }
 
@@ -428,7 +434,7 @@ wm_market_cmd_mode(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, mode_tok, sizeof(mode_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon market mode <exch>-<base>-<quote>[@<instance>]"
+        "usage: whenmoon market mode <exch>-<base>-<quote>[@<instance>]"
         " <manual|paper|real>");
     return;
   }
@@ -492,7 +498,7 @@ wm_market_cmd_mode(const cmd_ctx_t *ctx)
     else
       snprintf(reply, sizeof(reply),
           "  WARN real cash UNSYNCED: %s — sizing would use the placeholder;"
-          " run /whenmoon market sync %s",
+          " run whenmoon market sync %s",
           rerr[0] != '\0' ? rerr : "reconcile failed", id_str);
 
     pthread_rwlock_unlock(&st->markets->arr_lock);
@@ -514,6 +520,7 @@ wm_market_cmd_sync(const cmd_ctx_t *ctx)
   char               exch[32];
   char               base[16];
   char               quote[16];
+  char               instance[WM_INSTANCE_LABEL_SZ] = {0};
   char               id_str[WM_MARKET_ID_STR_SZ];
   char               err[160] = {0};
   char               reply[sizeof(err) + sizeof(id_str) + 128];
@@ -532,18 +539,23 @@ wm_market_cmd_sync(const cmd_ctx_t *ctx)
   if(!wm_dl_next_token(&p, id_tok, sizeof(id_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon market sync <exch>-<base>-<quote>");
+        "usage: whenmoon market sync <exch>-<base>-<quote>[@<instance>]");
     return;
   }
 
-  if(wm_market_parse_id(id_tok, exch, sizeof(exch), base, sizeof(base),
-         quote, sizeof(quote)) != SUCCESS)
+  // HA-WM-2: real cash lives in each instance's own session, so the
+  // instance named is the one synced; no label means the sole instance.
+  if(wm_market_parse_instance_id(id_tok, exch, sizeof(exch),
+         base, sizeof(base), quote, sizeof(quote),
+         instance, sizeof(instance)) != SUCCESS)
   {
-    cmd_reply(ctx, "bad market id (expected <exch>-<base>-<quote>)");
+    cmd_reply(ctx,
+        "bad market id (expected <exch>-<base>-<quote>[@<instance>])");
     return;
   }
 
-  wm_market_format_id(exch, base, quote, id_str, sizeof(id_str));
+  wm_market_format_instance_id(exch, base, quote, instance,
+      id_str, sizeof(id_str));
 
   // WM-MKT-ARR-UAF-1: hold rdlock across lookup + the reconcile (mk->lock).
   pthread_rwlock_rdlock(&st->markets->arr_lock);
@@ -618,7 +630,7 @@ wm_market_cmd_force(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, qty_tok,  sizeof(qty_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon market force <exch>-<base>-<quote>[@<instance>]"
+        "usage: whenmoon market force <exch>-<base>-<quote>[@<instance>]"
         " <buy|sell> <qty> [<px>]");
     return;
   }
@@ -720,7 +732,7 @@ static void
 wm_market_parent_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "usage: /whenmoon market <start|stop|mode|force|sync> ..."
+      "usage: whenmoon market <start|stop|mode|force|sync> ..."
       " (mode takes <manual|paper|real>; sync reconciles real cash)");
 }
 
@@ -880,7 +892,7 @@ static const cmd_decl_t whenmoon_market_force_decl = {
 static const cmd_decl_t whenmoon_market_sync_decl = {
   .module      = "whenmoon",
   .name        = "sync",
-  .usage       = "whenmoon market sync <exch>-<base>-<quote>",
+  .usage       = "whenmoon market sync <exch>-<base>-<quote>[@<instance>]",
   .description = "Set a market's real cash from its exchange balance",
   .help_long   =
       "Fetches the quote-currency balance available at the market's\n"
@@ -894,8 +906,12 @@ static const cmd_decl_t whenmoon_market_sync_decl = {
       "refresh, and switching into real mode syncs too. Use it after\n"
       "moving money in or out of the exchange account.\n"
       "\n"
-      "Example:\n"
-      "  whenmoon market sync coinbase-btc-usd",
+      "Each instance of a market keeps its own cash: name one with\n"
+      "@<instance>, or leave it off for the market's sole instance.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market sync coinbase-btc-usd\n"
+      "  whenmoon market sync coinbase-btc-usd@slow",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -907,7 +923,8 @@ static const cmd_decl_t whenmoon_market_sync_decl = {
 static const cmd_decl_t show_whenmoon_indicators_decl = {
   .module      = "whenmoon",
   .name        = "indicators",
-  .usage       = "show whenmoon indicators <exch>-<base>-<quote>"
+  .usage       = "show whenmoon indicators"
+                 " <exch>-<base>-<quote>[@<instance>]"
                  " <1m|5m|15m|1h|4h|1d> [latest]",
   .description = "Latest indicator values for a running market",
   .help_long   =
@@ -917,10 +934,12 @@ static const cmd_decl_t show_whenmoon_indicators_decl = {
       "OBV, MFI, VPT, ATR, ADX, ROC, momentum, Williams %R, parabolic SAR\n"
       "and candle shape. NaN means there is not yet enough history for\n"
       "that indicator. The trailing word latest is optional.\n"
+      "Each instance of a market keeps its own candles: name one with\n"
+      "@<instance>, or leave it off for the market's sole instance.\n"
       "\n"
       "Examples:\n"
       "  show whenmoon indicators coinbase-btc-usd 1h\n"
-      "  show whenmoon indicators coinbase-btc-usd 1m latest",
+      "  show whenmoon indicators coinbase-btc-usd@slow 1m latest",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1086,7 +1105,7 @@ wm_obs_render_subscriptions(const cmd_ctx_t *ctx, whenmoon_state_t *st)
   {
     cmd_reply(ctx,
         "whenmoon: no markets configured"
-        " (use /whenmoon market start <exch>-<base>-<quote>)");
+        " (use whenmoon market start <exch>-<base>-<quote>)");
     return;
   }
 
@@ -1481,7 +1500,7 @@ wm_obs_render_card(const cmd_ctx_t *ctx,
   if(snap->real_cash_synced_ms == 0)
     cmd_reply(ctx,
         "               " CLR_RED "^ real cash UNSYNCED" CLR_RESET
-        " — placeholder, not exchange funds (run /whenmoon market sync)");
+        " — placeholder, not exchange funds (run whenmoon market sync)");
 
   else
   {

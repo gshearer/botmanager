@@ -1240,14 +1240,14 @@ static const cmd_decl_t user_add_decl = {
       "Creates a user in the working namespace and adds them to the\n"
       "everyone and user groups at level 0. The password is the rest of\n"
       "the line; its only rule is length, 8 to 128 characters unless\n"
-      "core.userns.pass_min or pass_max say otherwise. Use it in a\n"
-      "private message: the password is on the command line.\n"
+      "core.userns.pass_min or pass_max say otherwise. Private\n"
+      "messages only, because the password is on the command line.\n"
       "\n"
       "Example:\n"
       "  user add alice correct-horse-battery",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
-  .scope       = CMD_SCOPE_ANY,
+  .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_user_add,
   .parent_path = "user",

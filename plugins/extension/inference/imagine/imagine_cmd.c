@@ -46,7 +46,7 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
   // own (imagine_failure_moves_on). Empty compiled default, because which
   // models exist is registry data, not code.
   { "plugin.imagine.models",      KV_STR,    "",
-    "Image models for !imagine when no -m is given, comma-separated in"
+    "Image models for imagine when no -m is given, comma-separated in"
     " order of preference; the next draws when one cannot" },
   { "plugin.imagine.allow",       KV_STR,    "*",
     "Absolute allowlist of exposable image-model names ('*' = all enabled);"
@@ -67,7 +67,7 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
     " wait in the queue. Each model's llm.model.<name>.max_running bounds"
     " its own share" },
   { "plugin.imagine.max_queue",   KV_UINT32, "16",
-    "Requests waiting behind the in-flight ones before !imagine refuses"
+    "Requests waiting behind the in-flight ones before imagine refuses"
     " (0 = unbounded)" },
   { "plugin.imagine.max_per_user", KV_UINT32, "1",
     "Queue entries one authenticated user may hold at once, in flight"
@@ -78,13 +78,13 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
   // Plugin tier only, like the rest of the queue shape: it is the cost
   // lever — one -n spends that many renders, on whoever pays for each.
   { "plugin.imagine.max_parallel", KV_UINT32, "0",
-    "Most models one !imagine -n may draw on at once; it can never exceed"
+    "Most models one imagine -n may draw on at once; it can never exceed"
     " the length of the imagine.models list. 0 or 1 turns -n off. Each"
     " model is a render (billed, for a cloud one) and takes an in-flight"
     " slot of its own" },
   { "plugin.imagine.prompt_prepend_file", KV_STR, "",
     "Path to a .txt file whose contents are prepended (as a style preamble)"
-    " to every !imagine prompt; the bot tier may override" },
+    " to every imagine prompt; the bot tier may override" },
 };
 
 // -----------------------------------------------------------------------
@@ -190,21 +190,21 @@ imagine_kv_bot_cb(const char *botname, void *user)
 
   snprintf(key, sizeof(key), "bot.%s.imagine.models", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot !imagine models, in order of preference (empty inherits"
+      "Per-bot imagine models, in order of preference (empty inherits"
       " plugin.imagine.models)");
   kv_set_check(key, imagine_models_check, NULL);
 
   snprintf(key, sizeof(key), "bot.%s.imagine.allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-bot !imagine allowlist ('*' = inherit; else narrows plugin tier)");
+      "Per-bot imagine allowlist ('*' = inherit; else narrows plugin tier)");
 
   snprintf(key, sizeof(key), "bot.%s.imagine.size", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot image size for !imagine (empty inherits plugin.imagine.size)");
+      "Per-bot image size for imagine (empty inherits plugin.imagine.size)");
 
   snprintf(key, sizeof(key), "bot.%s.imagine.prompt_prepend_file", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot style-prepend path for !imagine (empty inherits plugin default)");
+      "Per-bot style-prepend path for imagine (empty inherits plugin default)");
 }
 
 // -----------------------------------------------------------------------
@@ -1072,7 +1072,7 @@ imagine_pick_models(bool have_model, const char *picked,
     if(!imagine_model_ok(picked, s))
     {
       snprintf(why, why_sz,
-          "unknown or unavailable model '%s' — try !show imagine", picked);
+          "unknown or unavailable model '%s' — try show imagine", picked);
       return(FAIL);
     }
 
@@ -1096,7 +1096,7 @@ imagine_pick_models(bool have_model, const char *picked,
     return(SUCCESS);
 
   snprintf(why, why_sz, "imagine: every model on the list is disabled or"
-      " unregistered — try !show imagine");
+      " unregistered — try show imagine");
   return(FAIL);
 }
 
@@ -1174,7 +1174,7 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
 
   static const char usage[] =
       "Usage: imagine [-m <model> | -n <count>] <prompt>"
-      "  ·  !show imagine for the setup";
+      "  ·  show imagine for the setup";
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
@@ -1589,7 +1589,7 @@ imagine_card_model(const cmd_ctx_t *ctx, const img_model_entry_t *e,
   if(!e->usable)
   {
     snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_YELLOW
-        "⚠ %s — !imagine skips it" CLR_RESET, model,
+        "⚠ %s — imagine skips it" CLR_RESET, model,
         e->found ? "disabled" : "not registered");
     imagine_card(ctx, "model", value);
     return;
@@ -1684,7 +1684,7 @@ imagine_card_hosting(const cmd_ctx_t *ctx)
 
   if(dir == NULL || dir[0] == '\0' || base == NULL || base[0] == '\0')
   {
-    imagine_card(ctx, "hosting", CLR_RED "not configured — !imagine refuses"
+    imagine_card(ctx, "hosting", CLR_RED "not configured — imagine refuses"
         " every request" CLR_RESET);
     return;
   }
@@ -1781,7 +1781,7 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   imagine_card_hosting(ctx);
   imagine_card_queue(ctx, running, max_running, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
-      "!show llm models image  ·  !show imagine queue");
+      "show llm models image  ·  show imagine queue");
 }
 
 // -----------------------------------------------------------------------

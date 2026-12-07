@@ -1475,7 +1475,7 @@ mw_exch_kick_task(mw_exch_t *ex)
   if(ex->task == TASK_HANDLE_NONE)
     clam(CLAM_WARN, MW_CTX,
         "%s: task_add_periodic FAIL — operator can retry"
-        " with /whenmoon mw disable/enable", ex->name);
+        " with whenmoon mw disable/enable", ex->name);
   else
     clam(CLAM_INFO, MW_CTX, "%s: polling every %us",
         ex->name, ex->poll_sec);

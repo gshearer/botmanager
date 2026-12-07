@@ -49,7 +49,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // fails for a reason of its own (ask_failure_moves_on). Empty compiled
   // default, because which models exist is registry data, not code.
   { "plugin.ask.models",     KV_STR,    "",
-    "Chat models for !ask when no -m is given, comma-separated in order"
+    "Chat models for ask when no -m is given, comma-separated in order"
     " of preference; the next answers when one cannot" },
   { "plugin.ask.allow",      KV_STR,    "*",
     "Absolute allowlist of exposable chat-model names ('*' = all enabled);"
@@ -61,15 +61,15 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // charge — the tuning every model already carries. A model on the
   // ask.models list that does not accept the effort is skipped.
   { "plugin.ask.effort",       KV_STR, "",
-    "Default reasoning_effort for !ask when no -e is given"
+    "Default reasoning_effort for ask when no -e is given"
     " (none|minimal|low|medium|high|xhigh|max). Empty = send nothing and let"
     " the model's own llm.model.<name>.reasoning_effort decide" },
   { "plugin.ask.effort_allow", KV_STR, "*",
-    "Absolute allowlist of reasoning_effort values !ask may be asked for"
+    "Absolute allowlist of reasoning_effort values ask may be asked for"
     " ('*' = any the model declares); the bot tier may only narrow this. A raised effort spends the operator's paid quota" },
   { "plugin.ask.max_tokens", KV_UINT32, "0",
-    "Ceiling on max_tokens per !ask; the bot tier may only lower it. 0 ="
-    " no !ask cap: the model's llm.model.<name>.max_tokens applies, and"
+    "Ceiling on max_tokens per ask; the bot tier may only lower it. 0 ="
+    " no ask cap: the model's llm.model.<name>.max_tokens applies, and"
     " none there leaves it to the provider. Thinking spends from this, and"
     " max_lines is the flood guard, so leave it 0 unless a model runs away" },
   { "plugin.ask.max_lines",  KV_UINT32, "30",
@@ -83,7 +83,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // project-root prompts/ dir; the bot tier may override.
   { "plugin.ask.prompt_prepend_file", KV_STR, "../prompts/ask_default.txt",
     "Path to a .txt file whose contents are prepended (as a system prompt)"
-    " to every !ask query; the bot tier may override" },
+    " to every ask query; the bot tier may override" },
   // The defaults are sized for a cloud endpoint, which is what
   // plugin.ask.models is expected to name. A bot pointed at the local
   // cluster wants max_running lowered instead: vLLM never refuses, it
@@ -93,7 +93,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   { "plugin.ask.max_running", KV_UINT32, "4",
     "Queries running concurrently; the rest wait in the queue" },
   { "plugin.ask.max_queue",    KV_UINT32, "32",
-    "Queries waiting behind the in-flight ones before !ask refuses"
+    "Queries waiting behind the in-flight ones before ask refuses"
     " (0 = unbounded)" },
   { "plugin.ask.max_per_user", KV_UINT32, "2",
     "Queue entries one authenticated user may hold at once, in flight"
@@ -104,7 +104,7 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   // Plugin tier only, like the rest of the queue shape: it is the cost
   // lever — one -n spends that many calls, on whoever pays for each model.
   { "plugin.ask.max_parallel", KV_UINT32, "0",
-    "Most models one !ask -n may ask at once; it can never exceed the"
+    "Most models one ask -n may ask at once; it can never exceed the"
     " length of the ask.models list. 0 or 1 turns -n off. Each model asked"
     " is a billed call and takes an in-flight slot of its own" },
 };
@@ -212,39 +212,39 @@ ask_kv_bot_cb(const char *botname, void *user)
 
   snprintf(key, sizeof(key), "bot.%s.ask.models", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot !ask models, in order of preference (empty inherits"
+      "Per-bot ask models, in order of preference (empty inherits"
       " plugin.ask.models)");
   kv_set_check(key, ask_models_check, NULL);
 
   snprintf(key, sizeof(key), "bot.%s.ask.allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-bot !ask allowlist ('*' = inherit; else narrows plugin.ask.allow)");
+      "Per-bot ask allowlist ('*' = inherit; else narrows plugin.ask.allow)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.effort", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot !ask default reasoning_effort (empty inherits"
+      "Per-bot ask default reasoning_effort (empty inherits"
       " plugin.ask.effort; empty everywhere = the model's own default)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.effort_allow", botname);
   kv_register(key, KV_STR, "*", NULL, NULL,
-      "Per-bot !ask effort allowlist ('*' = inherit; else narrows"
+      "Per-bot ask effort allowlist ('*' = inherit; else narrows"
       " plugin.ask.effort_allow)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.max_tokens", botname);
   kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-bot max_tokens cap for !ask (0 = inherit plugin ceiling)");
+      "Per-bot max_tokens cap for ask (0 = inherit plugin ceiling)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.max_lines", botname);
   kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-bot reply-line cap for !ask (0 = inherit plugin ceiling)");
+      "Per-bot reply-line cap for ask (0 = inherit plugin ceiling)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.max_cols", botname);
   kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Per-bot wrap-column cap for !ask (0 = inherit plugin ceiling)");
+      "Per-bot wrap-column cap for ask (0 = inherit plugin ceiling)");
 
   snprintf(key, sizeof(key), "bot.%s.ask.prompt_prepend_file", botname);
   kv_register(key, KV_STR, "", NULL, NULL,
-      "Per-bot prepend-file path for !ask (empty inherits plugin default)");
+      "Per-bot prepend-file path for ask (empty inherits plugin default)");
 }
 
 // -----------------------------------------------------------------------
@@ -1296,7 +1296,7 @@ ask_pick_models(const ask_flags_t *f, const ask_scope_t *s, llm_effort_t e,
     if(!ask_model_ok(f->model, s))
     {
       snprintf(why, why_sz,
-          "unknown or unavailable model '%s' — try !show ask", f->model);
+          "unknown or unavailable model '%s' — try show ask", f->model);
       return(FAIL);
     }
 
@@ -1323,7 +1323,7 @@ ask_pick_models(const ask_flags_t *f, const ask_scope_t *s, llm_effort_t e,
 
     if(!usable)
       snprintf(skip, sizeof(skip),
-          "'%s' is disabled or unregistered — try !show ask", m);
+          "'%s' is disabled or unregistered — try show ask", m);
     else
       usable = ask_effort_ok(e, m, s, skip, sizeof(skip));
 
@@ -1427,7 +1427,7 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
 
   static const char usage[] =
       "Usage: ask [-m <model> | -n <count>] [-e <effort>] <query>"
-      "  ·  !show ask reports the defaults";
+      "  ·  show ask reports the defaults";
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
@@ -1774,7 +1774,7 @@ ask_card_model(const cmd_ctx_t *ctx, const ask_card_entry_t *e,
   if(!e->usable)
   {
     snprintf(value, sizeof(value), CLR_WHITE "%s" CLR_RESET "   " CLR_YELLOW
-        "⚠ %s — !ask skips it" CLR_RESET, model,
+        "⚠ %s — ask skips it" CLR_RESET, model,
         e->found ? "disabled" : "not registered");
     ask_card(ctx, "model", value);
     return;
@@ -1989,7 +1989,7 @@ show_ask_handler(const cmd_ctx_t *ctx)
 
   ask_card_queue(ctx, running, max_running, depth);
   ask_card_text(ctx, "others", CLR_CYAN,
-      "!show llm models chat  ·  !show ask queue");
+      "show llm models chat  ·  show ask queue");
 }
 
 // -----------------------------------------------------------------------

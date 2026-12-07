@@ -1509,7 +1509,7 @@ ow_prepare_request(ow_request_t *r, const char *zipcode,
   {
     snprintf(errbuf, errsz,
         "Error: OpenWeather API key not configured. "
-        "Set plugin.openweather.creds.apikey via /set");
+        "Set it with: set kv plugin.openweather.creds.apikey <key>");
     return(OW_PREP_ERR);
   }
 

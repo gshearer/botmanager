@@ -168,7 +168,7 @@ wm_order_cmd_buysell(const cmd_ctx_t *ctx, const char *side)
   double                     price = 0.0;
 
   snprintf(usage, sizeof(usage),
-      "usage: /whenmoon order %s <exch>-<base>-<quote>"
+      "usage: whenmoon order %s <exch>-<base>-<quote>"
       " <limit|maker|market> <qty> [<price>]", side);
 
   p = ctx->args != NULL ? ctx->args : "";
@@ -355,7 +355,7 @@ wm_order_cmd_cancel(const cmd_ctx_t *ctx)
      !wm_dl_next_token(&p, oid_tok,  sizeof(oid_tok)))
   {
     cmd_reply(ctx,
-        "usage: /whenmoon order cancel <exchange> <order-id>");
+        "usage: whenmoon order cancel <exchange> <order-id>");
     return;
   }
 
@@ -386,8 +386,8 @@ static void
 wm_order_parent_cb(const cmd_ctx_t *ctx)
 {
   cmd_reply(ctx,
-      "/whenmoon order: subcommands: buy, sell, cancel."
-      " See /help whenmoon order <verb> for details.");
+      "whenmoon order: subcommands: buy, sell, cancel."
+      " See help whenmoon order <verb> for details.");
 }
 
 // ------------------------------------------------------------------ //

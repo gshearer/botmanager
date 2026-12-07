@@ -213,11 +213,21 @@ wm_bt_sweep_score_value(const wm_market_session_snapshot_t *snap,
 // marketwatch poll, live engine, etc.) and the OS keep two cores free,
 // then cap by the `plugin.whenmoon.backtest.max_threads` KV (0 = no
 // cap), then clamp to [WM_BT_WORKERS_MIN, WM_BT_WORKERS_MAX].
+uint32_t
+wm_bt_sweep_threads_cap(uint32_t workers)
+{
+  int64_t cap = kv_get_int(WM_BT_KV_MAX_THREADS);
+
+  if(cap > 0 && (int64_t)workers > cap)
+    return((uint32_t)cap);
+
+  return(workers);
+}
+
 static uint32_t
 wm_bt_default_thread_count(void)
 {
   long     n_cpu = sysconf(_SC_NPROCESSORS_ONLN);
-  int64_t  cap   = kv_get_int(WM_BT_KV_MAX_THREADS);
   uint32_t w;
 
   if(n_cpu <= 0)
@@ -227,8 +237,7 @@ wm_bt_default_thread_count(void)
       ? (uint32_t)n_cpu - WM_BT_HOST_RESERVED_CPUS
       : 1u;
 
-  if(cap > 0 && (int64_t)w > cap)
-    w = (uint32_t)cap;
+  w = wm_bt_sweep_threads_cap(w);
 
   if(w < WM_BT_WORKERS_MIN)
     w = WM_BT_WORKERS_MIN;
@@ -2089,12 +2098,16 @@ wm_bt_sweep_active_count(void)
 
 bool
 wm_bt_sweep_reload_strategy(whenmoon_state_t *st,
-    const char *strategy_name, uint32_t *out_n_detached,
-    uint32_t *out_n_reattached, char *err, size_t err_cap)
+    const char *strategy_name, bool wait, bool *out_busy,
+    uint32_t *out_n_detached, uint32_t *out_n_reattached,
+    char *err, size_t err_cap)
 {
   bool ok;
   time_t   t_last_log;
   uint32_t active;
+
+  if(out_busy != NULL)
+    *out_busy = false;
 
   if(out_n_detached != NULL)
     *out_n_detached = 0;
@@ -2114,9 +2127,9 @@ wm_bt_sweep_reload_strategy(whenmoon_state_t *st,
 
   pthread_mutex_lock(&g_bt_reload_lock);
 
-  // Wait for in-flight sweeps to drain. A long sweep is the
-  // operator's call to make — we don't cancel it. Periodic CLAM_INFO
-  // tells the operator why reload is paused.
+  // With `wait`, wait for in-flight sweeps to drain. A long sweep is
+  // the operator's call to make — we don't cancel it. Periodic
+  // CLAM_INFO tells the operator why reload is paused.
   t_last_log = 0;
   for(;;)
   {
@@ -2124,6 +2137,21 @@ wm_bt_sweep_reload_strategy(whenmoon_state_t *st,
 
     if(active == 0)
       break;
+
+    // Refuse under the lock that sweep entry takes to bump the count:
+    // the test and the reload below share one critical section, so a
+    // sweep cannot start between them.
+    if(!wait)
+    {
+      pthread_mutex_unlock(&g_bt_reload_lock);
+
+      if(out_busy != NULL)
+        *out_busy = true;
+
+      if(err != NULL)
+        snprintf(err, err_cap, "%u backtest sweep(s) running", active);
+      return(FAIL);
+    }
 
     {
       time_t now = time(NULL);

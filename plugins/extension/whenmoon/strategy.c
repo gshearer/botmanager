@@ -560,7 +560,7 @@ wm_strategy_detach_self_impl(const char *strategy_name)
         "strategy '%s' unloaded with %u live attachment(s): %s%s — those "
         "market(s) keep running with NO advisor and any open position "
         "stays open, because nothing will re-attach for you. Re-attach "
-        "with /whenmoon strategy attach <market_id> %s",
+        "with whenmoon strategy attach <market_id> %s",
         strategy_name, n, markets,
         n > n_named ? ", ..." : "", strategy_name);
 

@@ -12,6 +12,7 @@
 #include "userns.h"
 #include "util.h"
 
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -62,7 +63,7 @@ acquire_digest_test_done(const acquire_digest_response_t *resp)
 static void
 acquire_cmd_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /acquire <subcommand>");
+  cmd_reply_usage(ctx, "acquire <subcommand>");
   cmd_reply(ctx, "  trigger <bot> <topic>         — fire a proactive query now");
   cmd_reply(ctx, "  fire <bot> <topic> <subject>  — enqueue a reactive job now");
   cmd_reply(ctx, "  source trigger <bot> <url>    — arm a personality feed for next tick");
@@ -73,7 +74,7 @@ acquire_cmd_root(const cmd_ctx_t *ctx)
 static void
 acquire_cmd_source_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: /acquire source <subcommand>");
+  cmd_reply_usage(ctx, "acquire source <subcommand>");
   cmd_reply(ctx, "  trigger <bot> <url>  — arm a declared feed for the next tick");
 }
 
@@ -89,7 +90,7 @@ acquire_cmd_digest_test(const cmd_ctx_t *ctx)
   const char *topic_end;
   if(args == NULL || args[0] == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire digest-test <topic> <body>");
+    cmd_reply_usage(ctx, "acquire digest-test <topic> <body>");
     return;
   }
 
@@ -104,7 +105,7 @@ acquire_cmd_digest_test(const cmd_ctx_t *ctx)
 
   if(topic_end == topic_start || *topic_end == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire digest-test <topic> <body>");
+    cmd_reply_usage(ctx, "acquire digest-test <topic> <body>");
     return;
   }
 
@@ -122,7 +123,7 @@ acquire_cmd_digest_test(const cmd_ctx_t *ctx)
 
   if(*body == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire digest-test <topic> <body>");
+    cmd_reply_usage(ctx, "acquire digest-test <topic> <body>");
     return;
   }
 
@@ -282,17 +283,96 @@ acq_cmd_show_acquire(const cmd_ctx_t *ctx)
   pthread_rwlock_unlock(&acquire_entries_lock);
 }
 
-// /acquire trigger <bot> <topic>  — manual proactive fire
+// acquire trigger <bot> <topic>  — manual proactive fire
+//
+// A topic name comes verbatim from the personality and usually carries a
+// space ("world news"), so neither verb tokenises it: each matches the
+// bot's registered names against the line itself.
+
+static inline bool
+acq_cmd_is_ws(char c)
+{
+  return(c == ' ' || c == '\t' || c == '\r' || c == '\n');
+}
+
+// How many bytes of `line` the topic `name` covers, comparing case-
+// insensitively with any run of whitespace on either side equal to one
+// space. 0 when it does not match, or when the match stops mid-word
+// ("world" does not cover "worldnews").
 
 static size_t
-acq_find_topic_index_locked(const acquire_bot_entry_t *e,
-    const char *topic_name)
+acq_cmd_topic_covers(const char *name, const char *line)
 {
-  for(size_t i = 0; i < e->n_topics; i++)
-    if(strcmp(e->topics[i].name, topic_name) == 0)
-      return(i);
+  const char *n = name;
+  const char *l = line;
 
-  return(SIZE_MAX);
+  while(acq_cmd_is_ws(*n)) n++;
+
+  if(*n == '\0')
+    return(0);
+
+  while(*n != '\0')
+  {
+    if(acq_cmd_is_ws(*n))
+    {
+      while(acq_cmd_is_ws(*n)) n++;
+
+      if(*n == '\0')
+        break;
+
+      if(!acq_cmd_is_ws(*l))
+        return(0);
+
+      while(acq_cmd_is_ws(*l)) l++;
+      continue;
+    }
+
+    if(tolower((unsigned char)*n) != tolower((unsigned char)*l))
+      return(0);
+
+    n++;
+    l++;
+  }
+
+  if(*l != '\0' && !acq_cmd_is_ws(*l))
+    return(0);
+
+  return((size_t)(l - line));
+}
+
+// The longest of e's topic names that covers the start of `line`. With
+// `whole` the name must cover all of it (trailing whitespace aside);
+// without, something other than whitespace must follow it — fire's
+// <subject>. *covered gets the bytes the name took. SIZE_MAX on none.
+
+static size_t
+acq_cmd_match_topic_locked(const acquire_bot_entry_t *e, const char *line,
+    bool whole, size_t *covered)
+{
+  size_t best     = SIZE_MAX;
+  size_t best_len = 0;
+
+  for(size_t i = 0; i < e->n_topics; i++)
+  {
+    size_t      len = acq_cmd_topic_covers(e->topics[i].name, line);
+    const char *rest;
+
+    if(len == 0 || len <= best_len)
+      continue;
+
+    rest = line + len;
+
+    while(acq_cmd_is_ws(*rest)) rest++;
+
+    if(whole != (*rest == '\0'))
+      continue;
+
+    best     = i;
+    best_len = len;
+  }
+
+  *covered = best_len;
+  return(best);
 }
 
 static void
@@ -301,38 +381,42 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
   const char *args = ctx->args;
 
   const char *bot_start;
+  const char *bot_end;
   size_t bot_len;
   const char *topic_start;
-  const char *topic_end;
-  size_t topic_len;
+  size_t covered;
   char bot_name[ACQUIRE_BOT_NAME_SZ];
   acquire_bot_entry_t *e;
   size_t topic_idx;
   char query[ACQUIRE_TOPIC_QUERY_SZ];
-  const char *bot_end;
   char topic_name[ACQUIRE_TOPIC_NAME_SZ];
   acq_proactive_result_t r;
   char reply[1024];
+
   if(args == NULL)
   {
-    cmd_reply(ctx, "usage: /acquire trigger <bot> <topic>");
+    cmd_reply_usage(ctx, "acquire trigger <bot> <topic>");
     return;
   }
 
-  while(*args == ' ' || *args == '\t') args++;
+  while(acq_cmd_is_ws(*args)) args++;
 
   // Parse bot name.
   bot_start = args;
   bot_end = args;
 
-  while(*bot_end != '\0' && *bot_end != ' ' && *bot_end != '\t')
+  while(*bot_end != '\0' && !acq_cmd_is_ws(*bot_end))
     bot_end++;
 
   bot_len = (size_t)(bot_end - bot_start);
 
-  if(bot_len == 0 || *bot_end == '\0')
+  topic_start = bot_end;
+
+  while(acq_cmd_is_ws(*topic_start)) topic_start++;
+
+  if(bot_len == 0 || *topic_start == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire trigger <bot> <topic>");
+    cmd_reply_usage(ctx, "acquire trigger <bot> <topic>");
     return;
   }
 
@@ -342,34 +426,8 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
     return;
   }
 
-  topic_start = bot_end;
-
-  while(*topic_start == ' ' || *topic_start == '\t') topic_start++;
-
-  topic_end = topic_start;
-
-  while(*topic_end != '\0' && *topic_end != ' ' && *topic_end != '\t')
-    topic_end++;
-
-  topic_len = (size_t)(topic_end - topic_start);
-
-  if(topic_len == 0)
-  {
-    cmd_reply(ctx, "usage: /acquire trigger <bot> <topic>");
-    return;
-  }
-
-  if(topic_len >= ACQUIRE_TOPIC_NAME_SZ)
-  {
-    cmd_reply(ctx, "trigger: topic name too long");
-    return;
-  }
-
-
   memcpy(bot_name, bot_start, bot_len);
   bot_name[bot_len] = '\0';
-  memcpy(topic_name, topic_start, topic_len);
-  topic_name[topic_len] = '\0';
 
   // Refuse cleanly if the subsystem isn't up — otherwise the fire
   // path would hand the ctx to a NULL sxng_search and drop it on the
@@ -391,14 +449,21 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
     return;
   }
 
-  topic_idx = acq_find_topic_index_locked(e, topic_name);
+  // <topic> is the rest of the line.
+  topic_idx = acq_cmd_match_topic_locked(e, topic_start, true, &covered);
 
   if(topic_idx == SIZE_MAX)
   {
     pthread_rwlock_unlock(&acquire_entries_lock);
-    cmd_reply(ctx, "trigger: topic not registered for this bot");
+    snprintf(reply, sizeof(reply),
+        "trigger: bot=%s has no topic named '%.200s'", bot_name,
+        topic_start);
+    cmd_reply(ctx, reply);
     return;
   }
+
+  // The registered spelling, copied before the fire drops the lock.
+  strlcpy(topic_name, e->topics[topic_idx].name, sizeof(topic_name));
 
   // Fire. acq_proactive_fire_locked releases the rwlock for us on
   // every return path — success or decline.
@@ -415,21 +480,21 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
   {
     case ACQ_PROACTIVE_OK:
       snprintf(reply, sizeof(reply),
-          "triggered proactive bot=%s topic=%s query='%s'"
+          "triggered proactive bot=%s topic='%s' query='%s'"
           " (results land in logs + corpus)",
           bot_name, topic_name, query);
       break;
 
     case ACQ_PROACTIVE_RATE_LIMITED:
       snprintf(reply, sizeof(reply),
-          "trigger declined: rate-limited bot=%s topic=%s"
+          "trigger declined: rate-limited bot=%s topic='%s'"
           " (see acquire.max_reactive_per_hour)",
           bot_name, topic_name);
       break;
 
     case ACQ_PROACTIVE_NO_QUERY:
       snprintf(reply, sizeof(reply),
-          "trigger declined: topic=%s has no proactive query text"
+          "trigger declined: topic='%s' has no proactive query text"
           " (template-only topic; proactive needs topic.query)",
           topic_name);
       break;
@@ -437,7 +502,7 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
     case ACQ_PROACTIVE_NO_TOPIC:
     default:
       snprintf(reply, sizeof(reply),
-          "trigger declined: unknown failure bot=%s topic=%s",
+          "trigger declined: unknown failure bot=%s topic='%s'",
           bot_name, topic_name);
       break;
   }
@@ -445,7 +510,7 @@ acquire_cmd_trigger(const cmd_ctx_t *ctx)
   cmd_reply(ctx, reply);
 }
 
-// /acquire fire <bot> <topic> <subject>  — deterministic reactive fire
+// acquire fire <bot> <topic> <subject>  — deterministic reactive fire
 
 static void
 acquire_cmd_fire(const cmd_ctx_t *ctx)
@@ -453,38 +518,44 @@ acquire_cmd_fire(const cmd_ctx_t *ctx)
   const char *args = ctx->args;
 
   const char *bot_start;
+  const char *bot_end;
   size_t bot_len;
   const char *topic_start;
-  const char *topic_end;
-  size_t topic_len;
+  size_t covered;
+  size_t topic_idx;
   const char *subject_start;
   size_t subject_len;
+  acquire_bot_entry_t *e;
   char bot_name  [ACQUIRE_BOT_NAME_SZ];
-  acq_enq_result_t r;
-  const char *bot_end;
   char topic_name[ACQUIRE_TOPIC_NAME_SZ];
-  char reply[512];
   char subject   [ACQUIRE_SUBJECT_SZ];
+  acq_enq_result_t r;
+  char reply[512];
+
   if(args == NULL)
   {
-    cmd_reply(ctx, "usage: /acquire fire <bot> <topic> <subject>");
+    cmd_reply_usage(ctx, "acquire fire <bot> <topic> <subject>");
     return;
   }
 
-  while(*args == ' ' || *args == '\t') args++;
+  while(acq_cmd_is_ws(*args)) args++;
 
   // Parse bot name.
   bot_start = args;
   bot_end = args;
 
-  while(*bot_end != '\0' && *bot_end != ' ' && *bot_end != '\t')
+  while(*bot_end != '\0' && !acq_cmd_is_ws(*bot_end))
     bot_end++;
 
   bot_len = (size_t)(bot_end - bot_start);
 
-  if(bot_len == 0 || *bot_end == '\0')
+  topic_start = bot_end;
+
+  while(acq_cmd_is_ws(*topic_start)) topic_start++;
+
+  if(bot_len == 0 || *topic_start == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire fire <bot> <topic> <subject>");
+    cmd_reply_usage(ctx, "acquire fire <bot> <topic> <subject>");
     return;
   }
 
@@ -494,51 +565,71 @@ acquire_cmd_fire(const cmd_ctx_t *ctx)
     return;
   }
 
-  // Parse topic name.
-  topic_start = bot_end;
+  memcpy(bot_name, bot_start, bot_len);
+  bot_name[bot_len] = '\0';
 
-  while(*topic_start == ' ' || *topic_start == '\t') topic_start++;
-
-  topic_end = topic_start;
-
-  while(*topic_end != '\0' && *topic_end != ' ' && *topic_end != '\t')
-    topic_end++;
-
-  topic_len = (size_t)(topic_end - topic_start);
-
-  if(topic_len == 0 || *topic_end == '\0')
+  if(!acquire_ready)
   {
-    cmd_reply(ctx, "usage: /acquire fire <bot> <topic> <subject>");
+    cmd_reply(ctx, "fire: acquisition engine is not ready");
     return;
   }
 
-  if(topic_len >= ACQUIRE_TOPIC_NAME_SZ)
+  // <topic> and <subject> share the line with no delimiter, so the
+  // topic is the longest registered name the line opens with and the
+  // subject is what follows it. Resolved here rather than in
+  // acquire_enqueue_reactive, which takes the name it is handed as is.
+  pthread_rwlock_rdlock(&acquire_entries_lock);
+
+  e = acquire_entry_find_locked(bot_name);
+
+  if(e == NULL || !e->active)
   {
-    cmd_reply(ctx, "fire: topic name too long");
+    pthread_rwlock_unlock(&acquire_entries_lock);
+    snprintf(reply, sizeof(reply),
+        "bot_not_registered: bot '%s' is not registered with the"
+        " acquisition engine",
+        bot_name);
+    cmd_reply(ctx, reply);
     return;
   }
+
+  topic_idx = acq_cmd_match_topic_locked(e, topic_start, false, &covered);
+
+  if(topic_idx == SIZE_MAX)
+  {
+    // A line that is a topic and nothing else is missing its subject.
+    bool bare = acq_cmd_match_topic_locked(e, topic_start, true,
+        &covered) != SIZE_MAX;
+
+    pthread_rwlock_unlock(&acquire_entries_lock);
+
+    if(bare)
+    {
+      cmd_reply_usage(ctx, "acquire fire <bot> <topic> <subject>");
+      return;
+    }
+
+    snprintf(reply, sizeof(reply),
+        "topic_not_registered: no topic on bot '%s' begins '%.200s'",
+        bot_name, topic_start);
+    cmd_reply(ctx, reply);
+    return;
+  }
+
+  strlcpy(topic_name, e->topics[topic_idx].name, sizeof(topic_name));
+
+  pthread_rwlock_unlock(&acquire_entries_lock);
 
   // Subject is the whole remainder (trimmed). Multi-word names like
   // "Dua Lipa" are the common case, so we do not tokenize further.
-  subject_start = topic_end;
+  subject_start = topic_start + covered;
 
-  while(*subject_start == ' ' || *subject_start == '\t') subject_start++;
+  while(acq_cmd_is_ws(*subject_start)) subject_start++;
 
   subject_len = strlen(subject_start);
 
-  // Trim trailing whitespace.
-  while(subject_len > 0 &&
-      (subject_start[subject_len - 1] == ' ' ||
-       subject_start[subject_len - 1] == '\t' ||
-       subject_start[subject_len - 1] == '\r' ||
-       subject_start[subject_len - 1] == '\n'))
+  while(subject_len > 0 && acq_cmd_is_ws(subject_start[subject_len - 1]))
     subject_len--;
-
-  if(subject_len == 0)
-  {
-    cmd_reply(ctx, "usage: /acquire fire <bot> <topic> <subject>");
-    return;
-  }
 
   if(subject_len >= ACQUIRE_SUBJECT_SZ)
   {
@@ -546,16 +637,8 @@ acquire_cmd_fire(const cmd_ctx_t *ctx)
     return;
   }
 
-
-  memcpy(bot_name,   bot_start,     bot_len);    bot_name[bot_len]     = '\0';
-  memcpy(topic_name, topic_start,   topic_len);  topic_name[topic_len] = '\0';
-  memcpy(subject,    subject_start, subject_len); subject[subject_len] = '\0';
-
-  if(!acquire_ready)
-  {
-    cmd_reply(ctx, "fire: acquisition engine is not ready");
-    return;
-  }
+  memcpy(subject, subject_start, subject_len);
+  subject[subject_len] = '\0';
 
   r = acquire_enqueue_reactive(bot_name, topic_name,
       subject);
@@ -568,13 +651,13 @@ acquire_cmd_fire(const cmd_ctx_t *ctx)
   {
     case ACQ_ENQ_ACCEPTED:
       snprintf(reply, sizeof(reply),
-          "accepted bot=%s topic=%s subject='%s' (drain kicked)",
+          "accepted bot=%s topic='%s' subject='%s' (drain kicked)",
           bot_name, topic_name, subject);
       break;
 
     case ACQ_ENQ_DEDUP:
       snprintf(reply, sizeof(reply),
-          "dedup bot=%s topic=%s subject='%s'"
+          "dedup bot=%s topic='%s' subject='%s'"
           " (recent duplicate — see acquire.reactive_dedup_ttl_secs)",
           bot_name, topic_name, subject);
       break;
@@ -627,7 +710,7 @@ acquire_cmd_source_trigger(const cmd_ctx_t *ctx)
 
   if(args == NULL)
   {
-    cmd_reply(ctx, "usage: /acquire source trigger <bot> <url>");
+    cmd_reply_usage(ctx, "acquire source trigger <bot> <url>");
     return;
   }
 
@@ -643,7 +726,7 @@ acquire_cmd_source_trigger(const cmd_ctx_t *ctx)
 
   if(bot_len == 0 || *bot_end == '\0')
   {
-    cmd_reply(ctx, "usage: /acquire source trigger <bot> <url>");
+    cmd_reply_usage(ctx, "acquire source trigger <bot> <url>");
     return;
   }
 
@@ -668,7 +751,7 @@ acquire_cmd_source_trigger(const cmd_ctx_t *ctx)
 
   if(url_len == 0)
   {
-    cmd_reply(ctx, "usage: /acquire source trigger <bot> <url>");
+    cmd_reply_usage(ctx, "acquire source trigger <bot> <url>");
     return;
   }
 
@@ -839,7 +922,7 @@ acq_cmd_show_hosts(const cmd_ctx_t *ctx)
   else
     snprintf(line, sizeof(line),
         CLR_GRAY "  a host is skipped after %u unreadable pages, for %u"
-        " days — /acquire unskip <host> clears one" CLR_RESET,
+        " days — acquire unskip <host> clears one" CLR_RESET,
         n_fail, n_days);
 
   cmd_reply(ctx, line);
@@ -967,12 +1050,13 @@ static const cmd_decl_t trigger_decl = {
       "\n"
       "The hourly cap (acquire.max_reactive_per_hour) still applies, and a\n"
       "topic with no standing query of its own is declined. Results land in\n"
-      "the log and the bot's corpus, not in the reply. <topic> is a single\n"
-      "word, so a topic whose name has a space in it cannot be named here.\n"
-      "Private messages and the console only.\n"
+      "the log and the bot's corpus, not in the reply. <topic> is the rest\n"
+      "of the line, matched against the bot's topic names whatever the\n"
+      "case or spacing. Private messages and the console only.\n"
       "\n"
-      "Example:\n"
-      "  acquire trigger hedgehogg cryptocurrency",
+      "Examples:\n"
+      "  acquire trigger hedgehogg cryptocurrency\n"
+      "  acquire trigger hedgehogg world news",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -989,14 +1073,15 @@ static const cmd_decl_t fire_decl = {
   .help_long   =
       "Queue the lookup a chat mention of <subject> under <topic> would\n"
       "have started for <bot>, without waiting for someone to say it. It\n"
-      "runs within about a second. <topic> is a single word (a topic whose\n"
-      "name has a space cannot be named here); <subject> is the rest of the\n"
-      "line. A subject looked up recently is declined as a duplicate\n"
-      "(acquire.reactive_dedup_ttl_secs), and the hourly cap still applies.\n"
-      "Private messages and the console only.\n"
+      "runs within about a second. <topic> is the longest of the bot's\n"
+      "topic names the line starts with, whatever the case or spacing, and\n"
+      "<subject> is everything after it. A subject looked up recently is\n"
+      "declined as a duplicate (acquire.reactive_dedup_ttl_secs), and the\n"
+      "hourly cap still applies. Private messages and the console only.\n"
       "\n"
-      "Example:\n"
-      "  acquire fire hedgehogg cryptocurrency bitcoin etf",
+      "Examples:\n"
+      "  acquire fire hedgehogg cryptocurrency bitcoin etf\n"
+      "  acquire fire hedgehogg world news ceasefire talks",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,

@@ -59,7 +59,7 @@
 
 static const plugin_kv_entry_t searxng_cmd_kv_schema[] = {
   { "plugin.searxng_cmd.results", KV_UINT32, "1",
-    "Results a bare !s returns, for bots that set no count of their own" },
+    "Results a bare search returns, for bots that set no count of their own" },
 };
 
 // Stable per-plugin address; register and unregister match on it.
@@ -77,7 +77,7 @@ searxng_cmd_kv_bot_cb(const char *botname, void *user)
 
   snprintf(key, sizeof(key), "bot.%s." SEARXNG_BKV_RESULTS, botname);
   kv_register(key, KV_UINT32, "0", NULL, NULL,
-      "Results a bare !s returns for this bot (0 inherits the plugin tier)");
+      "Results a bare search returns for this bot (0 inherits the plugin tier)");
 }
 
 // Forward declarations for cmd_register binding.

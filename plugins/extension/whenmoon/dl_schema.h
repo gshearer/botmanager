@@ -46,6 +46,13 @@ int32_t wm_market_lookup_or_create(const char *exchange,
     const char *base_asset, const char *quote_asset,
     const char *exchange_symbol);
 
+// Market lookup only — never writes. SUCCESS with *out_id set to the
+// registry id on a hit, or to -1 when no row names the pair; FAIL (and
+// *out_id -1) on NULL args, OOM on escape, or SQL error. A read verb
+// uses this; wm_market_lookup_or_create is its lookup step.
+bool wm_market_lookup(const char *exchange, const char *exchange_symbol,
+    int32_t *out_id);
+
 // Candle table-name rendering. Writes "wm_candles_<id>" into `out`.
 // Returns SUCCESS on success, FAIL when `out`/`cap` cannot hold the
 // result or `market_id` is negative.

@@ -177,6 +177,15 @@ cmd_remember(const cmd_ctx_t *ctx)
     return;
   }
 
+  if(v->valid != NULL && !v->valid(value))
+  {
+    snprintf(ack, sizeof(ack), "that doesn't fit %s — it wants %s",
+        v->key, v->hint);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, ack);
+    return;
+  }
+
   did = chatbot_sender_dossier(ctx, true);
 
   if(did <= 0)

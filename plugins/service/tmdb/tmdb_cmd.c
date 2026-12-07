@@ -19,8 +19,8 @@
 #include <time.h>
 
 static const char tmdb_usage[] =
-  "tmdb [-v] <title> | tmdb {movie|tv|actor} <name> | "
-  "tmdb trending [movies|tv] [day|week] | tmdb -s <query>";
+  "tmdb [-v] [-s] [--movie|--tv|--person] <title or name> | "
+  "tmdb trending [movies|tv] [day|week]";
 
 // ----------------------------------------------------------------------
 // Small formatters
@@ -735,13 +735,109 @@ tmdb_query_from(const char *first, const char *rest, char *out, size_t sz)
     snprintf(out + l, sz - l, " %s", rest);
 }
 
+// A type flag → the media it selects; false for any other word.
+static bool
+tmdb_type_flag(const char *tok, tmdb_media_t *kind)
+{
+  if(strcasecmp(tok, "--movie") == 0)
+    *kind = TMDB_MEDIA_MOVIE;
+
+  else if(strcasecmp(tok, "--tv") == 0)
+    *kind = TMDB_MEDIA_TV;
+
+  else if(strcasecmp(tok, "--person") == 0)
+    *kind = TMDB_MEDIA_PERSON;
+
+  else
+    return(false);
+
+  return(true);
+}
+
+// Record a type flag against the one already given. A different one is a
+// clash the command refuses rather than a silent last-wins.
+static void
+tmdb_type_note(tmdb_media_t *flag, tmdb_media_t kind, bool *clash)
+{
+  if(*flag != TMDB_MEDIA_UNKNOWN && *flag != kind)
+    *clash = true;
+
+  *flag = kind;
+}
+
+// `trending` is the list only when every word after it is the list's own:
+// a kind (movies, tv, all, or --movie/--tv), a window (day, week) or -v.
+// Anything else makes it the opening word of a title and leaves `out`
+// untouched. Kind words are last-wins as they always were; a type flag
+// still clashes with a different flag given before `trending`. `rest` is
+// the caller's strtok_r saveptr; it is read, never written.
+static bool
+tmdb_trending_parse(const char *rest, tmdb_args_t *out)
+{
+  char         buf[TMDBCMD_QUERY_SZ * 2];
+  char        *save    = NULL;
+  char        *tok;
+  tmdb_media_t flag    = out->forced;
+  tmdb_media_t forced  = out->forced;
+  tmdb_media_t kind    = TMDB_MEDIA_UNKNOWN;
+  bool         weekly  = false;
+  bool         verbose = out->verbose;
+  bool         clash   = out->type_clash;
+
+  strlcpy(buf, (rest != NULL) ? rest : "", sizeof(buf));
+
+  for(tok = strtok_r(buf, " \t", &save); tok != NULL;
+      tok = strtok_r(NULL, " \t", &save))
+  {
+    if(tmdb_type_flag(tok, &kind) && kind != TMDB_MEDIA_PERSON)
+    {
+      tmdb_type_note(&flag, kind, &clash);
+      forced = kind;
+    }
+
+    else if(strcasecmp(tok, "movies") == 0 || strcasecmp(tok, "movie") == 0
+        || strcasecmp(tok, "films") == 0 || strcasecmp(tok, "film") == 0)
+      forced = TMDB_MEDIA_MOVIE;
+
+    else if(strcasecmp(tok, "tv") == 0 || strcasecmp(tok, "shows") == 0
+        || strcasecmp(tok, "show") == 0 || strcasecmp(tok, "series") == 0)
+      forced = TMDB_MEDIA_TV;
+
+    else if(strcasecmp(tok, "all") == 0)
+      forced = TMDB_MEDIA_UNKNOWN;
+
+    else if(strcasecmp(tok, "week") == 0 || strcasecmp(tok, "weekly") == 0)
+      weekly = true;
+
+    else if(strcasecmp(tok, "day") == 0 || strcasecmp(tok, "today") == 0
+        || strcasecmp(tok, "daily") == 0)
+      weekly = false;
+
+    else if(strcmp(tok, "-v") == 0 || strcasecmp(tok, "--verbose") == 0)
+      verbose = true;
+
+    else
+      return(false);
+  }
+
+  out->mode       = TMDB_MODE_TRENDING;
+  out->forced     = forced;
+  out->weekly     = weekly;
+  out->verbose    = verbose;
+  out->type_clash = clash;
+  return(true);
+}
+
+// Flags lead; the first word that is not one starts the title, and every
+// word from there on is the title — `tmdb cast away` and `tmdb show dogs`
+// are titles. The one keyword is `trending` (see tmdb_trending_parse).
 static void
 tmdb_parse(const char *args, tmdb_args_t *out)
 {
-  char  buf[TMDBCMD_QUERY_SZ * 2];
-  char *save = NULL;
-  char *tok;
-  bool  have_sub = false;
+  char         buf[TMDBCMD_QUERY_SZ * 2];
+  char        *save = NULL;
+  char        *tok;
+  tmdb_media_t kind;
 
   memset(out, 0, sizeof(*out));
   out->mode   = TMDB_MODE_LOOKUP;
@@ -769,56 +865,19 @@ tmdb_parse(const char *args, tmdb_args_t *out)
       continue;
     }
 
-    if(!have_sub && (strcasecmp(tok, "movie") == 0
-        || strcasecmp(tok, "film") == 0))
+    if(tmdb_type_flag(tok, &kind))
     {
-      out->forced = TMDB_MEDIA_MOVIE;
-      have_sub    = true;
+      tmdb_type_note(&out->forced, kind, &out->type_clash);
       tok = strtok_r(NULL, " \t", &save);
       continue;
     }
 
-    if(!have_sub && (strcasecmp(tok, "tv") == 0
-        || strcasecmp(tok, "show") == 0 || strcasecmp(tok, "series") == 0))
-    {
-      out->forced = TMDB_MEDIA_TV;
-      have_sub    = true;
-      tok = strtok_r(NULL, " \t", &save);
-      continue;
-    }
-
-    if(!have_sub && (strcasecmp(tok, "actor") == 0
-        || strcasecmp(tok, "person") == 0 || strcasecmp(tok, "cast") == 0))
-    {
-      out->forced = TMDB_MEDIA_PERSON;
-      have_sub    = true;
-      tok = strtok_r(NULL, " \t", &save);
-      continue;
-    }
-
-    if(!have_sub && (strcasecmp(tok, "trending") == 0
-        || strcasecmp(tok, "trend") == 0))
-    {
-      out->mode = TMDB_MODE_TRENDING;
-
-      for(tok = strtok_r(NULL, " \t", &save); tok != NULL;
-          tok = strtok_r(NULL, " \t", &save))
-      {
-        if(strcasecmp(tok, "movies") == 0 || strcasecmp(tok, "movie") == 0
-            || strcasecmp(tok, "films") == 0)
-          out->forced = TMDB_MEDIA_MOVIE;
-        else if(strcasecmp(tok, "tv") == 0 || strcasecmp(tok, "shows") == 0)
-          out->forced = TMDB_MEDIA_TV;
-        else if(strcasecmp(tok, "all") == 0)
-          out->forced = TMDB_MEDIA_UNKNOWN;
-        else if(strcasecmp(tok, "week") == 0 || strcasecmp(tok, "weekly") == 0)
-          out->weekly = true;
-        else if(strcasecmp(tok, "day") == 0 || strcasecmp(tok, "today") == 0)
-          out->weekly = false;
-      }
-
+    // Trending covers films and TV only, so after --person the word is
+    // part of a name.
+    if(out->forced != TMDB_MEDIA_PERSON
+        && (strcasecmp(tok, "trending") == 0 || strcasecmp(tok, "trend") == 0)
+        && tmdb_trending_parse(save, out))
       return;
-    }
 
     // First free-text token: this plus the remainder is the query.
     tmdb_query_from(tok, save, out->query, sizeof(out->query));
@@ -840,11 +899,19 @@ tmdb_cmd(const cmd_ctx_t *ctx)
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
     cmd_result_set(ctx, CMD_RESULT_REFUSED);
-    cmd_reply(ctx, tmdb_usage);
+    cmd_reply_usage(ctx, tmdb_usage);
     return;
   }
 
   tmdb_parse(ctx->args, &a);
+
+  if(a.type_clash)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "Pick one type: --movie, --tv or --person.");
+    cmd_reply_usage(ctx, tmdb_usage);
+    return;
+  }
 
   if(!tmdb_configured())
   {
@@ -904,7 +971,7 @@ tmdb_cmd(const cmd_ctx_t *ctx)
 // ----------------------------------------------------------------------
 
 static const cmd_nl_slot_t tmdb_nl_slots[] = {
-  { .name  = "title",
+  { .name  = "title_or_name",
     .type  = CMD_NL_ARG_TOPIC,
     .flags = CMD_NL_SLOT_REQUIRED },
 };
@@ -913,7 +980,7 @@ static const cmd_nl_example_t tmdb_nl_examples[] = {
   { .utterance  = "what's the movie dune part two about",
     .invocation = "/tmdb dune part two" },
   { .utterance  = "tell me about the actor zendaya",
-    .invocation = "/tmdb actor zendaya" },
+    .invocation = "/tmdb --person zendaya" },
   { .utterance  = "what tv shows are trending this week",
     .invocation = "/tmdb trending tv week" },
 };
@@ -921,7 +988,7 @@ static const cmd_nl_example_t tmdb_nl_examples[] = {
 static const cmd_nl_t tmdb_nl = {
   .when          = "User asks about a movie, TV show, or actor, or what's "
                    "trending on The Movie Database.",
-  .syntax        = "/tmdb <title> | /tmdb actor <name> | "
+  .syntax        = "/tmdb [--movie|--tv] <title> | /tmdb --person <name> | "
                    "/tmdb trending [movies|tv]",
   .slots         = tmdb_nl_slots,
   .slot_count    = (uint8_t)(sizeof(tmdb_nl_slots) / sizeof(tmdb_nl_slots[0])),
@@ -945,24 +1012,26 @@ static const cmd_decl_t tmdb_decl = {
       "\n"
       "  tmdb <title>                 the best match: year, rating, cast,\n"
       "                               plot and links\n"
-      "  tmdb movie <title>           only films (also: film)\n"
-      "  tmdb tv <title>              only TV (also: show, series)\n"
-      "  tmdb actor <name>            a person (also: person, cast)\n"
+      "  tmdb --movie <title>         only films\n"
+      "  tmdb --tv <title>            only TV\n"
+      "  tmdb --person <name>         a person: actor, director, crew\n"
       "  tmdb trending [movies|tv] [day|week]\n"
       "                               the top 10 trending now; both kinds\n"
       "                               and today unless you say\n"
       "  tmdb -s <query>              list up to 10 matches instead of\n"
-      "                               picking one\n"
+      "                               picking one; takes a type flag too\n"
       "  -v                           more: tagline, longer plot, air\n"
       "                               dates or box office, birthplace\n"
       "\n"
-      "Flags go before the title. A title whose first word is one of the\n"
-      "words above (Cast Away, Person of Interest) is read as that word.\n"
+      "Flags go before the title and take one type at most; every other\n"
+      "word is the title (tmdb cast away). trending followed by anything\n"
+      "but its own words is a title too.\n"
       "Needs an API key set by the operator (plugin.tmdb.creds.apikey).\n"
       "\n"
       "Examples:\n"
       "  tmdb dune part two\n"
-      "  tmdb actor zendaya\n"
+      "  tmdb --person zendaya\n"
+      "  tmdb -s --tv the office\n"
       "  tmdb trending tv week",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,

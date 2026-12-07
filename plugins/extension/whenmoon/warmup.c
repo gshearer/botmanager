@@ -760,7 +760,7 @@ wm_market_warmup_begin(whenmoon_state_t *st, whenmoon_market_t *mk)
     clam(CLAM_WARN, WHENMOON_CTX,
         "warmup %s: binding names strategy '%s' but nothing is attached"
         " — held warming, no advice can reach this market until it is"
-        " (/whenmoon strategy attach %s %s)",
+        " (whenmoon strategy attach %s %s)",
         mk->market_id_str, binding, mk->market_id_str, binding);
 
   else

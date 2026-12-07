@@ -855,7 +855,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
 
   if(m == NULL)
   {
-    snprintf(val, sizeof(val), "error: no model named '%s' — see !show llm"
+    snprintf(val, sizeof(val), "error: no model named '%s' — see show llm"
         " models", name);
     cmd_reply(ctx, val);
     return;
@@ -941,7 +941,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
 
     if(kv_get_uint(key) > 0)
       snprintf(val, sizeof(val), "%" PRIu64 " render%s at a time" CLR_GRAY
-          "  ·  the rest wait in !imagine's queue" CLR_RESET,
+          "  ·  the rest wait in imagine's queue" CLR_RESET,
           kv_get_uint(key), kv_get_uint(key) == 1 ? "" : "s");
     else
       strlcpy(val, CLR_GRAY "no limit of its own" CLR_RESET, sizeof val);
@@ -1172,7 +1172,7 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
 
   if(sv.n == 0)
   {
-    snprintf(val, sizeof(val), "error: no service named '%s' — see !show llm"
+    snprintf(val, sizeof(val), "error: no service named '%s' — see show llm"
         " service", name);
     cmd_reply(ctx, val);
     return;

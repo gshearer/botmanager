@@ -90,7 +90,7 @@ static const plugin_kv_entry_t claude_kv_schema[] = {
     " prompts/, the scripts/ helpers, and the build tree.",
     NULL },
   { "plugin.claude.preamble_path", KV_STR, "prompts/claude_builtin.txt",
-    "Path to the preamble file prepended to every /claude prompt."
+    "Path to the preamble file prepended to every claude prompt."
     " Relative paths resolve against plugin.claude.cwd. Empty value"
     " disables the preamble entirely.",
     NULL },

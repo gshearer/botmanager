@@ -98,6 +98,12 @@ typedef struct
 // n_axes = 0, total_iters = 1.
 void wm_bt_sweep_plan_init(wm_bt_sweep_plan_t *plan);
 
+// Apply the plugin.whenmoon.backtest.max_threads cap (0 = no cap) to a
+// worker count and return the result. The default count and an explicit
+// --threads both pass through it (HA-WM-5); the [1, 64] pool clamp stays
+// with wm_bt_sweep_plan_finalize.
+uint32_t wm_bt_sweep_threads_cap(uint32_t workers);
+
 // Parse + add one axis to the plan, validating against `ls`'s param
 // schema. expr forms:
 //   "name=v1,v2,v3"           — discrete value list
@@ -421,16 +427,20 @@ void     wm_bt_sweep_active_inc(void);
 void     wm_bt_sweep_active_dec(void);
 uint32_t wm_bt_sweep_active_count(void);
 
-// Reload a strategy under the global reload lock. Waits for active
-// sweeps to drain (CLAM_INFO every 5s while waiting), then performs
-// the dlclose + dlopen + resolve + init + start sequence + registry
-// rescan + attachment replay (WM-RELOAD-1 — detached / re-attached
-// counts land in the two out params; full contract on
-// wm_strategy_reload in strategy.h). Returns SUCCESS on a clean
-// reload; FAIL with err populated otherwise.
+// Reload a strategy under the global reload lock, then perform the
+// dlclose + dlopen + resolve + init + start sequence + registry rescan
+// + attachment replay (WM-RELOAD-1 — detached / re-attached counts land
+// in the two out params; full contract on wm_strategy_reload in
+// strategy.h). With `wait` it waits for active sweeps to drain
+// (CLAM_INFO every 5s while waiting); without it, an active sweep is a
+// refusal: FAIL, *out_busy = true, nothing reloaded. Either way the
+// lock is held from the sweep test through the reload, so no sweep can
+// start in between. Returns SUCCESS on a clean reload; FAIL with err
+// populated otherwise (*out_busy false unless the refusal was the gate).
 bool wm_bt_sweep_reload_strategy(struct whenmoon_state *st,
-    const char *strategy_name, uint32_t *out_n_detached,
-    uint32_t *out_n_reattached, char *err, size_t err_cap);
+    const char *strategy_name, bool wait, bool *out_busy,
+    uint32_t *out_n_detached, uint32_t *out_n_reattached,
+    char *err, size_t err_cap);
 
 #endif // WHENMOON_INTERNAL
 

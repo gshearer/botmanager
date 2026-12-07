@@ -49,8 +49,8 @@ static const plugin_kv_entry_t atk_kv_schema[] = {
     "'critical' — and counts as a critical hit in the standings" },
 
   { ATK_KV_ROUND_IDLE, KV_UINT32, "14400",
-    "Seconds a brawl may go idle before the game is over; each !attack "
-    "or !heal resets the clock and a fresh attack opens a new one" },
+    "Seconds a brawl may go idle before the game is over; each attack "
+    "or heal resets the clock and a fresh attack opens a new one" },
   { ATK_KV_EJECT,      KV_UINT8,  "1",
     "Remove the fallen from the room (KILL/KICK) where the method allows" },
   { ATK_KV_SCORE_ROWS, KV_UINT32, "15",

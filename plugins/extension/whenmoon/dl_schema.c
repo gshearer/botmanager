@@ -431,11 +431,63 @@ wm_bt_earliest_1m_bar_ms(int32_t market_id, int64_t *out_ms)
 // Market registry                                                    //
 // ------------------------------------------------------------------ //
 
+bool
+wm_market_lookup(const char *exchange, const char *exchange_symbol,
+    int32_t *out_id)
+{
+  db_result_t *res        = NULL;
+  char        *e_exchange = NULL;
+  char        *e_symbol   = NULL;
+  char         sql[1024];
+  bool         rc         = FAIL;
+
+  if(out_id != NULL)
+    *out_id = -1;
+
+  if(exchange == NULL || exchange_symbol == NULL || out_id == NULL)
+    return(FAIL);
+
+  e_exchange = db_escape(exchange);
+  e_symbol   = db_escape(exchange_symbol);
+
+  if(e_exchange == NULL || e_symbol == NULL)
+    goto out;
+
+  snprintf(sql, sizeof(sql),
+      "SELECT id FROM wm_market"
+      " WHERE exchange = '%s' AND exchange_symbol = '%s'",
+      e_exchange, e_symbol);
+
+  res = db_result_alloc();
+
+  if(db_query(sql, res) == SUCCESS && res->ok)
+  {
+    rc = SUCCESS;
+
+    if(res->rows == 1)
+    {
+      const char *s = db_result_get(res, 0, 0);
+
+      if(s != NULL)
+        *out_id = (int32_t)strtol(s, NULL, 10);
+    }
+  }
+
+  db_result_free(res);
+
+out:
+  if(e_exchange != NULL) mem_free(e_exchange);
+  if(e_symbol   != NULL) mem_free(e_symbol);
+
+  return(rc);
+}
+
 // Resolve (exchange, base, quote, exchange_symbol) to a wm_market.id.
 // On miss, INSERT ... RETURNING id with NULL increments — the increments
 // columns stay NULL until the row is reconciled against a live exchange
 // product list. Never composes SQL with raw user-supplied tokens — every
-// string goes through db_escape first.
+// string goes through db_escape first. A failed lookup returns -1
+// rather than attempting the INSERT.
 int32_t
 wm_market_lookup_or_create(const char *exchange, const char *base_asset,
     const char *quote_asset, const char *exchange_symbol)
@@ -452,6 +504,10 @@ wm_market_lookup_or_create(const char *exchange, const char *base_asset,
      quote_asset == NULL || exchange_symbol == NULL)
     return(-1);
 
+  if(wm_market_lookup(exchange, exchange_symbol, &id) != SUCCESS ||
+     id >= 0)
+    return(id);
+
   e_exchange = db_escape(exchange);
   e_base     = db_escape(base_asset);
   e_quote    = db_escape(quote_asset);
@@ -459,29 +515,6 @@ wm_market_lookup_or_create(const char *exchange, const char *base_asset,
 
   if(e_exchange == NULL || e_base == NULL ||
      e_quote == NULL || e_symbol == NULL)
-    goto out;
-
-  // Lookup ----------------------------------------------------------
-  snprintf(sql, sizeof(sql),
-      "SELECT id FROM wm_market"
-      " WHERE exchange = '%s' AND exchange_symbol = '%s'",
-      e_exchange, e_symbol);
-
-  res = db_result_alloc();
-
-  if(db_query(sql, res) == SUCCESS && res->ok &&
-     res->rows == 1)
-  {
-    const char *s = db_result_get(res, 0, 0);
-
-    if(s != NULL)
-      id = (int32_t)strtol(s, NULL, 10);
-  }
-
-  db_result_free(res);
-  res = NULL;
-
-  if(id >= 0)
     goto out;
 
   // Create path -----------------------------------------------------

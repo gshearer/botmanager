@@ -463,9 +463,9 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
 
       if(name == NULL)
       {
-        cmd_reply(ctx, add
-            ? "Usage: !crypto --add <list> <symbols…>"
-            : "Usage: !crypto --del <list> <symbols…>");
+        cmd_reply_usage(ctx, add
+            ? "crypto --add <list> <symbols…>"
+            : "crypto --del <list> <symbols…>");
         return(false);
       }
 
@@ -488,7 +488,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
       char err[CRYPTO_REPLY_SZ];
 
       snprintf(err, sizeof(err), "Unknown option '%s'. Lists: "
-          "!show crypto list [list]", tok);
+          "show crypto list [list]", tok);
       cmd_reply(ctx, err);
       return(false);
     }
@@ -604,7 +604,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     if(req->verbose)
     {
       cmd_reply(ctx, "Verbose mode shows one cryptocurrency, not a list. "
-          "Example: !crypto -v btc");
+          "Example: crypto -v btc");
       return(false);
     }
 
@@ -616,7 +616,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     if(rc == CRYPTO_LIST_NOSUCH)
     {
       snprintf(err, sizeof(err),
-          "No list called '%s'. Try !show crypto list", it->text);
+          "No list called '%s'. Try show crypto list", it->text);
       cmd_reply(ctx, err);
       return(false);
     }
@@ -647,7 +647,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
   {
     cmd_reply(ctx,
         "Verbose mode requires exactly one cryptocurrency. "
-        "Example: !crypto -v btc");
+        "Example: crypto -v btc");
     return(false);
   }
 
@@ -694,8 +694,8 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
   if(la->nitems == 0)
   {
     cmd_reply(ctx, (la->op == CRYPTO_OP_ADD)
-        ? "Add what? Example: !crypto --add bags BTC ETH"
-        : "Remove what? Example: !crypto --del bags ETH");
+        ? "Add what? Example: crypto --add bags BTC ETH"
+        : "Remove what? Example: crypto --del bags ETH");
     return;
   }
 
@@ -717,7 +717,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
     {
       snprintf(line, sizeof(line),
           "@%s holds %u of %d symbols — that batch won't fit, so "
-          "nothing was added. Free some: !crypto --del %s <symbol>",
+          "nothing was added. Free some: crypto --del %s <symbol>",
           la->list, (unsigned)total, CRYPTO_LIST_MAX, la->list);
       cmd_reply(ctx, line);
       return;
@@ -726,7 +726,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
     if(rc == CRYPTO_LIST_BADSYM)
     {
       cmd_reply(ctx, "Lists hold coin symbols, not ranks or ranges. "
-          "Example: !crypto --add bags BTC ETH");
+          "Example: crypto --add bags BTC ETH");
       return;
     }
 
@@ -737,7 +737,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
     }
 
     snprintf(line, sizeof(line),
-        CLR_GREEN "%s" CLR_RESET " @%s — %u symbol%s (view: !show crypto list %s)",
+        CLR_GREEN "%s" CLR_RESET " @%s — %u symbol%s (view: show crypto list %s)",
         (changed > 0) ? "Saved" : "No change", la->list, (unsigned)total,
         (total == 1) ? "" : "s", la->list);
     cmd_reply(ctx, line);
@@ -750,7 +750,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
   if(rc == CRYPTO_LIST_NOSUCH)
   {
     snprintf(line, sizeof(line),
-        "No list called '%s'. Try !show crypto list", la->list);
+        "No list called '%s'. Try show crypto list", la->list);
     cmd_reply(ctx, line);
     return;
   }
@@ -1486,7 +1486,7 @@ crypto_cmd_crypto(const cmd_ctx_t *ctx)
   {
     cmd_reply(ctx,
         "Error: CoinMarketCap API key not configured. "
-        "Set plugin.coinmarketcap.creds.apikey via /set");
+        "Set it with: set kv plugin.coinmarketcap.creds.apikey <key>");
     return;
   }
 
@@ -1624,7 +1624,7 @@ static const cmd_nl_t crypto_nl = {
 static void
 crypto_show_cmd(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: !show crypto list [list]");
+  cmd_reply_usage(ctx, "show crypto list [list]");
 }
 
 // `show crypto list` names every list in the namespace with its size;
@@ -1673,7 +1673,7 @@ crypto_show_list_cmd(const cmd_ctx_t *ctx)
     if(count == 0)
     {
       cmd_reply(ctx, "No crypto lists yet. "
-          "Make one: !crypto --add bags BTC ETH SOL");
+          "Make one: crypto --add bags BTC ETH SOL");
       return;
     }
 
@@ -1694,7 +1694,7 @@ crypto_show_list_cmd(const cmd_ctx_t *ctx)
   if(rc == CRYPTO_LIST_NOSUCH)
   {
     snprintf(line, sizeof(line),
-        "No list called '%s'. Try !show crypto list", name);
+        "No list called '%s'. Try show crypto list", name);
     cmd_reply(ctx, line);
     return;
   }

@@ -539,6 +539,67 @@ rawg_year_token(const char *tok)
   return((int32_t)y);
 }
 
+// A list word → the list it names; false for any other word.
+static bool
+rawg_list_word(const char *tok, rawg_list_kind_t *kind)
+{
+  if(strcasecmp(tok, "trending") == 0 || strcasecmp(tok, "popular") == 0)
+    *kind = RAWG_LIST_POPULAR;
+
+  else if(strcasecmp(tok, "best") == 0 || strcasecmp(tok, "top") == 0)
+    *kind = RAWG_LIST_BEST;
+
+  else if(strcasecmp(tok, "new") == 0 || strcasecmp(tok, "latest") == 0)
+    *kind = RAWG_LIST_NEW;
+
+  else
+    return(false);
+
+  return(true);
+}
+
+// `first` opens a list only when it is a list word and every word after
+// it is the list's own: a year, another list word (the last one wins) or
+// -v. Anything else makes `first` the opening word of a title — "rawg top
+// spin", "rawg new world" — and leaves `out` untouched. `rest` is the
+// caller's strtok_r saveptr; it is read, never written.
+static bool
+rawg_list_parse(const char *first, const char *rest, rawg_args_t *out)
+{
+  char             buf[RAWGCMD_QUERY_SZ * 2];
+  char            *save    = NULL;
+  char            *tok;
+  rawg_list_kind_t kind    = RAWG_LIST_POPULAR;
+  int32_t          year    = 0;
+  bool             verbose = out->verbose;
+
+  if(!rawg_list_word(first, &kind))
+    return(false);
+
+  strlcpy(buf, (rest != NULL) ? rest : "", sizeof(buf));
+
+  for(tok = strtok_r(buf, " \t", &save); tok != NULL;
+      tok = strtok_r(NULL, " \t", &save))
+  {
+    int32_t yr = rawg_year_token(tok);
+
+    if(yr > 0)
+      year = yr;
+
+    else if(strcmp(tok, "-v") == 0 || strcasecmp(tok, "--verbose") == 0)
+      verbose = true;
+
+    else if(!rawg_list_word(tok, &kind))
+      return(false);
+  }
+
+  out->mode      = RAWG_MODE_TRENDING;
+  out->list_kind = kind;
+  out->year      = year;
+  out->verbose   = verbose;
+  return(true);
+}
+
 static void
 rawg_parse(const char *args, rawg_args_t *out)
 {
@@ -572,36 +633,8 @@ rawg_parse(const char *args, rawg_args_t *out)
       continue;
     }
 
-    if(strcasecmp(tok, "trending") == 0 || strcasecmp(tok, "popular") == 0
-        || strcasecmp(tok, "best") == 0 || strcasecmp(tok, "top") == 0
-        || strcasecmp(tok, "new") == 0 || strcasecmp(tok, "latest") == 0)
-    {
-      out->mode = RAWG_MODE_TRENDING;
-
-      if(strcasecmp(tok, "best") == 0 || strcasecmp(tok, "top") == 0)
-        out->list_kind = RAWG_LIST_BEST;
-      else if(strcasecmp(tok, "new") == 0 || strcasecmp(tok, "latest") == 0)
-        out->list_kind = RAWG_LIST_NEW;
-      else
-        out->list_kind = RAWG_LIST_POPULAR;
-
-      for(tok = strtok_r(NULL, " \t", &save); tok != NULL;
-          tok = strtok_r(NULL, " \t", &save))
-      {
-        int32_t yr = rawg_year_token(tok);
-
-        if(yr > 0)
-          out->year = yr;
-        else if(strcasecmp(tok, "best") == 0 || strcasecmp(tok, "top") == 0)
-          out->list_kind = RAWG_LIST_BEST;
-        else if(strcasecmp(tok, "new") == 0 || strcasecmp(tok, "latest") == 0)
-          out->list_kind = RAWG_LIST_NEW;
-        else if(strcasecmp(tok, "popular") == 0)
-          out->list_kind = RAWG_LIST_POPULAR;
-      }
-
+    if(rawg_list_parse(tok, save, out))
       return;
-    }
 
     // First free-text token: this plus the remainder is the query.
     rawg_query_from(tok, save, out->query, sizeof(out->query));
@@ -740,9 +773,9 @@ static const cmd_decl_t rawg_decl = {
       "                               publishers, stores and tags\n"
       "  game ...                     short form of rawg\n"
       "\n"
-      "Flags go first. A title whose first word is one of the list words\n"
-      "above is read as that list. Needs an API key set by the operator\n"
-      "(plugin.rawg.creds.apikey).\n"
+      "Flags go first. A list word followed by anything but a year or\n"
+      "another list word is a title (rawg top spin, rawg new world).\n"
+      "Needs an API key set by the operator (plugin.rawg.creds.apikey).\n"
       "\n"
       "Examples:\n"
       "  rawg elden ring\n"
