@@ -229,7 +229,7 @@ verb_llm_personas(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   }
 
   cmd_reply(ctx,
-      CLR_GRAY "(see /show personalities for the full catalog)" CLR_RESET);
+      CLR_GRAY "(see show personalities for the full catalog)" CLR_RESET);
 }
 
 // ---- /show bot <name> llm memories [<query>] --------------------------
@@ -586,7 +586,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
     }
 
     else
-      cmd_reply(ctx, "  (no chunks — run /knowledge ingest first)");
+      cmd_reply(ctx, "  (no chunks — run knowledge ingest first)");
     db_result_free(r);
     return;
   }
@@ -832,7 +832,7 @@ static void
 chatbot_show_extract_cmd(const cmd_ctx_t *ctx)
 {
   cmd_result_set(ctx, CMD_RESULT_REFUSED);
-  cmd_reply(ctx, "usage: /show extract stats");
+  cmd_reply(ctx, "usage: show extract stats");
 }
 
 // ---- cmd_register wrappers --------------------------------------------

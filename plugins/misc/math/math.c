@@ -47,12 +47,14 @@ math_cmd(const cmd_ctx_t *ctx)
   {
     snprintf(line, sizeof(line),
         CLR_RED "Error" CLR_RESET " at position %d", err);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, line);
     return;
   }
 
   if(isnan(result))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, CLR_RED "Error" CLR_RESET ": result is undefined");
     return;
   }
@@ -98,7 +100,8 @@ static const cmd_nl_example_t math_examples[] = {
 };
 
 static const cmd_nl_t math_nl = {
-  .when          = "User asks for arithmetic — sums, splits, conversions.",
+  .when          = "User asks for arithmetic — sums, products, splits. It "
+                   "has no units, so it cannot convert between them.",
   .syntax        = "/math <expression>",
   .slots         = math_slots,
   .slot_count    = (uint8_t)(sizeof(math_slots) / sizeof(math_slots[0])),

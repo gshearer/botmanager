@@ -906,6 +906,7 @@ wiki_cmd(const cmd_ctx_t *ctx)
 
   if(!wiki_parse(ctx->args, &stack))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, wiki_usage);
     return;
   }

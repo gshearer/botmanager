@@ -131,6 +131,7 @@ remember_key_or_refuse(const cmd_ctx_t *ctx, const char *raw, char *key,
 
   if(remember_key_normalize(raw, key, key_sz) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "that isn't a key — give me one word, then the value.");
     return(NULL);
   }
@@ -143,6 +144,7 @@ remember_key_or_refuse(const cmd_ctx_t *ctx, const char *raw, char *key,
   remember_vocab_list(list, sizeof(list));
   snprintf(msg, sizeof(msg), "I don't keep a '%s'. I can keep: %s", key,
       list);
+  cmd_result_set(ctx, CMD_RESULT_REFUSED);
   cmd_reply(ctx, msg);
   return(NULL);
 }
@@ -170,6 +172,7 @@ cmd_remember(const cmd_ctx_t *ctx)
 
   if(value[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "and the value?");
     return;
   }
@@ -178,6 +181,7 @@ cmd_remember(const cmd_ctx_t *ctx)
 
   if(did <= 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I can't tell who you are well enough to keep that.");
     return;
   }
@@ -200,6 +204,7 @@ cmd_remember(const cmd_ctx_t *ctx)
 
   if(memory_upsert_dossier_fact(&fact, MEM_MERGE_OBSERVE) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "something went wrong writing that down.");
     return;
   }
@@ -233,12 +238,14 @@ cmd_forget(const cmd_ctx_t *ctx)
 
   if(did <= 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I can't tell who you are well enough to look.");
     return;
   }
 
   if(memory_delete_dossier_fact_key(did, v->key, &removed) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "something went wrong looking that up.");
     return;
   }

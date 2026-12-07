@@ -115,7 +115,7 @@ static const cmd_arg_desc_t ad_dossier_fact_del[] =
 static void
 cmd_dossier_root(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "dossier: merge | split | fact");
+  cmd_reply(ctx, "dossier: merge | split | fact | channel");
 }
 
 // /dossier merge <bot> <username> <id> [<id>...]
@@ -141,6 +141,13 @@ parse_ids(const char *s, dossier_id_t *out, size_t max)
     out[n++] = (dossier_id_t)v;
     s = endp;
   }
+
+  // More ids than `out` holds is a refusal, never a quiet cut: a merge
+  // that dropped the tail would report success for work it never did.
+  while(*s == ' ' || *s == '\t') s++;
+
+  if(*s != '\0')
+    return(0);
 
   return(n);
 }
@@ -181,12 +188,32 @@ cmd_dossier_merge(const cmd_ctx_t *ctx)
 
   if(n < 1)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx,
-        "usage: dossier merge <bot> <username> <id> [<id>...]");
+        "usage: dossier merge <bot> <username> <id> [<id>...]"
+        " (at most 32 ids)");
     return;
   }
 
   survivor = ids[0];
+
+  // The user comes from <bot>'s namespace, so the survivor must live
+  // there too — dossier_merge holds the absorbed ids to the survivor's
+  // namespace, but nothing else held the survivor to <bot>'s, and a
+  // foreign survivor would be handed this namespace's user.
+  {
+    dossier_info_t info;
+
+    if(dossier_get(survivor, &info) != SUCCESS || info.ns_id != ns->id)
+    {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
+      snprintf(buf, sizeof(buf),
+          "dossier %" PRId64 " is not in %s's namespace",
+          (int64_t)survivor, arg_bot);
+      cmd_reply(ctx, buf);
+      return;
+    }
+  }
 
   if(n > 1)
   {
@@ -279,11 +306,23 @@ cmd_dossier_fact_set(const cmd_ctx_t *ctx)
 
   conf = 1.0f;
 
+  // A confidence that does not parse, or falls outside (0, 1], is
+  // refused rather than read as 1.0: "0.9x" or "high" must not be
+  // stored as full confidence under the admin's name.
   if(ctx->parsed->argc >= 5)
   {
-    conf = (float)strtod(ctx->parsed->argv[4], NULL);
-    if(conf <= 0.0f || conf > 1.0f)
-      conf = 1.0f;
+    char  *endp = NULL;
+    double v    = strtod(ctx->parsed->argv[4], &endp);
+
+    if(endp == ctx->parsed->argv[4] || *endp != '\0'
+        || !(v > 0.0 && v <= 1.0))
+    {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
+      cmd_reply(ctx, "error: conf must be a number above 0 and at most 1");
+      return;
+    }
+
+    conf = (float)v;
   }
 
   memset(&f, 0, sizeof(f));
@@ -459,15 +498,15 @@ static const cmd_decl_t dossier_fact_del_decl = {
   .usage       = "dossier fact del <fact_id>",
   .description = "Delete a dossier-fact by id",
   .help_long   =
-      "Deletes one fact by its own id — not the dossier's id. Works\n"
-      "only in a private message. 'show dossier <id>' does not print\n"
-      "fact ids, so today the id has to come from the database.\n"
+      "Deletes one fact by its own id — not the dossier's id. The\n"
+      "fact ids are the #numbers 'show dossier <id>' prints beside\n"
+      "each fact.\n"
       "\n"
       "Example:\n"
       "  dossier fact del 312",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
-  .scope       = CMD_SCOPE_PRIVATE,
+  .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_dossier_fact_del,
   .parent_path = "dossier/fact",

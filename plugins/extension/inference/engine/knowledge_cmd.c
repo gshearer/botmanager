@@ -451,7 +451,7 @@ cmd_show_knowledge_corpus(const cmd_ctx_t *ctx)
   }
 
   snprintf(header, sizeof(header),
-      CLR_BOLD "corpus: %s" CLR_RESET " (showing most recent %u of N)",
+      CLR_BOLD "corpus: %s" CLR_RESET " (the %u most recent chunks)",
       name, res->rows);
   cmd_reply(ctx, header);
 

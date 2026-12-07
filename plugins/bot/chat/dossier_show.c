@@ -238,7 +238,7 @@ render_dossier_detail(const cmd_ctx_t *ctx, dossier_id_t did)
   // Facts.
   snprintf(sql, sizeof(sql),
       "SELECT kind, fact_key, fact_value, confidence,"
-      " EXTRACT(EPOCH FROM last_seen)::bigint"
+      " EXTRACT(EPOCH FROM last_seen)::bigint, id"
       " FROM dossier_facts WHERE dossier_id = %" PRId64
       " ORDER BY last_seen DESC LIMIT 64",
       (int64_t)did);
@@ -253,10 +253,14 @@ render_dossier_detail(const cmd_ctx_t *ctx, dossier_id_t did)
       const char *fk   = db_result_get(res, i, 1);
       const char *fv   = db_result_get(res, i, 2);
       const char *conf = db_result_get(res, i, 3);
+      const char *fid  = db_result_get(res, i, 5);
       char line[1024];
+
+      // The fact's own id leads the row: it is what `dossier fact del`
+      // takes, and nothing else prints it.
       snprintf(line, sizeof(line),
-          "    [k=%s conf=%s] %s = %s",
-          k ? k : "?", conf ? conf : "?",
+          "    #%s [k=%s conf=%s] %s = %s",
+          fid ? fid : "?", k ? k : "?", conf ? conf : "?",
           fk ? fk : "?", fv ? fv : "");
       cmd_reply(ctx, line);
     }

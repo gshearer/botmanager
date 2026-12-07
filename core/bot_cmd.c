@@ -830,8 +830,7 @@ help_one_verb(const cmd_ctx_t *ctx, const cmd_def_t *parent,
   if(desc != NULL && desc[0] != '\0')
     cmd_reply(ctx, desc);
 
-  if(lng != NULL && lng[0] != '\0')
-    cmd_reply(ctx, lng);
+  cmd_reply_lines(ctx, lng);
 
   return(true);
 }

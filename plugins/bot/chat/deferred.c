@@ -1232,6 +1232,7 @@ deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, uint8_t lo_day,
           " try again shortly");
     }
 
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
   }
 
@@ -1239,7 +1240,10 @@ deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, uint8_t lo_day,
   // one-shot "today at ..." has a window that can close.
   else if(res->rows == 0 || (cell = db_result_get(res, 0, 0)) == NULL
       || cell[0] == '\0')
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "that time has already passed today");
+  }
 
   else
   {
@@ -1264,6 +1268,7 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
     case WHEN_DELAY:
       if(w->secs > DEFERRED_MAX_SECS)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "that's too far out — keep it under 30 days");
         return(FAIL);
       }
@@ -1287,12 +1292,14 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
     case WHEN_EVERY:
       if(w->secs < DEFERRED_REPEAT_MIN)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "that's too often — every 5 minutes at the most");
         return(FAIL);
       }
 
       if(w->secs > DEFERRED_MAX_SECS)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "keep a repeat under 30 days apart");
         return(FAIL);
       }
@@ -1331,6 +1338,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 
   if(when_parse(text, a->local_tz, &a->when, &a->rest, &why) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, why);
     return(FAIL);
   }
@@ -1340,6 +1348,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 
   if(a->st == NULL || a->ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace to keep deferred work in");
     return(FAIL);
   }
@@ -1349,6 +1358,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
   // and never speak it. Refuse the dead letter up front.
   if(kv_get_bot_uint(bot_inst_name(ctx->bot), "behavior.chat.enabled") == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot doesn't speak (chat is disabled) — it"
         " would take this and never deliver it");
     return(FAIL);
@@ -1358,6 +1368,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 
   if(a->method_name == NULL || a->method_name[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "cannot tell which method to deliver on");
     return(FAIL);
   }
@@ -1367,6 +1378,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
       || deferred_bot_pred(bot_inst_name(ctx->bot), a->bot_pred,
           sizeof(a->bot_pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the request");
     return(FAIL);
   }
@@ -1381,6 +1393,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 
   if(pending < 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I couldn't check what you already have pending — "
         "try again shortly");
     return(FAIL);
@@ -1393,6 +1406,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
     snprintf(msg, sizeof(msg),
         "you already have %u things pending with me — cancel one first"
         " (see 'in list')", cap);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
     return(FAIL);
   }
@@ -1527,6 +1541,7 @@ cmd_remind(const cmd_ctx_t *ctx)
   {
     snprintf(ack, sizeof(ack),
         "ask me that in a channel you share with %s", to);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, ack);
     return;
   }
@@ -1536,6 +1551,7 @@ cmd_remind(const cmd_ctx_t *ctx)
 
   if(a.rest[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "remind you of what? e.g. 'remind 20m flip the steaks'");
     return;
   }
@@ -1556,6 +1572,7 @@ cmd_remind(const cmd_ctx_t *ctx)
       snprintf(ack, sizeof(ack),
           "that's too often to remind somebody else — every %s at the"
           " most", span);
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, ack);
       return;
     }
@@ -1566,6 +1583,7 @@ cmd_remind(const cmd_ctx_t *ctx)
       ctx->msg, a.method_name, "remind", DEFERRED_KIND_SAY,
       a.rest, NULL, to, &a.moment) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to store the reminder");
     return;
   }
@@ -1649,6 +1667,7 @@ cmd_in(const cmd_ctx_t *ctx)
 
   if(verb[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "tell me what to run, e.g. 'in 1h weather 45069'");
     return;
   }
@@ -1660,6 +1679,7 @@ cmd_in(const cmd_ctx_t *ctx)
   // as its duration. Observed from the bridge 2026-08-12, not imagined.
   if(strcasecmp(verb, "in") == 0 || strcasecmp(verb, "remind") == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I can't defer a deferral — ask me directly and I'll"
         " hold it myself");
     return;
@@ -1672,6 +1692,7 @@ cmd_in(const cmd_ctx_t *ctx)
     char msg[96];
 
     snprintf(msg, sizeof(msg), "I don't know a command called '%s'", verb);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
     return;
   }
@@ -1687,6 +1708,7 @@ cmd_in(const cmd_ctx_t *ctx)
     snprintf(msg, sizeof(msg),
         "'%s' isn't something I can run on a timer — only conversational"
         " commands qualify", verb);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
     return;
   }
@@ -1697,6 +1719,7 @@ cmd_in(const cmd_ctx_t *ctx)
     char msg[96];
 
     snprintf(msg, sizeof(msg), "you're not allowed to run '%s'", verb);
+    cmd_result_set(ctx, CMD_RESULT_DENIED);
     cmd_reply(ctx, msg);
     return;
   }
@@ -1715,6 +1738,7 @@ cmd_in(const cmd_ctx_t *ctx)
       ctx->msg, a.method_name, "in", DEFERRED_KIND_RUN, body, verb, NULL,
       &a.moment) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to store it");
     return;
   }

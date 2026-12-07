@@ -839,6 +839,7 @@ tmdb_cmd(const cmd_ctx_t *ctx)
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, tmdb_usage);
     return;
   }
@@ -847,6 +848,7 @@ tmdb_cmd(const cmd_ctx_t *ctx)
 
   if(!tmdb_configured())
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "TMDB isn't set up yet — the operator needs to set "
         "plugin.tmdb.creds.apikey.");
     return;
@@ -872,7 +874,8 @@ tmdb_cmd(const cmd_ctx_t *ctx)
 
   if(a.query[0] == '\0')
   {
-    cmd_reply(ctx, "Search for what? e.g. !tmdb dune part two");
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "Search for what? e.g. tmdb dune part two");
     return;
   }
 

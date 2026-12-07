@@ -15,7 +15,7 @@
 // this diagnostic wants: one command, one rendered table, no interleave
 // with whatever the operator types next. The fetch typically completes
 // in ~150-700 ms (single REST hit + token-bucket dispatch); the wait is
-// hard-capped at 30 s with a timeout reply so a wedged exchange never
+// hard-capped at EXCH_TICKERS_WAIT_MS (60 s) with a timeout reply so a wedged exchange never
 // leaves the worker thread blocked forever.
 //
 // MW-2..MW-5 will add stateful marketwatch verbs under

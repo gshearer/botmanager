@@ -640,7 +640,7 @@ memory_verb_embedbackfill(const cmd_ctx_t *ctx)
 
   snprintf(buf, sizeof(buf),
       "backfill started over namespace %u — it runs asynchronously;"
-      " watch /show memstore for progress", ns->id);
+      " watch show memstore for progress", ns->id);
   cmd_reply(ctx, buf);
 }
 

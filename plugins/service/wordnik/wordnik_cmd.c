@@ -213,6 +213,7 @@ wordnik_cmd(const cmd_ctx_t *ctx)
 
   if(!wordnik_configured())
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "wotd: no API key configured "
         "(operator: set plugin.wordnik.creds.apikey)");
     return;
@@ -412,6 +413,7 @@ wordnik_dict_cmd(const cmd_ctx_t *ctx)
 
   if(!wordnik_configured())
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "dict: no API key configured "
         "(operator: set plugin.wordnik.creds.apikey)");
     return;

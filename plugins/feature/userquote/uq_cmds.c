@@ -106,11 +106,8 @@ uq_cmd_recall(const cmd_ctx_t *ctx)
           }
           break;
 
-        case 'h':
-          cmd_result_set(ctx, CMD_RESULT_REFUSED);
-          cmd_reply(ctx, "usage: quote [-v] [-i <id>] [sayer]");
-          return;
-
+        // No 'h': core answers a help flag before this handler runs
+        // (CMD.md, "A handler never parses a help flag").
         default:
           break;
       }

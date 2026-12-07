@@ -622,6 +622,7 @@ rawg_cmd(const cmd_ctx_t *ctx)
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, rawg_usage);
     return;
   }
@@ -630,6 +631,7 @@ rawg_cmd(const cmd_ctx_t *ctx)
 
   if(!rawg_configured())
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "RAWG isn't set up yet — the operator needs to set "
         "plugin.rawg.creds.apikey.");
     return;
@@ -655,7 +657,8 @@ rawg_cmd(const cmd_ctx_t *ctx)
 
   if(a.query[0] == '\0')
   {
-    cmd_reply(ctx, "Search for what? e.g. !rawg elden ring");
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "Search for what? e.g. rawg elden ring");
     return;
   }
 
@@ -693,7 +696,7 @@ static const cmd_nl_example_t rawg_nl_examples[] = {
     .invocation = "/rawg elden ring" },
   { .utterance  = "what games are popular right now",
     .invocation = "/rawg trending" },
-  { .utterance  = "best rated games this year",
+  { .utterance  = "best rated games of all time",
     .invocation = "/rawg best" },
 };
 

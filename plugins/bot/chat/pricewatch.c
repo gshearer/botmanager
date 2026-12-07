@@ -705,18 +705,21 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
 
   if(!pricewatch_canon_pair(ctx->parsed->argv[0], pair, sizeof(pair)))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I don't recognise that pair — try BTC-USD (or just BTC)");
     return;
   }
 
   if(!pricewatch_parse_dir(ctx->parsed->argv[1], &dir))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "say 'above' or 'below'");
     return;
   }
 
   if(!pricewatch_parse_price(ctx->parsed->argv[2], &threshold))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "that price doesn't parse (try 90000, 90k or $1.25)");
     return;
   }
@@ -726,6 +729,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
   // speak.
   if(!pricewatch_enabled(bot_name))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I'm not watching prices at the moment — an admin has"
         " to turn my price watch on first");
     return;
@@ -738,6 +742,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
     snprintf(msg, sizeof(msg),
         "%s isn't on my watchlist — 'show bot %s watchlist' is what I"
         " keep an eye on", pair, bot_name);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
     return;
   }
@@ -747,6 +752,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
 
   if(st == NULL || ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace to keep watches in");
     return;
   }
@@ -755,6 +761,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
   // command-only bot would take the watch and never speak it.
   if(kv_get_bot_uint(bot_name, "behavior.chat.enabled") == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot doesn't speak (chat is disabled) — it would"
         " take this and never tell you");
     return;
@@ -764,6 +771,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
 
   if(method_name == NULL || method_name[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "cannot tell which method to answer on");
     return;
   }
@@ -771,6 +779,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
   if(chatbot_row_owner_pred(ctx->msg, owner_pred,
       sizeof(owner_pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the request");
     return;
   }
@@ -785,6 +794,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
 
   if(pending < 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I couldn't check how many watches you already have — "
         "try again shortly");
     return;
@@ -797,6 +807,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
     snprintf(msg, sizeof(msg),
         "you already have %u price watches with me — cancel one first"
         " (see 'pricewatch list')", cap);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, msg);
     return;
   }
@@ -806,6 +817,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
   if(chatbot_pricewatch_insert(ns->id, did, ctx->msg, bot_name, method_name,
       pair, (int)dir, threshold) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to store the watch");
     return;
   }

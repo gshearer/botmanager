@@ -446,6 +446,12 @@ bool cmd_reply(const cmd_ctx_t *ctx, const char *text);
 // usage.
 void cmd_reply_usage(const cmd_ctx_t *ctx, const char *usage);
 
+// Reply with a multi-line text one line per reply, split on '\n' — a
+// help_long, say. A single cmd_reply carrying newlines is folded onto
+// one line by the IRC method and can overrun its line budget. Nothing
+// is written for a NULL or empty text; a trailing newline adds no line.
+void cmd_reply_lines(const cmd_ctx_t *ctx, const char *text);
+
 // Declare what this command's output means, before the cmd_reply that
 // carries it. Every reply made through this ctx from here on is tagged,
 // so an async command sets it on the ctx copy it kept with its request.

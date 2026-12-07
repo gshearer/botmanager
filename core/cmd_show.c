@@ -44,6 +44,7 @@ typedef struct
 {
   show_kv_entry_t entries[SHOW_LIMIT];
   uint32_t        count;
+  uint32_t        dropped;   // matched past SHOW_LIMIT, never shown
 } show_kv_result_t;
 
 typedef struct
@@ -111,7 +112,10 @@ show_kv_iter_cb(const char *key, kv_type_t type,
   show_kv_result_t *gr = data;
 
   if(gr->count >= SHOW_LIMIT)
+  {
+    gr->dropped++;
     return;
+  }
 
   strlcpy(gr->entries[gr->count].key, key, KV_KEY_SZ);
   strlcpy(gr->entries[gr->count].val, val, KV_STR_SZ);
@@ -170,6 +174,18 @@ cmd_show_kv(const cmd_ctx_t *ctx)
         (gr.entries[i].val[0] != '\0') ? gr.entries[i].val
                                        : CLR_GRAY "(empty)" CLR_RESET,
         kv_type_name(gr.entries[i].type));
+    cmd_reply(ctx, line);
+  }
+
+  // The keys kept are the first SHOW_LIMIT in hash order, not the first
+  // alphabetically, so a silent cut hides an arbitrary few — say so.
+  if(gr.dropped > 0)
+  {
+    char line[128];
+
+    snprintf(line, sizeof(line),
+        CLR_GRAY "… %u more keys matched and are not shown; give a longer"
+        " prefix" CLR_RESET, gr.dropped);
     cmd_reply(ctx, line);
   }
 }

@@ -2034,6 +2034,33 @@ cmd_reply(const cmd_ctx_t *ctx, const char *text)
 // the tree; the heap path is what makes the cut impossible rather than
 // merely unlikely.
 void
+cmd_reply_lines(const cmd_ctx_t *ctx, const char *text)
+{
+  size_t len;
+  char  *buf;
+  char  *line;
+  char  *nl;
+
+  if(ctx == NULL || text == NULL || text[0] == '\0')
+    return;
+
+  len = strlen(text);
+  buf = mem_alloc("cmd", "reply_lines", len + 1);
+  memcpy(buf, text, len + 1);
+
+  for(line = buf; (nl = strchr(line, '\n')) != NULL; line = nl + 1)
+  {
+    *nl = '\0';
+    cmd_reply(ctx, line);
+  }
+
+  if(*line != '\0')
+    cmd_reply(ctx, line);
+
+  mem_free(buf);
+}
+
+void
 cmd_reply_usage(const cmd_ctx_t *ctx, const char *usage)
 {
   char   stack[CMD_USAGE_SZ + 16];
@@ -2215,6 +2242,22 @@ help_skip_ws(const char *p)
   return(p);
 }
 
+// Does `s` name `path` again as a whole word — the second spelling of
+// an alternation (`set kv <key> <value> | set kv --clear <key>`)? A
+// substring test is wrong here: `user add <username> <password>` holds
+// `user` inside `<username>`, and that kept the parent on its line.
+static bool
+help_names_path_again(const char *s, const char *path, size_t plen)
+{
+  for(const char *p = strstr(s, path); p != NULL; p = strstr(p + 1, path))
+  {
+    if((p == s || p[-1] == ' ') && (p[plen] == ' ' || p[plen] == '\0'))
+      return(true);
+  }
+
+  return(false);
+}
+
 // The argument form of a child, as it should appear under its row: the
 // child's own usage line with the parent path taken off the front, so
 // that a listing already titled "subcommands of feature" does not
@@ -2246,7 +2289,7 @@ help_arg_form(const cmd_def_t *c, const char *parent_path)
   // whole; so is any usage written some other way.
   if(plen > 0 && strncmp(u, parent_path, plen) == 0 && u[plen] == ' ')
   {
-    if(strstr(u + plen, parent_path) == NULL)
+    if(!help_names_path_again(u + plen, parent_path, plen))
       u += plen + 1;
   }
 
@@ -2469,6 +2512,29 @@ help_show_children(const cmd_ctx_t *ctx, const cmd_def_t *d,
   return(n);
 }
 
+// May the caller read configuration through /help kv? It prints a key's
+// live value, so it answers to exactly the gate `show kv` does — read off
+// that registration rather than restated, so the two cannot drift apart.
+// A `show kv` that is not registered admits nobody.
+static bool
+help_kv_permitted(const cmd_ctx_t *ctx)
+{
+  cmd_def_t *show;
+  cmd_def_t *kv;
+  bool       ok = false;
+
+  pthread_mutex_lock(&cmd_mutex);
+  show = def_find_locked("show");
+  kv   = (show != NULL) ? def_find_child_locked(show, "kv") : NULL;
+
+  if(kv != NULL)
+    ok = help_check_access(ctx, kv);
+
+  pthread_mutex_unlock(&cmd_mutex);
+
+  return(ok);
+}
+
 // /help kv [name] — display help text for a KV configuration key.
 static void
 cmd_help_kv(const cmd_ctx_t *ctx, const char *name)
@@ -2477,6 +2543,13 @@ cmd_help_kv(const cmd_ctx_t *ctx, const char *name)
   const char *help;
   char val_buf[KV_STR_SZ];
   char line[512];
+
+  if(!help_kv_permitted(ctx))
+  {
+    cmd_result_set(ctx, CMD_RESULT_DENIED);
+    cmd_reply(ctx, "help kv: configuration keys are for administrators");
+    return;
+  }
 
   if(name[0] == '\0')
   {
@@ -2513,27 +2586,7 @@ cmd_help_kv(const cmd_ctx_t *ctx, const char *name)
   cmd_reply(ctx, "");
 
   if(help != NULL && help[0] != '\0')
-  {
-    // Send help text line-by-line (split on newlines).
-    size_t len = strlen(help);
-    char *buf2 = mem_alloc("cmd", "kv_help", len + 1);
-    char *text = buf2;
-    char *nl;
-
-    memcpy(buf2, help, len + 1);
-
-    while((nl = strchr(text, '\n')) != NULL)
-    {
-      *nl = '\0';
-      cmd_reply(ctx, text);
-      text = nl + 1;
-    }
-
-    if(*text != '\0')
-      cmd_reply(ctx, text);
-
-    mem_free(buf2);
-  }
+    cmd_reply_lines(ctx, help);
 
   else
     cmd_reply(ctx, "(no description available)");
@@ -2863,25 +2916,8 @@ cmd_builtin_help(const cmd_ctx_t *ctx)
 
     if(help_long != NULL && help_long[0] != '\0')
     {
-      size_t len = strlen(help_long);
-      char *buf = mem_alloc("cmd", "help_buf", len + 1);
-      char *text = buf;
-      char *nl;
-
       cmd_reply(ctx, "");
-      // Send help_long line-by-line (split on newlines).
-      memcpy(buf, help_long, len + 1);
-
-      while((nl = strchr(text, '\n')) != NULL)
-      {
-        *nl = '\0';
-        cmd_reply(ctx, text);
-        text = nl + 1;
-      }
-      if(*text != '\0')
-        cmd_reply(ctx, text);
-
-      mem_free(buf);
+      cmd_reply_lines(ctx, help_long);
     }
   }
 
@@ -3539,6 +3575,7 @@ static const cmd_decl_t help_decl = {
                  "  help <command>       a command's usage line and its subcommands\n"
                  "  help -v <command>    its full page: description, details, examples\n"
                  "  help kv <key>        a configuration key's type, value and meaning\n"
+                 "                       (administrators, as show kv)\n"
                  "\n"
                  "-v, --verbose and --long are one flag. A command may be named with or\n"
                  "without its prefix, and a subcommand by its full path.\n"

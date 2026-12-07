@@ -19,6 +19,7 @@
 #include "common.h"
 #include "userns.h"
 
+#include <ctype.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -1689,7 +1690,12 @@ wm_show_market_cmd(const cmd_ctx_t *ctx)
     return;
   }
 
-  // Otherwise treat the token as a session id → detail card.
+  // Otherwise treat the token as a session id → detail card. Ids are
+  // stored lowercase and every other market verb folds the one it is
+  // given, so this one does too: `Coinbase-BTC-USD` is the same market.
+  for(char *c = tok; *c != '\0'; c++)
+    *c = (char)tolower((unsigned char)*c);
+
   {
     wm_market_session_snapshot_t snap;
     wm_market_pending_view_t     pending[WM_MARKET_PENDING_CAP];

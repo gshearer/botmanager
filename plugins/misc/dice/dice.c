@@ -181,8 +181,9 @@ dice_cmd(const cmd_ctx_t *ctx)
 
   if(!dice_parse(ctx->parsed, &spec))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Sides must be one of 4, 6, 8, 12 or 20, and you may"
-        " roll 1 to 5 of them. Try " CLR_BOLD "!dice 6 2" CLR_RESET ".");
+        " roll 1 to 5 of them. Try " CLR_BOLD "dice 6 2" CLR_RESET ".");
     return;
   }
 

@@ -1546,23 +1546,21 @@ kv_delete_prefix(const char *prefix)
   pthread_mutex_unlock(&kv_mutex);
 
   // Delete matching rows from DB if available.
+  // An exact prefix comparison, never LIKE: a bot name may hold `_`,
+  // LIKE's one-character wildcard, so `bot del a_b` matched and deleted
+  // the stored rows of a bot named `axb` as well.
   if(deleted > 0)
   {
-    char *esc = db_escape(prefix);
+    const char  *params[1] = { prefix };
+    db_result_t *r         = db_result_alloc();
 
-    if(esc != NULL)
-    {
-      char         sql[512];
-      db_result_t *r;
+    if(db_query_params("DELETE FROM kv WHERE left(key, length($1)) = $1",
+          params, 1, r) != SUCCESS)
+      clam(CLAM_WARN, "kv_delete_prefix",
+          "delete of persisted rows under '%s' failed: %s", prefix,
+          r->error);
 
-      snprintf(sql, sizeof(sql),
-          "DELETE FROM kv WHERE key LIKE '%s%%'", esc);
-      mem_free(esc);
-
-      r = db_result_alloc();
-      db_query(sql, r);
-      db_result_free(r);
-    }
+    db_result_free(r);
 
     clam(CLAM_DEBUG, "kv_delete_prefix",
         "deleted %u entries with prefix '%s'", deleted, prefix);

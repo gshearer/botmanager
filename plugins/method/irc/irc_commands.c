@@ -83,7 +83,7 @@ irc_cmd_network_list(const cmd_ctx_t *ctx)
   {
     cmd_reply(ctx, "no IRC networks configured");
     cmd_reply(ctx,
-        "use /server add <network> <name> <address> [port] to add one");
+        "use irc server add <network> <host> [port] to add one");
     return;
   }
 
@@ -198,14 +198,14 @@ irc_cmd_server_add(const cmd_ctx_t *ctx)
   cmd_reply(ctx, "  tls:        off");
   cmd_reply(ctx, "  tls_verify: on");
 
-  cmd_reply(ctx, "use /set to change properties, e.g.:");
+  cmd_reply(ctx, "use set kv to change properties, e.g.:");
 
   snprintf(buf, sizeof(buf),
-      "  /set " IRC_NET_PREFIX "%s.%s.tls 1", network, srvkey);
+      "  set kv " IRC_NET_PREFIX "%s.%s.tls 1", network, srvkey);
   cmd_reply(ctx, buf);
 
   snprintf(buf, sizeof(buf),
-      "  /set " IRC_NET_PREFIX "%s.%s.tls_verify 0", network, srvkey);
+      "  set kv " IRC_NET_PREFIX "%s.%s.tls_verify 0", network, srvkey);
   cmd_reply(ctx, buf);
 }
 
