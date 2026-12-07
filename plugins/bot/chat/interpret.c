@@ -54,6 +54,15 @@
 // after it.
 #define INTERPRET_PREMISE_SZ   768
 
+// The cue's fixed head: `[internal cue: ` + premise + ' ' + the rendered
+// block + the fence opener. Derived, so its worst case (1830) always
+// leaves the fence and its truncated tail room inside METHOD_TEXT_SZ.
+#define INTERPRET_HEAD_SZ \
+  (15 + INTERPRET_PREMISE_SZ + 1 + CHATBOT_CUE_BLOCK_SZ + 22)
+
+_Static_assert(INTERPRET_HEAD_SZ + 128 < METHOD_TEXT_SZ,
+    "interpret cue head leaves no room for the command's output");
+
 #define INTERPRET_SETTLE_MIN_MS      100
 
 typedef struct
@@ -265,11 +274,10 @@ interpret_build_cue(method_msg_t *msg, const char *sender,
     const char *premise, const char *capture, bool truncated,
     const chatbot_base_t *base, bool spoken, cmd_result_t result)
 {
-  // Worst case: premise (768) + sender (128) + the [[tool-answer]] block.
   // Sized so the header is never silently cut mid-fence-opener, and
   // capped for real below — `o` now depends on a file, so the fence
   // budget can no longer be assumed positive.
-  char   head[1536];
+  char   head[INTERPRET_HEAD_SZ];
   char   body[CHATBOT_CUE_BLOCK_SZ];
   size_t hlen;
   size_t cap;

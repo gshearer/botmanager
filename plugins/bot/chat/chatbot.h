@@ -44,12 +44,15 @@
 #define CHATBOT_BASE_RENDER_SZ  2048
 
 // …except in the interpret cue, where the block shares one METHOD_TEXT_SZ
-// message with the premise AND the command's own output. The head buffer
-// there is 1536 and carries `[internal cue: ` + premise
-// (INTERPRET_PREMISE_SZ) + ' ' + this + the fence opener:
-// 15 + 768 + 1 + 704 + 22 = 1510. Raising either one narrows what is
-// left for the answer the persona is being asked to read.
-#define CHATBOT_CUE_BLOCK_SZ    704
+// message with the premise AND the command's own output. The head there
+// carries `[internal cue: ` + premise (INTERPRET_PREMISE_SZ) + ' ' + this
+// + the fence opener, and is sized from these constants
+// (INTERPRET_HEAD_SZ). Raising either one narrows what is left for the
+// answer the persona is being asked to read. ⚠ The render cuts at this
+// size SILENTLY, so it must hold [[tool-answer]] with $ROOM expanded:
+// at 704 the written-room render (745 bytes) lost its closing "never
+// promise to retry" sentence on every bridged reply.
+#define CHATBOT_CUE_BLOCK_SZ    1024
 #define CHATBOT_BASE_BLOCKS_MAX 32
 #define CHATBOT_BASE_TOKEN_SZ   32
 

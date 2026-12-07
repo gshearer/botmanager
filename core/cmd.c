@@ -2677,6 +2677,27 @@ help_take_verbose(const char *args)
   return(NULL);
 }
 
+// The command named the way it is typed rather than registered:
+// `!imagine` on a bot whose prefix is `!`, or `/imagine` the way the
+// NL bridge and the console spell it. People ask about a command as
+// they would run it, and the bot relaying their question does too, so
+// /help takes either form and resolves the bare name behind it.
+// cmd_mutex must NOT be held — cmd_get_prefix takes it.
+static const char *
+help_strip_prefix(const cmd_ctx_t *ctx, const char *args)
+{
+  const char *prefix = cmd_get_prefix(ctx->bot);
+  size_t      len    = strlen(prefix);
+
+  if(len > 0 && strncmp(args, prefix, len) == 0)
+    return(args + len);
+
+  if(args[0] == '/')
+    return(args + 1);
+
+  return(args);
+}
+
 // Built-in: help -- list all available commands, or show verbose help
 // for a specific command.
 //
@@ -2736,7 +2757,8 @@ cmd_builtin_help(const cmd_ctx_t *ctx)
   }
 
   // Resolve command path (e.g., "bot add" -> root "bot", child "add").
-  hp = args;
+  args = help_strip_prefix(ctx, args);
+  hp   = args;
 
   while(hp[hi] != '\0' && hp[hi] != ' ' && hp[hi] != '\t'
       && hi < CMD_NAME_SZ - 1)
@@ -3459,21 +3481,27 @@ cmd_dispatch_resolved(bot_inst_t *inst, const method_msg_t *msg,
 
 // NL hint for /help. K2: pass-through.
 static const cmd_nl_slot_t help_slots[] = {
-  { .name  = "verb",
+  { .name  = "command",
     .type  = CMD_NL_ARG_FREE,
     .flags = CMD_NL_SLOT_OPTIONAL | CMD_NL_SLOT_REMAINDER },
 };
 
+// The verbose form, always: the plain one is a single usage line, and a
+// usage line is all grammar and no substance — the interpreted reply
+// either recites it or invents the rest.
 static const cmd_nl_example_t help_examples[] = {
   { .utterance  = "how do I use weather?",
-    .invocation = "/help weather" },
-  { .utterance  = "what does the dice command do?",
-    .invocation = "/help dice" },
+    .invocation = "/help -v weather" },
+  { .utterance  = "what can you tell us about your !imagine command?",
+    .invocation = "/help -v imagine" },
 };
 
 static const cmd_nl_t help_nl = {
-  .when          = "User asks how to use a specific command or verb.",
-  .syntax        = "/help [<verb>]",
+  .when          = "User asks what a command does or how to use it — any "
+                   "! command, including ones not listed here. /help knows "
+                   "every command this bot has and you do not, so look it "
+                   "up rather than saying a command does not exist.",
+  .syntax        = "/help -v <command>",
   .slots         = help_slots,
   .slot_count    = (uint8_t)(sizeof(help_slots) / sizeof(help_slots[0])),
   .examples      = help_examples,
