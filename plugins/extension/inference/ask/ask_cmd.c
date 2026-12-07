@@ -17,6 +17,7 @@
 #define ASK_CMD_INTERNAL
 #include "ask_cmd.h"
 
+#include <ctype.h>     // isspace
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>    // strtoul
@@ -1087,6 +1088,18 @@ ask_pump(void)
 // Async completion
 // -----------------------------------------------------------------------
 
+// Whether an answer has nothing the emit loop would print: empty, or
+// whitespace and newlines only.
+static bool
+ask_blank(const char *s)
+{
+  for(; *s != '\0'; s++)
+    if(!isspace((unsigned char)*s))
+      return(false);
+
+  return(true);
+}
+
 // Runs on a curl worker thread: emit the answer line-by-line (flood-
 // capped), free the per-request closure, then release the slot it held and
 // pump the next request. Light work only.
@@ -1110,15 +1123,37 @@ ask_done(const llm_chat_response_t *resp)
   ctx.msg = &r->msg;
   fanout  = r->group->legs > 1;
 
-  if(!resp->ok || resp->content == NULL)
+  if(!resp->ok || resp->content == NULL || ask_blank(resp->content))
   {
-    const char *err = resp->error != NULL ? resp->error : "no response";
+    const char *err;
     char        what[24];
+    char        empty[96];
 
-    if(resp->http_status > 0)
-      snprintf(what, sizeof(what), "%ld", resp->http_status);
+    // A 200 with nothing in `content` parses as success — the engine has
+    // already WARNed why (llm_warn_empty_chat) — and the emit loop below
+    // skips blank lines, so until board #127 the caller got silence. It
+    // is the model's failure, and the next candidate may answer.
+    if(resp->ok && resp->content != NULL)
+    {
+      if(resp->completion_tokens > 0)
+        snprintf(empty, sizeof empty, "empty reply (%u tokens, none of"
+            " them answer text)", resp->completion_tokens);
+      else
+        strlcpy(empty, "empty reply (no tokens)", sizeof empty);
+
+      err = empty;
+      strlcpy(what, "empty", sizeof what);
+    }
+
     else
-      strlcpy(what, "no reply", sizeof what);
+    {
+      err = resp->error != NULL ? resp->error : "no response";
+
+      if(resp->http_status > 0)
+        snprintf(what, sizeof(what), "%ld", resp->http_status);
+      else
+        strlcpy(what, "no reply", sizeof what);
+    }
 
     ask_tried_add(r, what);
 
