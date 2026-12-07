@@ -2384,28 +2384,20 @@ llm_parse_chat_response(llm_request_t *req, const char *body, size_t len)
   const char *search_start = msg_key != NULL ? msg_key : body;
   size_t remaining = len - (size_t)(search_start - body);
 
-  char *out = mem_alloc("llm", "content", len + 1);
-  ssize_t n = llm_extract_str(search_start, remaining, "\"content\"",
-      out, len + 1);
-
-  char fr[LLM_FINISH_SZ];
+  char       *out;
+  ssize_t     n;
+  char        fr[LLM_FINISH_SZ];
   const char *usage;
-  if(n < 0)
-  {
-    mem_free(out);
-    snprintf(req->errbuf, sizeof(req->errbuf), "no content in response");
-    return(FAIL);
-  }
 
-  llm_assembled_append(req, out, (size_t)n);
-  mem_free(out);
-
-  // finish_reason
-
+  // finish_reason and usage FIRST: a body with no content is exactly the
+  // one whose stop reason and token count say why (board #129). Read
+  // after the content check, they stayed zero on that path, and
+  // llm_warn_empty_chat then blamed the sampler for a budget spent
+  // thinking — Gemini at 16 tokens, 2026-12-07. llm_anth_parse_chat_response
+  // has always read them first.
   if(llm_extract_str(body, len, "\"finish_reason\"", fr, sizeof(fr)) > 0)
     snprintf(req->finish_reason, sizeof(req->finish_reason), "%s", fr);
 
-  // usage counters
   usage = util_memstr(body, len, "\"usage\"");
 
   if(usage != NULL)
@@ -2419,6 +2411,21 @@ llm_parse_chat_response(llm_request_t *req, const char *body, size_t len)
     if(llm_extract_int(usage, urem, "\"completion_tokens\"", &v) == SUCCESS)
       req->completion_tokens = (uint32_t)v;
   }
+
+  out = mem_alloc("llm", "content", len + 1);
+  n   = llm_extract_str(search_start, remaining, "\"content\"", out, len + 1);
+
+  if(n < 0)
+  {
+    mem_free(out);
+    snprintf(req->errbuf, sizeof(req->errbuf), "no content in response%s%s",
+        req->finish_reason[0] != '\0' ? " — finish_reason " : "",
+        req->finish_reason);
+    return(FAIL);
+  }
+
+  llm_assembled_append(req, out, (size_t)n);
+  mem_free(out);
 
   return(SUCCESS);
 }
@@ -2934,11 +2941,18 @@ llm_accumulate_stats(llm_request_t *req, bool ok)
 // reasoning_effort=none), i.e. a sampler outcome and not a knob. The
 // advice was printed unconditionally until 09-06 and sends a reader to
 // tune the one thing that cannot be responsible.
+//
+// ⚠ And the count alone is not enough: `finish_reason: "length"` settles
+// it first. Gemini's OpenAI-compat endpoint leaves its thinking out of
+// `completion_tokens`, so a budget spent wholly on thought arrives as
+// `length` with a count of 0 (board #129, 16 tokens, 2026-12-07) — the
+// cap stopped it, which is the budget case by definition.
 static void
 llm_warn_empty_chat(const llm_request_t *req, long http_status)
 {
   const char *reff;
   const char *cause;
+  bool        capped;
 
   if(req->type != LLM_REQ_CHAT || http_status != 200
       || req->assembled_len != 0)
@@ -2946,7 +2960,9 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
 
   reff = llm_effort_in_force(req);
 
-  cause = req->completion_tokens == 0
+  capped = strcmp(req->finish_reason, "length") == 0;
+
+  cause = req->completion_tokens == 0 && !capped
       ? "The model emitted no token at all — not a budget, and rare"
         " enough to be a sampler outcome. Nothing to tune; check the"
         " service is serving the weights you think it is"
