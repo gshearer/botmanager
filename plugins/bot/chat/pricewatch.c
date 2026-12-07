@@ -467,12 +467,14 @@ cmd_bot_watchlist(const cmd_ctx_t *ctx)
 
   else
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "say 'add' or 'del'");
     return;
   }
 
   if(!pricewatch_canon_pair(ctx->parsed->argv[1], pair, sizeof(pair)))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "that is not a product id — try BTC-USD (or just BTC)");
     return;
   }
@@ -484,6 +486,7 @@ cmd_bot_watchlist(const cmd_ctx_t *ctx)
   {
     if(e_bot != NULL) mem_free(e_bot);
     if(e_who != NULL) mem_free(e_who);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -516,6 +519,7 @@ cmd_bot_watchlist(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "could not update the watchlist");
     return;
   }
@@ -570,6 +574,7 @@ cmd_show_bot_watchlist(const cmd_ctx_t *ctx)
 
   if(e_bot == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -589,6 +594,7 @@ cmd_show_bot_watchlist(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "query failed");
     return;
   }
@@ -904,12 +910,14 @@ cmd_pricewatch_list(const cmd_ctx_t *ctx)
 
   if(ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace");
     return;
   }
 
   if(chatbot_row_owner_pred(ctx->msg, pred, sizeof(pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -929,6 +937,7 @@ cmd_pricewatch_list(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "could not read your price watches");
     return;
   }
@@ -961,6 +970,7 @@ cmd_pricewatch_cancel(const cmd_ctx_t *ctx)
 
   if(ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace");
     return;
   }
@@ -972,6 +982,7 @@ cmd_pricewatch_cancel(const cmd_ctx_t *ctx)
 
   else if(chatbot_row_owner_pred(ctx->msg, pred, sizeof(pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -989,6 +1000,7 @@ cmd_pricewatch_cancel(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "could not cancel it");
     return;
   }

@@ -89,6 +89,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
 
   if(strcasecmp(recipient, from) == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "You're right here. Just remember it.");
     return;
   }
@@ -125,6 +126,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
 
     if(pending < 0)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "I couldn't reach my notebook. :~(");
       return;
     }
@@ -157,6 +159,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
 
   if(id < 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "I couldn't write that down. :~(");
     return;
   }

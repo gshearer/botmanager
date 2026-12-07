@@ -106,6 +106,7 @@ wiki_grounded(wiki_req_t *r, const char *what)
   char      line[WIKI_LINE_SZ];
 
   snprintf(line, sizeof(line), "Could not ask Wikidata about %s.", what);
+  cmd_result_set(&ctx, CMD_RESULT_REFUSED);
   cmd_reply(&ctx, line);
   wiki_req_free(r);
 }

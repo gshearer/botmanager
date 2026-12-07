@@ -250,6 +250,7 @@ uq_cmd_add(const cmd_ctx_t *ctx)
 
   if(id < 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Failed to save the quote. :~(");
     return;
   }
@@ -290,7 +291,10 @@ uq_cmd_del(const cmd_ctx_t *ctx)
   affected = uq_db_del(ns->id, id);
 
   if(affected < 0)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Failed to delete the quote. :~(");
+  }
 
   else if(affected == 0)
   {

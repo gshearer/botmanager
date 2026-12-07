@@ -1848,6 +1848,7 @@ cmd_in_list(const cmd_ctx_t *ctx)
 
   if(ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace");
     return;
   }
@@ -1859,6 +1860,7 @@ cmd_in_list(const cmd_ctx_t *ctx)
       || deferred_bot_pred(bot_inst_name(ctx->bot), bot_pred,
           sizeof(bot_pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -1874,6 +1876,7 @@ cmd_in_list(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "could not read your pending work");
     return;
   }
@@ -1924,6 +1927,7 @@ cmd_in_cancel(const cmd_ctx_t *ctx)
 
   if(ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "this bot has no namespace");
     return;
   }
@@ -1933,6 +1937,7 @@ cmd_in_cancel(const cmd_ctx_t *ctx)
   if(deferred_bot_pred(bot_inst_name(ctx->bot), bot_pred,
       sizeof(bot_pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -1942,6 +1947,7 @@ cmd_in_cancel(const cmd_ctx_t *ctx)
 
   else if(chatbot_row_owner_pred(ctx->msg, pred, sizeof(pred)) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to prepare the query");
     return;
   }
@@ -1960,6 +1966,7 @@ cmd_in_cancel(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "could not cancel it");
     return;
   }
@@ -1990,6 +1997,7 @@ cmd_show_deferred(const cmd_ctx_t *ctx)
 
   if(ns == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "no namespace resolved");
     return;
   }
@@ -2001,6 +2009,7 @@ cmd_show_deferred(const cmd_ctx_t *ctx)
 
     if(e_nick == NULL)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "failed to prepare the query");
       return;
     }
@@ -2025,6 +2034,7 @@ cmd_show_deferred(const cmd_ctx_t *ctx)
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "query failed");
     return;
   }

@@ -139,6 +139,25 @@ rawg_err_note(rawg_status_t st)
   return("RAWG is unavailable right now");
 }
 
+// "no results" is a fact about the world; every other status is our
+// failure, tagged so a bot says it came back empty-handed rather than
+// reading the note out as the answer.
+static void
+rawg_reply_err(const cmd_ctx_t *ctx, rawg_status_t st)
+{
+  if(st != RAWG_NOT_FOUND)
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+
+  cmd_reply(ctx, rawg_err_note(st));
+}
+
+static void
+rawg_reply_fail(const cmd_ctx_t *ctx, const char *text)
+{
+  cmd_result_set(ctx, CMD_RESULT_REFUSED);
+  cmd_reply(ctx, text);
+}
+
 // ----------------------------------------------------------------------
 // Request factory — deep-copies the command context so it survives the
 // async round-trip (mirrors tmdb_req_new).
@@ -403,7 +422,7 @@ rawg_on_game(const rawg_game_res_t *res, void *user)
   if(res->status == RAWG_OK)
     rawg_render_game(&ctx, &res->game, r->verbose);
   else
-    cmd_reply(&ctx, rawg_err_note(res->status));
+    rawg_reply_err(&ctx, res->status);
 
   mem_free(r);
 }
@@ -418,12 +437,12 @@ rawg_on_list(const rawg_search_res_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->status != RAWG_OK)
-    cmd_reply(&ctx, rawg_err_note(res->status));
+    rawg_reply_err(&ctx, res->status);
 
   else if(res->n == 0)
   {
     if(r->mode == RAWG_MODE_TRENDING)
-      cmd_reply(&ctx, "Nothing to list right now — try again shortly.");
+      rawg_reply_fail(&ctx, "Nothing to list right now — try again shortly.");
     else
     {
       snprintf(line, sizeof(line), "No matches for '%s'.", r->query);
@@ -452,7 +471,7 @@ rawg_on_pick(const rawg_search_res_t *res, void *user)
 
   if(res->status != RAWG_OK)
   {
-    cmd_reply(&ctx, rawg_err_note(res->status));
+    rawg_reply_err(&ctx, res->status);
     mem_free(r);
     return;
   }
@@ -482,7 +501,7 @@ rawg_on_pick(const rawg_search_res_t *res, void *user)
   if(rawg_game_async(best->id, rawg_on_game, r)
       == ASYNC_FAILED_UNDELIVERED)
   {
-    cmd_reply(&ctx, "Couldn't load details — try again shortly.");
+    rawg_reply_fail(&ctx, "Couldn't load details — try again shortly.");
     mem_free(r);
   }
 }
@@ -681,7 +700,7 @@ rawg_cmd(const cmd_ctx_t *ctx)
     if(rawg_list_async(a.list_kind, a.year, rawg_on_list, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
-      cmd_reply(ctx, "Couldn't reach RAWG — try again shortly.");
+      rawg_reply_fail(ctx, "Couldn't reach RAWG — try again shortly.");
       mem_free(r);
     }
 
@@ -709,7 +728,7 @@ rawg_cmd(const cmd_ctx_t *ctx)
 
   if(!ok)
   {
-    cmd_reply(ctx, "Couldn't reach RAWG — try again shortly.");
+    rawg_reply_fail(ctx, "Couldn't reach RAWG — try again shortly.");
     mem_free(r);
   }
 }

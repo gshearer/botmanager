@@ -668,13 +668,14 @@ cmc_deliver_listings_fail(cmc_request_t *r, const char *err)
 }
 
 static void
-cmc_deliver_detail_fail(cmc_request_t *r, const char *err)
+cmc_deliver_detail_fail(cmc_request_t *r, const char *err, bool not_found)
 {
   coinmarketcap_detail_result_t res = { 0 };
   cmc_caller_t                  c;
 
   cmc_req_take_caller(r, &c);
   snprintf(res.err, sizeof(res.err), "%s", err);
+  res.not_found = not_found;
 
   if(c.cb.detail != NULL)
     c.cb.detail(&res, c.user);
@@ -871,7 +872,7 @@ cmc_detail_abort(cmc_request_t *req, bool deliver, const char *err)
 {
   if(deliver)
   {
-    cmc_deliver_detail_fail(req, err);
+    cmc_deliver_detail_fail(req, err, false);
     return(ASYNC_FAILED_DELIVERED);
   }
 
@@ -1028,7 +1029,7 @@ cmc_quotes_done(const curl_response_t *resp)
 
   if(err != NULL)
   {
-    cmc_deliver_detail_fail(r, err);
+    cmc_deliver_detail_fail(r, err, false);
     return;
   }
 
@@ -1037,7 +1038,7 @@ cmc_quotes_done(const curl_response_t *resp)
   if(root == NULL)
   {
     cmc_deliver_detail_fail(r,
-        "Error: malformed JSON from CoinMarketCap API");
+        "Error: malformed JSON from CoinMarketCap API", false);
     return;
   }
 
@@ -1045,7 +1046,7 @@ cmc_quotes_done(const curl_response_t *resp)
   {
     json_object_put(root);
     cmc_deliver_detail_fail(r,
-        "Error: unexpected API response format");
+        "Error: unexpected API response format", false);
     return;
   }
 
@@ -1061,7 +1062,7 @@ cmc_quotes_done(const curl_response_t *resp)
   if(item == NULL)
   {
     json_object_put(root);
-    cmc_deliver_detail_fail(r, "Cryptocurrency not found.");
+    cmc_deliver_detail_fail(r, "Cryptocurrency not found.", true);
     return;
   }
 
@@ -1071,7 +1072,7 @@ cmc_quotes_done(const curl_response_t *resp)
     if(json_object_array_length(item) == 0)
     {
       json_object_put(root);
-      cmc_deliver_detail_fail(r, "Cryptocurrency not found.");
+      cmc_deliver_detail_fail(r, "Cryptocurrency not found.", true);
       return;
     }
 

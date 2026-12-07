@@ -56,6 +56,7 @@ cmd_bot_hush(const cmd_ctx_t *ctx)
 
   if(secs == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "bad duration (use e.g. 30s, 5m, 2h, 1d)");
     return;
   }
@@ -66,6 +67,7 @@ cmd_bot_hush(const cmd_ctx_t *ctx)
 
   if(kv_set_bot_uint(botname, "behavior.mute_until", until) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "failed to set mute");
     return;
   }
@@ -106,6 +108,7 @@ cmd_bot_refresh_prompts(const cmd_ctx_t *ctx)
 
   if(st == NULL)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "bot has no chatbot state");
     return;
   }

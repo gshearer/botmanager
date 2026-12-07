@@ -52,7 +52,10 @@ weather_done_current(const openweather_current_result_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->err[0] != '\0')
+  {
+    cmd_result_set(&ctx, CMD_RESULT_REFUSED);
     cmd_reply(&ctx, res->err);
+  }
 
   else
   {
@@ -76,6 +79,7 @@ weather_done_forecast(const openweather_forecast_result_t *res, void *user)
 
   if(res->err[0] != '\0')
   {
+    cmd_result_set(&ctx, CMD_RESULT_REFUSED);
     cmd_reply(&ctx, res->err);
     mem_free(r);
     return;
@@ -192,6 +196,7 @@ weather_dispatch_openweather(weather_req_t *r)
   if(submitted)
     return;
 
+  cmd_result_set(&r->ctx, CMD_RESULT_REFUSED);
   cmd_reply(&r->ctx,
       "Error: failed to submit weather request. "
       "Check plugin.openweather.creds.apikey.");

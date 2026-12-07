@@ -294,6 +294,18 @@ oddsapi_status_note(oddsapi_status_t st)
   return("The Odds API is unavailable right now.");
 }
 
+// A league the API doesn't carry is a fact about the world; every other
+// status is our failure, tagged so a bot says it came back empty-handed
+// rather than reading the note out as the answer.
+static void
+oddsapi_reply_status(const cmd_ctx_t *ctx, oddsapi_status_t st)
+{
+  if(st != ODDSAPI_NOT_FOUND)
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+
+  cmd_reply(ctx, oddsapi_status_note(st));
+}
+
 // ----------------------------------------------------------------------
 // odds <league> — the slate
 // ----------------------------------------------------------------------
@@ -1078,7 +1090,7 @@ oddsapi_on_props(const oddsapi_res_t *res, void *user)
       cmd_reply(&r->ctx, CLR_GRAY "no player props posted yet" CLR_RESET);
 
     else
-      cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+      oddsapi_reply_status(&r->ctx, res->status);
   }
 
   oddsapi_render_also(r);
@@ -1200,7 +1212,7 @@ oddsapi_on_slate(const oddsapi_res_t *res, void *user)
   oddsapi_req_t *r = user;
 
   if(res->status != ODDSAPI_OK)
-    cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+    oddsapi_reply_status(&r->ctx, res->status);
 
   else
     oddsapi_render_slate(&r->ctx, r->league, res);
@@ -1410,7 +1422,7 @@ oddsapi_search_release(oddsapi_req_t *r)
   {
     oddsapi_render_title(&r->ctx, r->league, r->hits[0].ev.away,
         r->hits[0].ev.home, r->hits[0].ev.commence, NULL);
-    cmd_reply(&r->ctx, oddsapi_status_note(ODDSAPI_TRANSPORT));
+    oddsapi_reply_status(&r->ctx, ODDSAPI_TRANSPORT);
     oddsapi_render_also(r);
     mem_free(r);
   }
@@ -1449,7 +1461,7 @@ oddsapi_on_card(const oddsapi_res_t *res, void *user)
     }
 
     else
-      cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+      oddsapi_reply_status(&r->ctx, res->status);
   }
 
   oddsapi_render_also(r);
@@ -1510,7 +1522,7 @@ oddsapi_on_score_team(const oddsapi_res_t *res, void *user)
   oddsapi_scores_head(&r->ctx, r->league, r->query, res);
 
   if(res->status != ODDSAPI_OK)
-    cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+    oddsapi_reply_status(&r->ctx, res->status);
 
   oddsapi_score_row(&r->ctx, pick, time(NULL));
   oddsapi_render_also(r);
@@ -1523,7 +1535,7 @@ oddsapi_on_scores(const oddsapi_res_t *res, void *user)
   oddsapi_req_t *r = user;
 
   if(res->status != ODDSAPI_OK)
-    cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+    oddsapi_reply_status(&r->ctx, res->status);
 
   else
     oddsapi_render_scores(&r->ctx, r->league, res);
@@ -1541,7 +1553,7 @@ oddsapi_on_futures(const oddsapi_res_t *res, void *user)
   char               line[ODDSAPI_CMD_REPLY_SZ];
 
   if(res->status != ODDSAPI_OK)
-    cmd_reply(&r->ctx, oddsapi_status_note(res->status));
+    oddsapi_reply_status(&r->ctx, res->status);
 
   else if(res->futures->n == 0)
   {
@@ -1638,7 +1650,7 @@ oddsapi_start(const cmd_ctx_t *ctx, oddsapi_mode_t mode,
 
   if(rc == ASYNC_FAILED_UNDELIVERED)
   {
-    cmd_reply(ctx, oddsapi_status_note(ODDSAPI_TRANSPORT));
+    oddsapi_reply_status(ctx, ODDSAPI_TRANSPORT);
     mem_free(r);
   }
 }

@@ -163,6 +163,7 @@ typedef struct
 typedef struct
 {
   char                        err[128];
+  bool                        not_found;  // err says the coin does not exist: an answer, not a failure
   coinmarketcap_coin_detail_t detail;
   coinmarketcap_coin_info_t   info;
 } coinmarketcap_detail_result_t;

@@ -201,6 +201,7 @@ uq_cmd_show(const cmd_ctx_t *ctx)
 
   if(uq_db_stats(ns->id, &st) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't read the quote book. :~(");
     return;
   }

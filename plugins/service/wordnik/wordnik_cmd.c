@@ -125,6 +125,9 @@ wordnik_cmd_done(const wordnik_response_t *resp)
       snprintf(line, sizeof(line), "wotd: %s",
           wordnik_status_str(resp->status));
 
+    if(resp->status != WORDNIK_NOT_FOUND)
+      cmd_result_set(&ctx, CMD_RESULT_REFUSED);
+
     cmd_reply(&ctx, line);
     mem_free(r);
     return;
@@ -236,6 +239,7 @@ wordnik_cmd(const cmd_ctx_t *ctx)
 
   if(wordnik_fetch_wotd(a.date, wordnik_cmd_done, r) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, a.date[0] != '\0'
         ? "wotd: failed to submit lookup (date must be YYYY-MM-DD)"
         : "wotd: failed to submit lookup");
@@ -328,6 +332,7 @@ wordnik_dict_done(const wordnik_word_response_t *resp)
   {
     snprintf(line, sizeof(line), "dict: %s",
         wordnik_status_str(resp->status));
+    cmd_result_set(&ctx, CMD_RESULT_REFUSED);
     cmd_reply(&ctx, line);
     mem_free(r);
     return;
@@ -437,6 +442,7 @@ wordnik_dict_cmd(const cmd_ctx_t *ctx)
   if(wordnik_fetch_word(word, WORDNIK_PART_ALL, wordnik_dict_done, r)
       != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "dict: failed to submit lookup");
     mem_free(r);
   }

@@ -414,6 +414,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
         snprintf(err, sizeof(err),
             "Unknown sort column '%s'. "
             "Valid: rank, symbol, price, cap, 1h, 24h, 7d, vol", col);
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, err);
         return(false);
       }
@@ -443,6 +444,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
         snprintf(err, sizeof(err),
             "Unknown sort column '%s'. "
             "Valid: rank, symbol, price, cap, 1h, 24h, 7d, vol", col);
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, err);
         return(false);
       }
@@ -463,6 +465,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
 
       if(name == NULL)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply_usage(ctx, add
             ? "crypto --add <list> <symbols…>"
             : "crypto --del <list> <symbols…>");
@@ -489,6 +492,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
 
       snprintf(err, sizeof(err), "Unknown option '%s'. Lists: "
           "show crypto list [list]", tok);
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, err);
       return(false);
     }
@@ -502,6 +506,7 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
     {
       if(la->nitems >= COINMARKETCAP_MAX_SELECT)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Error: too many selectors (max 32)");
         return(false);
       }
@@ -537,12 +542,14 @@ crypto_parse_args(const char *args, crypto_req_t *req, crypto_largs_t *la,
   {
     if(req->verbose)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Error: --mcap and --verbose cannot be combined.");
       return(false);
     }
 
     if(la->nitems > 0)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx,
           "Error: --mcap shows the whole market and takes no symbols.");
       return(false);
@@ -583,6 +590,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     {
       if(req->selector_count >= COINMARKETCAP_MAX_SELECT)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Error: too many selectors (max 32)");
         return(false);
       }
@@ -591,6 +599,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
           &req->selectors[req->selector_count]))
       {
         snprintf(err, sizeof(err), "Invalid selector: '%s'", it->text);
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, err);
         return(false);
       }
@@ -603,6 +612,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     // pick the first symbol for the user and we would be guessing.
     if(req->verbose)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Verbose mode shows one cryptocurrency, not a list. "
           "Example: crypto -v btc");
       return(false);
@@ -623,6 +633,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
 
     if(rc != CRYPTO_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
       return(false);
     }
@@ -631,6 +642,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     {
       if(req->selector_count >= COINMARKETCAP_MAX_SELECT)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Error: too many selectors (max 32)");
         return(false);
       }
@@ -645,6 +657,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
 
   if(req->verbose && req->selector_count != 1)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx,
         "Verbose mode requires exactly one cryptocurrency. "
         "Example: crypto -v btc");
@@ -653,6 +666,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
 
   if(req->verbose && req->selectors[0].kind == CRYPTO_SEL_RANGE)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx,
         "Verbose mode requires a single symbol or rank, not a range.");
     return(false);
@@ -687,12 +701,14 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
 
   if(la->list[0] == '\0' || !crypto_list_name_ok(la->list))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "List names are up to 32 letters, digits, '-' or '_'.");
     return;
   }
 
   if(la->nitems == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, (la->op == CRYPTO_OP_ADD)
         ? "Add what? Example: crypto --add bags BTC ETH"
         : "Remove what? Example: crypto --del bags ETH");
@@ -704,6 +720,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
     if(!la->items[i].is_list)
       continue;
 
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Lists hold symbols, not other lists.");
     return;
   }
@@ -725,6 +742,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
 
     if(rc == CRYPTO_LIST_BADSYM)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Lists hold coin symbols, not ranks or ranges. "
           "Example: crypto --add bags BTC ETH");
       return;
@@ -732,6 +750,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
 
     if(rc != CRYPTO_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't save that list right now — sorry.");
       return;
     }
@@ -757,6 +776,7 @@ crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
 
   if(rc != CRYPTO_LIST_OK)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't update that list right now — sorry.");
     return;
   }
@@ -820,6 +840,7 @@ crypto_reply_table(const cmd_ctx_t *ctx, crypto_req_t *req)
       raw, COINMARKETCAP_MAX_LISTINGS, &raw_count) != SUCCESS
       || raw_count == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "No cryptocurrency data available yet.");
     return;
   }
@@ -1410,6 +1431,17 @@ crypto_req_new(const cmd_ctx_t *ctx)
 
 // Async completion callbacks
 
+// Only a coin that does not exist is an answer; every other err is our
+// failure to fetch, and is declared as such.
+static void
+crypto_reply_err(const cmd_ctx_t *ctx, const char *err, bool not_found)
+{
+  if(!not_found)
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+
+  cmd_reply(ctx, err);
+}
+
 static void
 crypto_done_listings(const coinmarketcap_listings_result_t *res, void *user)
 {
@@ -1419,7 +1451,7 @@ crypto_done_listings(const coinmarketcap_listings_result_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->err[0] != '\0')
-    cmd_reply(&ctx, res->err);
+    crypto_reply_err(&ctx, res->err, false);
   else
     crypto_reply_table(&ctx, r);
 
@@ -1435,7 +1467,7 @@ crypto_done_detail(const coinmarketcap_detail_result_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->err[0] != '\0')
-    cmd_reply(&ctx, res->err);
+    crypto_reply_err(&ctx, res->err, res->not_found);
   else
     crypto_reply_verbose(&ctx, &res->detail, &res->info);
 
@@ -1451,7 +1483,7 @@ crypto_done_mcap(const coinmarketcap_global_result_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->err[0] != '\0')
-    cmd_reply(&ctx, res->err);
+    crypto_reply_err(&ctx, res->err, false);
   else
     crypto_reply_mcap(&ctx, &res->global);
 
@@ -1484,6 +1516,7 @@ crypto_cmd_crypto(const cmd_ctx_t *ctx)
 
   if(!coinmarketcap_apikey_configured())
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx,
         "Error: CoinMarketCap API key not configured. "
         "Set it with: set kv plugin.coinmarketcap.creds.apikey <key>");
@@ -1515,6 +1548,7 @@ crypto_cmd_crypto(const cmd_ctx_t *ctx)
     if(coinmarketcap_fetch_global_async(crypto_done_mcap, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx,
           "Error: failed to submit market-wide request. "
           "Check plugin.coinmarketcap.creds.apikey.");
@@ -1543,6 +1577,7 @@ crypto_cmd_crypto(const cmd_ctx_t *ctx)
         crypto_done_detail, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx,
           "Error: failed to submit detail request. "
           "Rank lookups require a warm listings cache.");
@@ -1576,6 +1611,7 @@ crypto_cmd_crypto(const cmd_ctx_t *ctx)
   if(coinmarketcap_fetch_listings_async(crypto_done_listings, r)
       == ASYNC_FAILED_UNDELIVERED)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx,
         "Error: failed to submit listings request. "
         "Check plugin.coinmarketcap.creds.apikey.");
@@ -1624,6 +1660,7 @@ static const cmd_nl_t crypto_nl = {
 static void
 crypto_show_cmd(const cmd_ctx_t *ctx)
 {
+  cmd_result_set(ctx, CMD_RESULT_REFUSED);
   cmd_reply_usage(ctx, "show crypto list [list]");
 }
 
@@ -1666,6 +1703,7 @@ crypto_show_list_cmd(const cmd_ctx_t *ctx)
     if(crypto_lists_names(ns->id, body, sizeof(body), &count)
         != CRYPTO_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
       return;
     }
@@ -1685,6 +1723,7 @@ crypto_show_list_cmd(const cmd_ctx_t *ctx)
 
   if(!crypto_list_name_ok(name))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "List names are up to 32 letters, digits, '-' or '_'.");
     return;
   }
@@ -1701,6 +1740,7 @@ crypto_show_list_cmd(const cmd_ctx_t *ctx)
 
   if(rc != CRYPTO_LIST_OK)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
     return;
   }

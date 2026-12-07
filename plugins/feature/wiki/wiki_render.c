@@ -711,5 +711,10 @@ wiki_render_status(const cmd_ctx_t *ctx, wm_status_t status,
       break;
   }
 
+  // Only "nothing on Wikidata" is an answer; the rest are our failures,
+  // tagged so a bot says it came back empty-handed.
+  if(status != WM_NOT_FOUND)
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+
   cmd_reply(ctx, line);
 }

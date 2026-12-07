@@ -165,6 +165,7 @@ giphy_cmd_done(const giphy_response_t *resp)
   {
     snprintf(line, sizeof(line), "giphy: %s",
         giphy_status_str(resp->status));
+    cmd_result_set(&ctx, CMD_RESULT_REFUSED);
     cmd_reply(&ctx, line);
     mem_free(r);
     return;
@@ -323,6 +324,7 @@ giphy_cmd(const cmd_ctx_t *ctx)
 
   if(giphy_fetch(a.mode, a.query, a.count, giphy_cmd_done, r) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "giphy: failed to submit query");
     mem_free(r);
   }

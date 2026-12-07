@@ -571,6 +571,7 @@ stock_reply_search(const cmd_ctx_t *ctx, const quote_search_res_t *res,
 
   if(res->status == QUOTE_RATE_LIMITED)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, CLR_ORANGE
         "Quotes are rate-limited right now — try again shortly." CLR_RESET);
     return;
@@ -578,6 +579,7 @@ stock_reply_search(const cmd_ctx_t *ctx, const quote_search_res_t *res,
 
   if(res->status != QUOTE_OK)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Symbol search is unavailable right now — sorry.");
     return;
   }
@@ -642,6 +644,9 @@ stock_batch_done(const quote_batch_t *batch, void *user)
   // batch->status is dispatch-level; a well-behaved provider reports real
   // outcomes per-symbol. These branches defend against a provider that
   // signals a whole-batch failure up front.
+  if(batch->status != QUOTE_OK)
+    cmd_result_set(&ctx, CMD_RESULT_REFUSED);
+
   if(batch->status == QUOTE_RATE_LIMITED)
     cmd_reply(&ctx, CLR_ORANGE
         "Quotes are rate-limited right now — try again shortly." CLR_RESET);
@@ -726,6 +731,7 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
 
       if(name == NULL)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply_usage(ctx, add
             ? "stock --add <list> <symbols…>"
             : "stock --del <list> <symbols…>");
@@ -750,6 +756,7 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
     {
       snprintf(line, sizeof(line), "Unknown option '%s'. Lists: "
           "show stock list [list]", tok);
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, line);
       return(false);
     }
@@ -762,6 +769,7 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
     {
       if(out->nitems >= STOCK_MAX_SYMS)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Too many symbols (max 24).");
         return(false);
       }
@@ -823,6 +831,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
     {
       if(a->nsyms >= STOCK_MAX_SYMS)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Too many symbols (max 24).");
         return(false);
       }
@@ -836,6 +845,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
     // pick the first symbol for the user and we would be guessing.
     if(a->verbose)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Verbose mode shows one symbol, not a list. "
           "Example: stock -v NVDA");
       return(false);
@@ -856,6 +866,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
 
     if(rc != STOCK_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
       return(false);
     }
@@ -864,6 +875,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
     {
       if(a->nsyms >= STOCK_MAX_SYMS)
       {
+        cmd_result_set(ctx, CMD_RESULT_REFUSED);
         cmd_reply(ctx, "Too many symbols (max 24).");
         return(false);
       }
@@ -902,12 +914,14 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
 
   if(a->list[0] == '\0' || !stock_list_name_ok(a->list))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "List names are up to 32 letters, digits, '-' or '_'.");
     return;
   }
 
   if(a->nitems == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, (a->op == STOCK_OP_ADD)
         ? "Add what? Example: stock --add tech AAPL MSFT"
         : "Remove what? Example: stock --del tech MSFT");
@@ -919,6 +933,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
     if(!a->items[i].is_list)
       continue;
 
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Lists hold symbols, not other lists.");
     return;
   }
@@ -940,6 +955,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
 
     if(rc == STOCK_LIST_BADSYM)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "That doesn't look like a ticker. "
           "Letters, digits and ^ - . = only.");
       return;
@@ -947,6 +963,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
 
     if(rc != STOCK_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't save that list right now — sorry.");
       return;
     }
@@ -972,6 +989,7 @@ stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
 
   if(rc != STOCK_LIST_OK)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't update that list right now — sorry.");
     return;
   }
@@ -1022,12 +1040,14 @@ stock_cmd(const cmd_ctx_t *ctx)
   {
     if(a.query[0] == '\0')
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Search for what? Example: stock -s tesla");
       return;
     }
 
     if(!(caps & QUOTE_CAP_SEARCH))
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Symbol search isn't available right now.");
       return;
     }
@@ -1038,6 +1058,7 @@ stock_cmd(const cmd_ctx_t *ctx)
     if(stockquote_search_async(a.query, stock_search_done, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx,
           "Couldn't reach the quote service — try again shortly.");
       mem_free(r);
@@ -1051,6 +1072,7 @@ stock_cmd(const cmd_ctx_t *ctx)
 
   if(a.nsyms == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply_usage(ctx,
         "stock [-v] <@list|symbol…>  |  stock -s <search words>"
         "  |  show stock list [list]");
@@ -1059,12 +1081,14 @@ stock_cmd(const cmd_ctx_t *ctx)
 
   if(caps == 0)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "No quote provider is loaded right now.");
     return;
   }
 
   if(a.verbose && a.nsyms != 1)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Verbose mode shows one symbol. Example: stock -v NVDA");
     return;
   }
@@ -1078,6 +1102,7 @@ stock_cmd(const cmd_ctx_t *ctx)
   if(stockquote_fetch_async(symv, a.nsyms, stock_batch_done, r)
       == ASYNC_FAILED_UNDELIVERED)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't reach the quote service — try again shortly.");
     mem_free(r);
   }
@@ -1121,6 +1146,7 @@ static const cmd_nl_t stock_nl = {
 static void
 stock_show_cmd(const cmd_ctx_t *ctx)
 {
+  cmd_result_set(ctx, CMD_RESULT_REFUSED);
   cmd_reply_usage(ctx, "show stock list [list]");
 }
 
@@ -1163,6 +1189,7 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
     if(stock_lists_names(ns->id, body, sizeof(body), &count)
         != STOCK_LIST_OK)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
       return;
     }
@@ -1182,6 +1209,7 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
 
   if(!stock_list_name_ok(name))
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "List names are up to 32 letters, digits, '-' or '_'.");
     return;
   }
@@ -1198,6 +1226,7 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
 
   if(rc != STOCK_LIST_OK)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "Couldn't read your lists right now — sorry.");
     return;
   }

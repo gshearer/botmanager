@@ -314,7 +314,12 @@ verb_llm_memories(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   userns_t *ns = bot_get_userns(bot);
   verb_reply_to_t *st;
 
-  if(ns == NULL) { cmd_reply(ctx, "bot has no userns bound"); return; }
+  if(ns == NULL)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "bot has no userns bound");
+    return;
+  }
 
   while(*rest == ' ' || *rest == '\t') rest++;
 
@@ -332,6 +337,7 @@ verb_llm_memories(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
 
     if(db_query(sql, r) != SUCCESS || !r->ok)
     {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
       cmd_reply(ctx, "conversation_log query failed (see logs)");
       db_result_free(r);
       return;
@@ -370,6 +376,7 @@ verb_llm_memories(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   // heap state the cb frees.
   if(ctx->msg == NULL || ctx->msg->inst_name[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "internal error: no method context for async reply");
     return;
   }
@@ -566,7 +573,14 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
         " ORDER BY id DESC LIMIT 10", corpora_sql);
 
     r = db_result_alloc();
-    if(db_query(sql, r) == SUCCESS && r->ok && r->rows > 0)
+
+    if(db_query(sql, r) != SUCCESS || !r->ok)
+    {
+      cmd_result_set(ctx, CMD_RESULT_REFUSED);
+      cmd_reply(ctx, "knowledge_chunks query failed (see logs)");
+    }
+
+    else if(r->rows > 0)
     {
       for(uint32_t i = 0; i < r->rows; i++)
       {
@@ -587,6 +601,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
 
     else
       cmd_reply(ctx, "  (no chunks — run knowledge ingest first)");
+
     db_result_free(r);
     return;
   }
@@ -597,6 +612,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   // the reply target into heap state that the cb frees when done.
   if(ctx->msg == NULL || ctx->msg->inst_name[0] == '\0')
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "internal error: no method context for async reply");
     return;
   }
@@ -610,6 +626,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   if(knowledge_retrieve(corpus_list, rest, KNOWLEDGE_K_INHERIT,
         KNOWLEDGE_K_INHERIT, kw_rag_cb, st) != SUCCESS)
   {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
     cmd_reply(ctx, "knowledge_retrieve failed");
     mem_free(st);
     return;

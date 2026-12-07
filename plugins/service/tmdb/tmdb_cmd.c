@@ -203,6 +203,25 @@ tmdb_err_note(tmdb_status_t st)
   return("TMDB is unavailable right now");
 }
 
+// "no results" is a fact about the world; every other status is our
+// failure, tagged so a bot says it came back empty-handed rather than
+// reading the note out as the answer.
+static void
+tmdb_reply_err(const cmd_ctx_t *ctx, tmdb_status_t st)
+{
+  if(st != TMDB_NOT_FOUND)
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+
+  cmd_reply(ctx, tmdb_err_note(st));
+}
+
+static void
+tmdb_reply_fail(const cmd_ctx_t *ctx, const char *text)
+{
+  cmd_result_set(ctx, CMD_RESULT_REFUSED);
+  cmd_reply(ctx, text);
+}
+
 // ----------------------------------------------------------------------
 // Request factory — deep-copies the command context so it survives the
 // async round-trip (mirrors stock_req_new).
@@ -597,7 +616,7 @@ tmdb_on_title(const tmdb_title_res_t *res, void *user)
   if(res->status == TMDB_OK)
     tmdb_render_title(&ctx, &res->title, r->verbose);
   else
-    cmd_reply(&ctx, tmdb_err_note(res->status));
+    tmdb_reply_err(&ctx, res->status);
 
   mem_free(r);
 }
@@ -613,7 +632,7 @@ tmdb_on_person(const tmdb_person_res_t *res, void *user)
   if(res->status == TMDB_OK)
     tmdb_render_person(&ctx, &res->person, r->verbose);
   else
-    cmd_reply(&ctx, tmdb_err_note(res->status));
+    tmdb_reply_err(&ctx, res->status);
 
   mem_free(r);
 }
@@ -628,12 +647,12 @@ tmdb_on_list(const tmdb_search_res_t *res, void *user)
   ctx.msg = &r->msg;
 
   if(res->status != TMDB_OK)
-    cmd_reply(&ctx, tmdb_err_note(res->status));
+    tmdb_reply_err(&ctx, res->status);
 
   else if(res->n == 0)
   {
     if(r->mode == TMDB_MODE_TRENDING)
-      cmd_reply(&ctx, "Nothing trending right now — try again shortly.");
+      tmdb_reply_fail(&ctx, "Nothing trending right now — try again shortly.");
     else
     {
       snprintf(line, sizeof(line), "No matches for '%s'.", r->query);
@@ -660,7 +679,7 @@ tmdb_on_pick(const tmdb_search_res_t *res, void *user)
 
   if(res->status != TMDB_OK)
   {
-    cmd_reply(&ctx, tmdb_err_note(res->status));
+    tmdb_reply_err(&ctx, res->status);
     mem_free(r);
     return;
   }
@@ -690,7 +709,7 @@ tmdb_on_pick(const tmdb_search_res_t *res, void *user)
     if(tmdb_person_async(best->id, tmdb_on_person, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
-      cmd_reply(&ctx, "Couldn't load details — try again shortly.");
+      tmdb_reply_fail(&ctx, "Couldn't load details — try again shortly.");
       mem_free(r);
     }
   }
@@ -700,7 +719,7 @@ tmdb_on_pick(const tmdb_search_res_t *res, void *user)
     if(tmdb_title_async(best->media, best->id, tmdb_on_title, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
-      cmd_reply(&ctx, "Couldn't load details — try again shortly.");
+      tmdb_reply_fail(&ctx, "Couldn't load details — try again shortly.");
       mem_free(r);
     }
   }
@@ -932,7 +951,7 @@ tmdb_cmd(const cmd_ctx_t *ctx)
     if(tmdb_trending_async(a.forced, a.weekly, tmdb_on_list, r)
         == ASYNC_FAILED_UNDELIVERED)
     {
-      cmd_reply(ctx, "Couldn't reach TMDB — try again shortly.");
+      tmdb_reply_fail(ctx, "Couldn't reach TMDB — try again shortly.");
       mem_free(r);
     }
 
@@ -961,7 +980,7 @@ tmdb_cmd(const cmd_ctx_t *ctx)
 
   if(!ok)
   {
-    cmd_reply(ctx, "Couldn't reach TMDB — try again shortly.");
+    tmdb_reply_fail(ctx, "Couldn't reach TMDB — try again shortly.");
     mem_free(r);
   }
 }
