@@ -1168,7 +1168,15 @@ static const cmd_decl_t show_command_decl = {
   .module      = "cmd",
   .name        = "command",
   .usage       = "show command <name>",
-  .description = "Show a command's optional features and their knobs",
+  .description = "Show a command's optional features",
+  .help_long   =
+      "Lists the optional features a top-level command declares and the\n"
+      "setting that turns each one on. Today the only one is voice: the\n"
+      "command's reply is retold in the bot's persona. Subcommands are\n"
+      "not covered.\n"
+      "\n"
+      "Example:\n"
+      "  show command weather",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1183,6 +1191,16 @@ static const cmd_decl_t show_kv_decl = {
   .name        = "kv",
   .usage       = "show kv [prefix]",
   .description = "Show configuration values",
+  .help_long   =
+      "Lists configuration keys with their value and type, sorted by\n"
+      "name. [prefix] keeps only keys that start with it. Credential\n"
+      "values show as [CENSORED] everywhere but the local console. At\n"
+      "most 256 keys are collected, so give a prefix on a large install.\n"
+      "help kv <key> explains one key.\n"
+      "\n"
+      "Examples:\n"
+      "  show kv core.pool\n"
+      "  show kv bot.botman.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1226,6 +1244,15 @@ static const cmd_decl_t show_schema_decl = {
   .name        = "schema",
   .usage       = "show schema [plugin [group]]",
   .description = "Show plugin entity schemas",
+  .help_long   =
+      "Some plugins define repeatable configuration entities (an IRC\n"
+      "network or server, for example). With no argument, lists every\n"
+      "plugin's entity groups; with <plugin>, that plugin's groups;\n"
+      "with <plugin> <group>, the key pattern, the command that manages\n"
+      "it, and each property's type and default.\n"
+      "\n"
+      "Example:\n"
+      "  show schema irc",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1255,7 +1282,7 @@ static const cmd_decl_t show_curl_decl = {
   .module      = "cmd",
   .name        = "curl",
   .usage       = "show curl",
-  .description = "Show curl subsystem state",
+  .description = "Show outgoing web request stats",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1269,7 +1296,7 @@ static const cmd_decl_t show_resolve_decl = {
   .module      = "cmd",
   .name        = "resolve",
   .usage       = "show resolve",
-  .description = "Show resolver statistics",
+  .description = "Show DNS lookup statistics",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1296,8 +1323,17 @@ static const cmd_decl_t show_db_decl = {
 static const cmd_decl_t show_identities_decl = {
   .module      = "cmd",
   .name        = "identities",
-  .usage       = "show identities <botname>",
-  .description = "Show temporary identities in a bot's user namespace",
+  .usage       = "show identities <bot>",
+  .description = "Show the logins made with identify on a bot",
+  .help_long   =
+      "Lists the logins made with identify in the named bot's user\n"
+      "namespace: the user, the address the login is tied to, its age\n"
+      "and how long it has been idle. Users recognised automatically by\n"
+      "an address pattern (user autoidentify) hold no login and are not\n"
+      "listed.\n"
+      "\n"
+      "Example:\n"
+      "  show identities botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1313,12 +1349,13 @@ static const cmd_decl_t show_pool_decl = {
   .module      = "cmd",
   .name        = "pool",
   .usage       = "show pool",
-  .description = "Thread pool dashboard (workers, persist threads, jobs)",
+  .description = "Thread pool dashboard",
   .help_long   =
-      "Renders worker counts, idle/active breakdown, utilization\n"
-      "bar against the configured max, persistent thread list, and\n"
-      "lifetime job counter. Config knobs (min, spare, max_idle, wait)\n"
-      "live in KV under core.pool.*.",
+      "Shows worker threads alive, active and idle against the\n"
+      "configured maximum, how much is in use by background work, the\n"
+      "dedicated threads, lifetime jobs, and a task summary. The limits\n"
+      "are the core.pool.* settings (max_threads, min_threads,\n"
+      "min_spare, max_idle_secs, wait_ms).",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

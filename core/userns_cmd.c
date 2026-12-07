@@ -205,7 +205,7 @@ cmd_user_parent(const cmd_ctx_t *ctx)
   else
     cmd_reply(ctx, "no working namespace set");
 
-  cmd_reply(ctx, "subcommands: cd addns delns add del pass addmfa delmfa autoidentify "
+  cmd_reply(ctx, "subcommands: cd addns delns add del password addmfa delmfa autoidentify "
       "addgroup delgroup grant revoke");
 }
 
@@ -1151,10 +1151,11 @@ static const cmd_decl_t user_decl = {
   .usage       = "user <subcommand> ...",
   .description = "User and group management",
   .help_long   =
-      "Manages namespaces, users, groups, MFA patterns, and permissions.\n"
-      "Set the working namespace with user cd <namespace>.\n"
-      "Subcommands: cd addns delns add del password addmfa delmfa\n"
-      "autoidentify addgroup delgroup grant revoke",
+      "Manages user namespaces and the users, groups, address patterns\n"
+      "and permission levels in them. Most subcommands act on your\n"
+      "working namespace: the bot's own unless you chose another with\n"
+      "user cd (on the console there is none until you do). Run on its\n"
+      "own, user shows the working namespace.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1168,6 +1169,14 @@ static const cmd_decl_t user_cd_decl = {
   .name        = "cd",
   .usage       = "user cd <namespace>",
   .description = "Set working namespace",
+  .help_long   =
+      "Chooses the namespace the other user commands and show users,\n"
+      "show user and show group act on. On a bot you must be identified,\n"
+      "and the choice is remembered for you; on the console it lasts for\n"
+      "the session.\n"
+      "\n"
+      "Example:\n"
+      "  user cd botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1184,9 +1193,12 @@ static const cmd_decl_t user_addns_decl = {
   .usage       = "user addns <namespace>",
   .description = "Create a user namespace",
   .help_long   =
-      "Creates a new user namespace with the given name. The namespace\n"
-      "is seeded with built-in groups (owner, admin, user, everyone)\n"
-      "and the @owner user.",
+      "Creates a user namespace with the built-in groups (owner, admin,\n"
+      "user, everyone) and the @owner user, and makes it your working\n"
+      "namespace. A bot uses it once bot.<name>.userns names it.\n"
+      "\n"
+      "Example:\n"
+      "  user addns lab",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1202,9 +1214,13 @@ static const cmd_decl_t user_delns_decl = {
   .name        = "delns",
   .usage       = "user delns <namespace>",
   .description = "Delete a user namespace",
-  .help_long   = "Deletes a user namespace and all its users, groups, and\n"
-                 "memberships. Any bots bound to this namespace will have\n"
-                 "their binding cleared.",
+  .help_long   =
+      "Deletes a user namespace with all its users, groups and\n"
+      "memberships. Bots that used it are left with none. This cannot\n"
+      "be undone.\n"
+      "\n"
+      "Example:\n"
+      "  user delns lab",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1221,10 +1237,14 @@ static const cmd_decl_t user_add_decl = {
   .usage       = "user add <username> <password>",
   .description = "Create a user",
   .help_long   =
-      "Creates a new user in the working namespace. The password\n"
-      "must meet the password policy (length, uppercase, lowercase,\n"
-      "digit, and symbol). The user is automatically added to the\n"
-      "everyone and user groups at level 0.",
+      "Creates a user in the working namespace and adds them to the\n"
+      "everyone and user groups at level 0. The password is the rest of\n"
+      "the line; its only rule is length, 8 to 128 characters unless\n"
+      "core.userns.pass_min or pass_max say otherwise. Use it in a\n"
+      "private message: the password is on the command line.\n"
+      "\n"
+      "Example:\n"
+      "  user add alice correct-horse-battery",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1241,8 +1261,11 @@ static const cmd_decl_t user_del_decl = {
   .usage       = "user del <username>",
   .description = "Delete a user",
   .help_long   =
-      "Deletes a user and all their group memberships. This action\n"
-      "cannot be undone.",
+      "Deletes a user from the working namespace with all their group\n"
+      "memberships. This cannot be undone.\n"
+      "\n"
+      "Example:\n"
+      "  user del alice",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1259,10 +1282,14 @@ static const cmd_decl_t user_password_decl = {
   .usage       = "user password <oldpassword> <newpassword>",
   .description = "Change your own password",
   .help_long   =
-      "Changes the password of the currently authenticated user. The\n"
-      "current password must be supplied and verify, and the new one\n"
-      "must meet the password policy. Private messages only, since\n"
-      "both passwords appear in the command line.",
+      "Changes the password of the user you are identified as. The\n"
+      "current password must be right, and the new one (the rest of\n"
+      "the line) must meet the length rule, 8 to 128 characters by\n"
+      "default. Private messages only, since both passwords appear on\n"
+      "the command line.\n"
+      "\n"
+      "Example:\n"
+      "  user password oldsecret123 newsecret456",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -1277,11 +1304,17 @@ static const cmd_decl_t user_addmfa_decl = {
   .name        = "addmfa",
   .usage       = "user addmfa <username> <pattern>",
   .description = "Add an MFA pattern for a user",
-  .help_long   = "Adds an MFA pattern for the specified user. Pattern must\n"
-                 "be in handle!username@hostname format with glob (* and ?)\n"
-                 "supported in handle and hostname. Security constraints:\n"
-                 "at least 3 non-glob handle chars and 6 non-glob hostname\n"
-                 "chars. Regular expressions are not supported.",
+  .help_long   =
+      "Adds an address pattern that recognises a user, in the IRC form\n"
+      "nick!user@host. * and ? are wildcards; regular expressions are\n"
+      "not supported. The nick part needs at least 3 non-wildcard\n"
+      "characters and the host part at least 6. A user may have 10\n"
+      "patterns unless core.userns.max_mfa says otherwise. A matching\n"
+      "sender counts as the user only if autoidentify is on for them;\n"
+      "otherwise they still identify with a password.\n"
+      "\n"
+      "Example:\n"
+      "  user addmfa alice alice!*@*.example.com",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1297,6 +1330,12 @@ static const cmd_decl_t user_delmfa_decl = {
   .name        = "delmfa",
   .usage       = "user delmfa <username> <pattern>",
   .description = "Remove an MFA pattern from a user",
+  .help_long   =
+      "Removes one of a user's address patterns, typed exactly as it\n"
+      "was added; show user <username> lists them.\n"
+      "\n"
+      "Example:\n"
+      "  user delmfa alice alice!*@*.example.com",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1313,9 +1352,12 @@ static const cmd_decl_t user_autoidentify_decl = {
   .usage       = "user autoidentify <username> <on|off>",
   .description = "Enable or disable autoidentify for a user",
   .help_long   =
-      "When autoidentify is enabled, the bot automatically creates\n"
-      "an authenticated session for a user whose MFA pattern matches\n"
-      "an incoming message, without requiring `identify`.",
+      "On: any message whose sender matches one of the user's address\n"
+      "patterns (user addmfa) counts as coming from that user, with no\n"
+      "identify needed. Off, the default: they must identify.\n"
+      "\n"
+      "Example:\n"
+      "  user autoidentify alice on",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1332,8 +1374,12 @@ static const cmd_decl_t user_addgroup_decl = {
   .name        = "addgroup",
   .usage       = "user addgroup <name> <description>",
   .description = "Create a group",
-  .help_long   = "Creates a new group in the working namespace with the\n"
-                 "given name and description.",
+  .help_long   =
+      "Creates a group in the working namespace. The description is\n"
+      "the rest of the line. Add members with user grant.\n"
+      "\n"
+      "Example:\n"
+      "  user addgroup traders People allowed to place orders",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1350,8 +1396,12 @@ static const cmd_decl_t user_delgroup_decl = {
   .name        = "delgroup",
   .usage       = "user delgroup <name>",
   .description = "Delete a group",
-  .help_long   = "Deletes a group and all its memberships. Built-in groups\n"
-                 "(owner, admin, user, everyone) cannot be deleted.",
+  .help_long   =
+      "Deletes a group and all its memberships. The built-in groups\n"
+      "(owner, admin, user, everyone) cannot be deleted.\n"
+      "\n"
+      "Example:\n"
+      "  user delgroup traders",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1368,8 +1418,14 @@ static const cmd_decl_t user_grant_decl = {
   .name        = "grant",
   .usage       = "user grant <username> <group> <level>",
   .description = "Grant group membership",
-  .help_long   = "Adds a user to a group with the specified privilege level\n"
-                 "(0-65535). If already a member, updates the level.",
+  .help_long   =
+      "Adds a user to a group at a level from 0 to 65535, or changes the\n"
+      "level if they are already a member. A command names the group\n"
+      "and the lowest level that may run it; most admin commands need\n"
+      "admin at level 100.\n"
+      "\n"
+      "Example:\n"
+      "  user grant alice admin 100",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1386,7 +1442,11 @@ static const cmd_decl_t user_revoke_decl = {
   .name        = "revoke",
   .usage       = "user revoke <username> <group>",
   .description = "Revoke group membership",
-  .help_long   = "Removes a user from a group.",
+  .help_long   =
+      "Removes a user from a group in the working namespace.\n"
+      "\n"
+      "Example:\n"
+      "  user revoke alice admin",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1403,8 +1463,10 @@ static const cmd_decl_t show_users_decl = {
   .name        = "users",
   .usage       = "show users",
   .description = "List users in the working namespace",
-  .help_long   = "Renders a colorized table of every user in the working\n"
-                 "namespace with their last-seen time and description.",
+  .help_long   =
+      "Lists every user in the working namespace with when they were\n"
+      "last seen and their description. show user <username> gives one\n"
+      "user in detail.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1420,10 +1482,14 @@ static const cmd_decl_t show_user_decl = {
   .usage       = "show user <username>",
   .description = "Show user details",
   .help_long   =
-      "With <username>, displays UUID, description, group memberships,\n"
-      "and MFA patterns. For the namespace-wide user list, use\n"
-      "/show users. This is the auth record only — for the facts and\n"
-      "conversation the bot has accumulated, use show dossier <name>.",
+      "Shows one user in the working namespace: id, description, when\n"
+      "and how they were last seen, group memberships with levels, and\n"
+      "address patterns. This is the login record only; what the bot\n"
+      "has learned about the person is show dossier <name>. show users\n"
+      "lists everyone.\n"
+      "\n"
+      "Example:\n"
+      "  show user alice",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1440,7 +1506,9 @@ static const cmd_decl_t show_userns_decl = {
   .name        = "userns",
   .usage       = "show userns",
   .description = "List all namespaces",
-  .help_long   = "Lists all defined user namespaces.",
+  .help_long   =
+      "Lists every user namespace. Each bot uses one, named by\n"
+      "bot.<name>.userns; user cd picks the one other commands act on.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1455,8 +1523,13 @@ static const cmd_decl_t show_group_decl = {
   .name        = "group",
   .usage       = "show group [name]",
   .description = "List groups or show group members",
-  .help_long   = "Without arguments, lists all groups. With a group name,\n"
-                 "shows the members and their privilege levels.",
+  .help_long   =
+      "Without a name, lists the groups in the working namespace with\n"
+      "their descriptions. With a group name, lists its members and\n"
+      "their levels.\n"
+      "\n"
+      "Example:\n"
+      "  show group admin",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1474,12 +1547,15 @@ static const cmd_decl_t set_user_decl = {
   .usage       = "set user <username> pass <password>",
   .description = "Set a user's password",
   .help_long   =
-      "Resets another user's password without their old password, on\n"
-      "the authority of your admin rights. Use this to recover an\n"
-      "account whose holder is locked out; users change their own\n"
-      "password with user password. Private messages only — the new\n"
-      "password appears on the command line.\n"
-      "Subcommand: groupdesc",
+      "Resets another user's password without their old one, on the\n"
+      "authority of your admin rights: the way back in for a user who\n"
+      "is locked out. pass is typed literally; the password is the rest\n"
+      "of the line and must meet the length rule (8 to 128 characters\n"
+      "by default). Private messages only; in a channel it is refused.\n"
+      "Users change their own with user password.\n"
+      "\n"
+      "Example:\n"
+      "  set user alice pass temporary-password-1",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1496,8 +1572,12 @@ static const cmd_decl_t set_user_groupdesc_decl = {
   .name        = "groupdesc",
   .usage       = "set user groupdesc <group> <description>",
   .description = "Set a group's description",
-  .help_long   = "Updates the description for an existing group in the\n"
-                 "working namespace.",
+  .help_long   =
+      "Replaces the description of a group in the working namespace;\n"
+      "the description is the rest of the line.\n"
+      "\n"
+      "Example:\n"
+      "  set user groupdesc traders People allowed to place orders",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

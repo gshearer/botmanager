@@ -150,6 +150,13 @@ static const cmd_decl_t show_memstore_decl = {
   .name        = "memstore",
   .usage       = "show memstore",
   .description = "Show bot memory store state (facts, log, decay)",
+  .help_long   =
+      "The chat bots' long-term memory, process-wide: how many facts\n"
+      "and conversation-log rows it holds, decay sweeps run and facts\n"
+      "forgotten; the memory.* settings in force (retention, decay,\n"
+      "recall and embedding); the last embedding backfill's progress;\n"
+      "and when the next decay sweep runs. Not the daemon's own RAM —\n"
+      "that is 'show memory'.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

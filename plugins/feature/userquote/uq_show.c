@@ -289,10 +289,11 @@ static const cmd_decl_t show_quotes_decl = {
   .module      = "userquote",
   .name        = "quotes",
   .usage       = "show quotes",
-  .description = "Telemetry for this namespace's quote book.",
-  .help_long   = "Counts, the span the book covers, how much of it has never "
-                 "been recalled, and who is quoted most. Scoped to the same "
-                 "namespace `quote` recalls from.",
+  .description = "Statistics for this namespace's quote book",
+  .help_long   = "How many quotes there are, the years the book covers, how\n"
+                 "much of it has never been recalled, the busiest year, and the\n"
+                 "five people quoted most. Covers the same book quote recalls\n"
+                 "from. Takes no arguments. Short form: show \"",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -85,10 +85,11 @@ static const cmd_decl_t show_personalities_decl = {
   .name        = "personalities",
   .usage       = "show personalities",
   .description = "List personality files in bot.chat.personalitypath",
-  .help_long   = "Lists every *.txt file in the configured personalitypath,\n"
-                 "parsing each file's frontmatter for name, version, and\n"
-                 "description. Personalities with parse errors are shown in\n"
-                 "red with the error message. No file bodies are read.",
+  .help_long   = "Lists every *.txt file in the directory\n"
+                 "bot.chat.personalitypath names, one row each with the\n"
+                 "name and description from the file's header. A file\n"
+                 "whose header does not parse is shown in red with the\n"
+                 "error. Only headers are read, never the body.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

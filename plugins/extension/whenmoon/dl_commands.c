@@ -662,14 +662,30 @@ static const cmd_decl_t whenmoon_download_decl = {
   .module      = "whenmoon",
   .name        = "download",
   .usage       = "whenmoon download <exch>-<base>-<quote>"
-                 " [--gaps] [<date> [<date>]] | cancel <job_id>"
-                 "  (date = MM/dd/yyyy or YYYY-MM-DD)",
-  .description =
-      "Idempotent candle backfill. With no dates it freshens the"
-      " tail: one fetch job over [newest stored bar, now] (a market"
-      " with no candles yet deep-backfills instead). --gaps forces a"
-      " full row-gap scan of wm_candles_<id>, one job per hole — use"
-      " it to repair interior gaps. A dated range scans that window.",
+                 " [--gaps] [<from> [<to>]] | cancel <job-id>",
+  .description = "Fetch a market's 1m candle history into the database",
+  .help_long   =
+      "Queues background jobs that fetch 1m candles from the exchange and\n"
+      "store them; the market need not be running. Safe to repeat, though\n"
+      "a scan asks again for holes the exchange has no data for.\n"
+      "\n"
+      "  download <market>                bring history up to now; a market\n"
+      "                                   with no candles yet gets its whole\n"
+      "                                   history\n"
+      "  download <market> --gaps         scan all stored history and fetch\n"
+      "                                   every hole, one job per gap\n"
+      "  download <market> <from> [<to>]  scan just that window for holes;\n"
+      "                                   <to> defaults to now\n"
+      "  download cancel <job-id>         stop a job (it is marked failed)\n"
+      "\n"
+      "Dates are MM/dd/yyyy or YYYY-MM-DD, in UTC. One run queues at most\n"
+      "1024 gap jobs; run it again for the rest. Progress and job ids:\n"
+      "show whenmoon download status.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon download coinbase-btc-usd\n"
+      "  whenmoon download coinbase-btc-usd 2025-01-01 2025-03-31\n"
+      "  whenmoon download cancel 42",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -682,7 +698,13 @@ static const cmd_decl_t show_whenmoon_download_decl = {
   .module      = "whenmoon",
   .name        = "download",
   .usage       = "show whenmoon download <verb>",
-  .description = "Download engine observability.",
+  .description = "History download jobs and stored candles",
+  .help_long   =
+      "  status                                  every download job\n"
+      "  candles <market> <from-date> <to-date>  stored 1m candles as CSV\n"
+      "\n"
+      "Example:\n"
+      "  show whenmoon download status",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -695,7 +717,14 @@ static const cmd_decl_t show_whenmoon_download_status_decl = {
   .module      = "whenmoon",
   .name        = "status",
   .usage       = "show whenmoon download status",
-  .description = "Job list with state, pages, and rows.",
+  .description = "History download jobs, their state and progress",
+  .help_long   =
+      "One line per job: id, pair, state (queued, running, paused, done or\n"
+      "failed), pages fetched, rows stored and the last error. The id is\n"
+      "what whenmoon download cancel takes.\n"
+      "\n"
+      "Example:\n"
+      "  show whenmoon download status",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -708,9 +737,19 @@ static const cmd_decl_t show_whenmoon_download_candles_decl = {
   .module      = "whenmoon",
   .name        = "candles",
   .usage       = "show whenmoon download candles"
-                 " <exch>-<base>-<quote>"
-                 " <date> <date>  (date = MM/dd/yyyy or YYYY-MM-DD)",
-  .description = "Print the stored 1m candles over the window, CSV-style.",
+                 " <exch>-<base>-<quote> <from-date> <to-date>",
+  .description = "Stored 1m candles for a date range, as CSV",
+  .help_long   =
+      "Prints the 1m candles already stored for the market from midnight\n"
+      "UTC of <from-date> to midnight UTC of <to-date>, one CSV line each:\n"
+      "time (epoch seconds), low, high, open, close, volume. Dates are\n"
+      "MM/dd/yyyy or YYYY-MM-DD.\n"
+      "Output stops at 10,000 rows, so keep the window short: a full day\n"
+      "is 1,440 rows, and every row is a separate reply line.\n"
+      "\n"
+      "Example:\n"
+      "  show whenmoon download candles coinbase-btc-usd 2025-03-01"
+      " 2025-03-02",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

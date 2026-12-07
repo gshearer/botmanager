@@ -362,27 +362,26 @@ static const cmd_nl_t giphy_nl = {
 // ----------------------------------------------------------------------
 
 static const char giphy_help[] =
-    "Find animated GIFs on Giphy.\n"
+    "Find animated GIFs on Giphy and post their links.\n"
     "\n"
-    "  !giphy <search terms>   best matches for a phrase\n"
-    "  !giphy -r <tag>         one random GIF for a tag\n"
-    "  !giphy -t               what is trending right now\n"
+    "  giphy <search terms>    the best matches for a phrase\n"
+    "  giphy -r <tag>          one random GIF for a tag\n"
+    "  giphy -t                what is trending right now\n"
+    "  -n <count>              fewer results; the most, and the default,\n"
+    "                          is 3 unless the operator changed\n"
+    "                          plugin.giphy.max_results\n"
+    "  -v                      more per GIF: rating, size, uploader and\n"
+    "                          the Giphy page link\n"
+    "  gif ...                 short form of giphy\n"
     "\n"
-    "Flags:\n"
-    "  -n <count>   number of results (capped at "
-        "plugin.giphy.max_results)\n"
-    "  -v           verbose cards: rating, dimensions, weight,\n"
-    "               uploader, and the Giphy page link\n"
-    "\n"
-    "Results are filtered to plugin.giphy.rating and below; set\n"
-    "that KV to \"none\"/\"off\" for the broadest set Giphy serves\n"
-    "(which excludes adult content regardless of rating).\n"
+    "The operator sets the highest content rating allowed\n"
+    "(plugin.giphy.rating); Giphy serves no adult content either way.\n"
     "\n"
     "Examples:\n"
-    "  !giphy shrug\n"
-    "  !giphy -n 3 happy dance\n"
-    "  !giphy -r -v excited\n"
-    "  !giphy -t -n 5";
+    "  giphy shrug\n"
+    "  giphy -n 2 happy dance\n"
+    "  giphy -r excited\n"
+    "  giphy -t";
 
 static const cmd_decl_t giphy_decl = {
   .module      = GIPHY_CTX,

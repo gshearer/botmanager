@@ -1229,15 +1229,28 @@ stock_show_list_cmd(const cmd_ctx_t *ctx)
 static const cmd_decl_t stock_decl = {
   .module      = STOCK_CTX,
   .name        = "stock",
-  .usage       = "stock [-v] <@list|symbol…> | stock -s <words>"
-                 " | stock --add|--del <list> <symbols…>",
+  .usage       = "stock [-v] <@list | symbol ...> | stock -s <words>",
   .description = "Stock, ETF, fund, index, FX and commodity quotes",
   .help_long   =
-      "Quote one or more symbols, or a saved list with @name. "
-      "--add creates or appends to a list and --del removes symbols (a "
-      "list disappears when its last symbol does); `show stock list` "
-      "reads them. Lists are private to your namespace and holding or "
-      "changing one requires a known user.",
+      "Quotes for stocks, ETFs, funds, indices, currencies and commodities.\n"
+      "\n"
+      "  stock aapl msft         one or more symbols (spaces or commas)\n"
+      "  stock @tech             a saved list\n"
+      "  stock -v nvda           one symbol's full card, with a 52-week\n"
+      "                          range gauge and a sparkline (--verbose)\n"
+      "  stock -s tesla          look up symbols by name (--search)\n"
+      "  stock --add tech aapl   create a list or add to it (-a)\n"
+      "  stock --del tech aapl   remove symbols (-d); emptied lists go\n"
+      "\n"
+      "Indices use the quote provider's symbols, such as ^GSPC for the\n"
+      "S&P 500. Up to 24 symbols per request. A list holds up to 40\n"
+      "symbols and is private to you; making or changing one needs you to\n"
+      "be identified. Your lists: show stock list.\n"
+      "\n"
+      "Examples:\n"
+      "  stock aapl tsla\n"
+      "  stock -v ^gspc\n"
+      "  stock -s vanguard total market",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1250,8 +1263,13 @@ static const cmd_decl_t show_stock_decl = {
   .module      = STOCK_CTX,
   .name        = "stock",
   .usage       = "show stock <subcommand> ...",
-  .description = "Read-only views of the stock command's state.",
-  .help_long   = "Subcommands: list.",
+  .description = "Read-only views of your saved stock lists",
+  .help_long   =
+      "  show stock list [<list>]   your stock lists, or one list's"
+      " symbols\n"
+      "\n"
+      "Example:\n"
+      "  show stock list",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1263,11 +1281,16 @@ static const cmd_decl_t show_stock_decl = {
 static const cmd_decl_t show_stock_list_decl = {
   .module      = STOCK_CTX,
   .name        = "list",
-  .usage       = "show stock list [list]",
-  .description = "Your saved stock lists, or the symbols in one.",
-  .help_long   = "Bare: every list in this namespace with its symbol count. "
-                 "With a name (the '@' is optional): that list's symbols, "
-                 "without quoting them — `!stock @name` prices a list.",
+  .usage       = "show stock list [<list>]",
+  .description = "Your saved stock lists, or the symbols in one",
+  .help_long   =
+      "With no name: every stock list you have, with its symbol count.\n"
+      "With a name (the @ is optional): the symbols in that list, without\n"
+      "fetching quotes; stock @<list> quotes them.\n"
+      "\n"
+      "Examples:\n"
+      "  show stock list\n"
+      "  show stock list tech",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

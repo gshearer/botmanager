@@ -418,19 +418,28 @@ static const cmd_decl_t feature_decl = {
   .module      = "featreq",
   .name        = "feature",
   .usage       = fr_feature_usage,
-  .description = "Ask for a feature, or report a bug.",
+  .description = "Ask for a feature, or report a bug",
   .help_long   =
-      "Writes your request to the board every bot shares — it is not "
-      "scoped to this channel or this namespace. --type defaults to "
-      "`feat` (a feature you would like); use `bug` for something "
-      "broken and `change` for something that should work "
-      "differently. `bug <description>` is the same thing said "
-      "shorter. The description is capped at "
-      "plugin.featreq.max_desc_cols characters. Read the board back "
-      "with `show feature`, and one request in full with `show "
-      "feature <id>`. Note that a description beginning with `status` "
-      "or `note` is read as one of the owner's subcommands — start it "
-      "with anything else.",
+      "File a request on the board the bot's maintainers work from. The\n"
+      "board is shared by every bot and every channel. You must be\n"
+      "identified.\n"
+      "\n"
+      "  feature <description>               ask for a feature\n"
+      "  feature --type bug <description>    report something broken\n"
+      "  feature --type change <description> ask for a behaviour change\n"
+      "  bug <description>                   same as --type bug\n"
+      "  feat ...                            short form of feature\n"
+      "\n"
+      "A description longer than 250 characters (the operator can change\n"
+      "this) is refused, not cut. The reply gives the request's number;\n"
+      "show feature lists the board and show feature <id> shows one\n"
+      "request. A description may not begin with the word status or note,\n"
+      "which are the owner's subcommands.\n"
+      "\n"
+      "Examples:\n"
+      "  feature let weather show the UV index\n"
+      "  feature --type change make dice default to a d6\n"
+      "  bug quote add cuts off long lines",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -442,15 +451,17 @@ static const cmd_decl_t bug_decl = {
   .module      = "featreq",
   .name        = "bug",
   .usage       = FR_BUG_USAGE,
-  .description = "Report something broken.",
+  .description = "Report something broken",
   .help_long   =
-      "Files a bug on the same board `feature` writes to, and is "
-      "exactly `feature --type bug <description>`. Everything true of "
-      "that verb is true here: the board is global rather than scoped "
-      "to this channel, the description is capped at "
-      "plugin.featreq.max_desc_cols characters, and `show feature` "
-      "reads it back. A leading --type still overrides, for the rare "
-      "line that turns out not to be a bug after all.",
+      "Files a bug on the shared request board; exactly the same as\n"
+      "feature --type bug <description>. You must be identified, and a\n"
+      "description longer than 250 characters (the operator can change\n"
+      "this) is refused. The reply gives the request's number, and show\n"
+      "feature <id> follows it. A leading --type feat or --type change\n"
+      "still files it as that instead.\n"
+      "\n"
+      "Example:\n"
+      "  bug weather -d shows yesterday as today",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -461,14 +472,17 @@ static const cmd_decl_t feature_status_decl = {
   .module      = "featreq",
   .name        = "status",
   .usage       = fr_status_usage,
-  .description = "Move a request along the board (owner).",
+  .description = "Move a request along the board (owner only)",
   .help_long   =
-      "Sets the request's status and stamps the moment it changed. "
-      "Accepts `new`, `in-prog`, `on-hold`, `completed` and "
-      "`canceled` (also "
-      "`done` and `cancelled`). The request itself is never edited or "
-      "deleted, only moved; `feature note` is where an answer to one "
-      "goes.",
+      "Set a request's status and stamp when it changed. The status is\n"
+      "new, in-prog, on-hold, completed or canceled (done and cancelled\n"
+      "also work). completed and canceled take it off the default board.\n"
+      "The request itself is never edited or deleted, only moved;\n"
+      "feature note is where an answer goes.\n"
+      "\n"
+      "Examples:\n"
+      "  feature status 42 in-prog\n"
+      "  feature status 42 completed",
   .group       = USERNS_GROUP_OWNER,
   .level       = 65535,
   .scope       = CMD_SCOPE_ANY,
@@ -483,16 +497,18 @@ static const cmd_decl_t feature_note_decl = {
   .module      = "featreq",
   .name        = "note",
   .usage       = FR_NOTE_USAGE,
-  .description = "Write the answer onto a request (owner).",
+  .description = "Write the answer onto a request (owner only)",
   .help_long   =
-      "Attaches a note to the request and stamps when it was written. "
-      "This is where an investigation's answer lives once the row is "
-      "closed — `show feature <id>` prints it under the description, "
-      "so it outlasts the channel it was worked out in. The board "
-      "itself does not show notes; the card does. A second note "
-      "replaces the first and `--clear` removes it, which is the only "
-      "way anything on a request is ever unwritten. The note is "
-      "capped at plugin.featreq.max_note_cols characters.",
+      "Attach a note to a request and stamp when it was written: where an\n"
+      "investigation's answer lives. show feature <id> prints it under\n"
+      "the description; the board listing does not. A second note\n"
+      "replaces the first, and a note of exactly --clear removes it. A\n"
+      "note longer than 400 characters (plugin.featreq.max_note_cols) is\n"
+      "refused.\n"
+      "\n"
+      "Examples:\n"
+      "  feature note 42 fixed in the weather rewrite\n"
+      "  feature note 42 --clear",
   .group       = USERNS_GROUP_OWNER,
   .level       = 65535,
   .scope       = CMD_SCOPE_ANY,

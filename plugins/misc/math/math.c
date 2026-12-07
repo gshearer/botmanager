@@ -111,6 +111,30 @@ static const cmd_decl_t math_decl = {
   .name        = "math",
   .usage       = "math <expression>",
   .description = "Evaluate a mathematical expression",
+  .help_long   =
+      "Work out an arithmetic expression and print the answer.\n"
+      "\n"
+      "  + - * /          add, subtract, multiply, divide\n"
+      "  %                remainder\n"
+      "  ^                power (2^10 is 1024)\n"
+      "  ( )              grouping\n"
+      "  pi, e            constants\n"
+      "  sqrt abs floor ceil exp fac\n"
+      "                   one-argument functions; fac is factorial\n"
+      "  ln, log          natural log, base-10 log (log10 also works)\n"
+      "  sin cos tan asin acos atan sinh cosh tanh\n"
+      "                   trigonometry, in radians\n"
+      "  pow(x,y) atan2(y,x) ncr(n,r) npr(n,r)\n"
+      "                   two-argument functions; ncr/npr count\n"
+      "                   combinations and permutations\n"
+      "\n"
+      "Multiply with *, not x. No units or conversions: 5 feet in inches\n"
+      "is 5 * 12. At most 255 characters. Short form: ma\n"
+      "\n"
+      "Examples:\n"
+      "  math 137 * 42\n"
+      "  math (750 / 6) ^ 2\n"
+      "  math sqrt(2) * sin(pi / 4)",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

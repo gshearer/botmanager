@@ -177,14 +177,24 @@ static const cmd_decl_t whenmoon_mw_decl = {
   .module      = "whenmoon",
   .name        = "mw",
   .usage       = "whenmoon mw <enable|disable|global> ...",
-  .description = "Marketwatch (mw) controls: per-exchange poll enable/disable,"
-                 " plus global on/off cascade.",
-  .help_long   = "Subverbs: enable <exch>, disable <exch>, global <on|off>."
-                 " Persists via plugin.whenmoon.mw.{enabled,<exch>.enabled,"
-                 "<exch>.poll_sec}. Global on cascades to per-exchange tasks"
-                 " already marked enabled; global off cancels them but leaves"
-                 " per-exchange flags intact so a subsequent global on resumes"
-                 " without re-enabling individually.",
+  .description = "Marketwatch: poll exchanges for big price movers",
+  .help_long   =
+      "Marketwatch polls every pair an enabled exchange lists, at a set\n"
+      "cadence, and emits an alert event when a pair turns hot (a large\n"
+      "24-hour move, a fast short-term move, or unusual volume) and\n"
+      "another when it cools. An exchange is polled only while both the\n"
+      "global switch and its own switch are on; both are saved.\n"
+      "\n"
+      "  enable <exchange>    start polling one exchange\n"
+      "  disable <exchange>   stop polling one exchange\n"
+      "  global on|off        master switch; per-exchange switches kept\n"
+      "\n"
+      "Cadence and thresholds are operator settings under\n"
+      "plugin.whenmoon.mw.<exchange>.* (poll_sec, 60 seconds by default).\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon mw enable coinbase\n"
+      "  whenmoon mw global off",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -197,9 +207,15 @@ static const cmd_decl_t whenmoon_mw_enable_decl = {
   .module      = "whenmoon",
   .name        = "enable",
   .usage       = "whenmoon mw enable <exchange>",
-  .description = "Enable marketwatch polling for the named exchange.",
-  .help_long   = "Idempotent. Spawns the per-exchange periodic task at the"
-                 " configured cadence when the global flag is also on.",
+  .description = "Start marketwatch polling one exchange",
+  .help_long   =
+      "Turns the exchange's marketwatch switch on and saves it. Polling\n"
+      "starts now if the global switch is on, otherwise when it is turned\n"
+      "on. Re-reads the exchange's poll_sec and alert thresholds, so run\n"
+      "it again after changing them. Harmless if already enabled.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon mw enable coinbase",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -212,10 +228,13 @@ static const cmd_decl_t whenmoon_mw_disable_decl = {
   .module      = "whenmoon",
   .name        = "disable",
   .usage       = "whenmoon mw disable <exchange>",
-  .description = "Disable marketwatch polling for the named exchange.",
-  .help_long   = "Idempotent. Cancels the periodic task, clears the pair"
-                 " table, and persists the disabled state. Ring memory is"
-                 " retained for a fast subsequent re-enable.",
+  .description = "Stop marketwatch polling one exchange",
+  .help_long   =
+      "Stops polling the exchange, forgets the pairs it was watching, and\n"
+      "saves the switch as off. Harmless if already disabled.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon mw disable coinbase",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -228,11 +247,16 @@ static const cmd_decl_t whenmoon_mw_global_decl = {
   .module      = "whenmoon",
   .name        = "global",
   .usage       = "whenmoon mw global <on|off>",
-  .description = "Globally enable or disable the marketwatch subsystem.",
-  .help_long   = "Cascades to every per-exchange flag that is already enabled:"
-                 " on spawns missing tasks, off cancels active ones. Per-"
-                 " exchange enable flags are NOT cleared, so a later 'global"
-                 " on' resumes the same set without per-exchange re-enabling.",
+  .description = "Marketwatch master switch for every exchange",
+  .help_long   =
+      "off stops polling on every exchange; on resumes it on each exchange\n"
+      "whose own switch is enabled. Per-exchange switches are left as they\n"
+      "are, so on brings back the same set. Saved across restarts. on and\n"
+      "off may also be written enable/disable or 1/0.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon mw global on\n"
+      "  whenmoon mw global off",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -245,9 +269,16 @@ static const cmd_decl_t show_whenmoon_mw_decl = {
   .module      = "whenmoon",
   .name        = "mw",
   .usage       = "show whenmoon mw [<exchange>]",
-  .description = "Marketwatch state. No arg = per-exchange summary table."
-                 " With arg = per-exchange detail (top-10 by |pct_24h| and"
-                 " top-10 by vol_24h_quote when available).",
+  .description = "Marketwatch status, or one exchange's top movers",
+  .help_long   =
+      "With no exchange: one summary row per exchange (switches, pairs\n"
+      "watched, last poll). With an exchange: its settings and alert\n"
+      "counts, then its top 10 pairs by 24-hour percent move and top 10\n"
+      "by 24-hour trading volume.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon mw\n"
+      "  show whenmoon mw coinbase",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

@@ -315,11 +315,12 @@ static const cmd_decl_t show_note_decl = {
   .module      = "note",
   .name        = "note",
   .usage       = "show note",
-  .description = "List the notes still waiting to be delivered.",
-  .help_long   = "Oldest first: who left each note, for whom, how long it "
-                 "has waited, where it was left, and the note itself. "
-                 "Scoped to this namespace, and admin-only because the "
-                 "last column is somebody's mail.",
+  .description = "List the notes still waiting to be delivered",
+  .help_long   = "Oldest first: who left each note, for whom, how long it\n"
+                 "has waited, where it was left, and the note itself. Shows\n"
+                 "at most 25 and says how many more are waiting. Scoped to\n"
+                 "this namespace, and admin-only because the last column is\n"
+                 "somebody's mail. Takes no arguments.",
   .group       = USERNS_GROUP_ADMIN,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

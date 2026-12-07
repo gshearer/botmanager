@@ -525,26 +525,32 @@ static const cmd_decl_t weather_decl = {
   .module      = WEATHER_CTX,
   .name        = "weather",
   .usage       = "weather [-h | -d] <zipcode | city>",
-  .description = "Show weather for a US zipcode or city (current / hourly /"
+  .description = "Show weather for a zipcode or city (current / hourly /"
                  " daily)",
   .help_long   =
-      "Queries the OpenWeather One Call 4.0 API. Accepts either a US\n"
-      "zipcode or a city name (geocoded via OpenWeather's\n"
-      "direct-geocoding endpoint).\n"
+      "Current conditions or a forecast for a place, with any active\n"
+      "weather alerts.\n"
       "\n"
-      "  !weather <location>       current conditions\n"
-      "  !weather -h <location>    24-hour forecast (two-column)\n"
-      "  !weather -d <location>    7-day forecast\n"
+      "  weather <location>       current conditions\n"
+      "  weather -h <location>    next 24 hours, in two columns\n"
+      "  weather -d <location>    7-day forecast\n"
+      "  w <location>             short form\n"
       "\n"
-      "Current conditions show temperature, humidity, wind,\n"
-      "sunrise/sunset, and any active alerts.\n"
+      "The location is a US zipcode, a city name anywhere in the world\n"
+      "(Santa Fe, or Santa Fe, NM to be sure), or a postal code with a\n"
+      "country code (10115,DE). The flag goes before the location.\n"
       "\n"
-      "Requires plugin.openweather.creds.apikey to be set.\n"
-      "Units controlled by plugin.openweather.units (imperial/metric).\n"
+      "US places come from the National Weather Service where it covers\n"
+      "them, everywhere else from OpenWeather; the hourly view is always\n"
+      "OpenWeather. Current conditions show temperature, humidity, wind\n"
+      "and sunrise/sunset. Needs plugin.openweather.creds.apikey set by\n"
+      "the operator; plugin.openweather.units picks imperial, metric or\n"
+      "standard (Kelvin).\n"
       "\n"
-      "Example: !weather 90210\n"
-      "         !weather -h Cincinnati\n"
-      "         !weather -d 10001",
+      "Examples:\n"
+      "  weather 90210\n"
+      "  weather -h Cincinnati\n"
+      "  weather -d London",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

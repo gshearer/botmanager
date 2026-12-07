@@ -804,21 +804,27 @@ static const cmd_decl_t show_feature_decl = {
   .name        = "feature",
   .usage       = "show feature [id] [--all] [--type <t>] [--status <s>] "
                  "[--sort <new|old|status>]",
-  .description = "The feature-request board.",
+  .description = "The feature-request board",
   .help_long   =
-      "With no argument, draws every request still OPEN, newest "
-      "first: id, what kind it is, where it has got to, who asked, "
-      "which bot heard it, how long ago, and the request itself. "
-      "Completed and canceled requests are left out, because the "
-      "default board is a worklist — --all puts them back, and "
-      "naming one with --status asks for it directly. Give an id for "
-      "one request in full, whatever its status. --type narrows to "
-      "feat / bug / change, --status to new / in-prog / on-hold / "
-      "completed / canceled. --sort old is queue order, oldest first — what to "
-      "work on next — and --sort status groups the board by where "
-      "each request has got to rather than by when it arrived. The "
-      "board is global — every bot and every namespace reads the "
-      "same one.",
+      "With no argument, lists every request still open, newest first:\n"
+      "number, kind, status, who asked, which bot heard it, how long ago,\n"
+      "and the request. Shows 20 rows unless the operator changed\n"
+      "plugin.featreq.list_rows. The board is the same for every bot.\n"
+      "You must be identified. Short form: show feat\n"
+      "\n"
+      "  <id>              one request in full, with any note, whatever\n"
+      "                    its status\n"
+      "  --all             include completed and canceled requests\n"
+      "  --type <t>        only feat, bug or change\n"
+      "  --status <s>      only new, in-prog, on-hold, completed or\n"
+      "                    canceled\n"
+      "  --sort <order>    new (default), old (oldest first: the work\n"
+      "                    queue) or status (grouped by status)\n"
+      "\n"
+      "Examples:\n"
+      "  show feature\n"
+      "  show feature 42\n"
+      "  show feature --type bug --sort old",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -1800,6 +1800,19 @@ static const cmd_decl_t llm_add_service_decl = {
   .name        = "service",
   .usage       = "llm add service <name> <base_url> [openai|anthropic]",
   .description = "Register a provider: base URL and wire protocol (openai default)",
+  .help_long   =
+      "Register an LLM provider under <name>. <base_url> is stored exactly as\n"
+      "given (include /v1 if the provider wants it). The protocol is openai\n"
+      "(any OpenAI-compatible server, the default) or anthropic.\n"
+      "\n"
+      "Adding a service also starts a background fetch of the models it\n"
+      "offers; show llm service <name> reports the result, and flags a\n"
+      "provider that needs an API key. The key is the KV\n"
+      "llm.service.<name>.creds.apikey; setting it re-fetches the list.\n"
+      "\n"
+      "Examples:\n"
+      "  llm add service grok https://api.x.ai/v1\n"
+      "  llm add service claude https://api.anthropic.com/v1 anthropic",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1817,6 +1830,24 @@ static const cmd_decl_t llm_add_model_decl = {
   .usage       = "llm add model <chat|embed|image|stt|tts> <name> <service>"
                  " <model_id>",
   .description = "Register a model against a service",
+  .help_long   =
+      "Register a model under a short <name> that every other command uses.\n"
+      "\n"
+      "  <type>      chat, embed, image, stt (speech to text) or tts (text\n"
+      "              to speech)\n"
+      "  <name>      the name commands and settings refer to it by\n"
+      "  <service>   a service already added with llm add service\n"
+      "  <model_id>  the provider's own id; a leading models/ is dropped\n"
+      "\n"
+      "The id is checked against the service's fetched model list: a miss is\n"
+      "a warning, not a refusal. The context window is taken from that list\n"
+      "when the provider publishes one, otherwise a placeholder you can set\n"
+      "with llm set model. An embed model has its output size probed once.\n"
+      "There is no update: to repoint a name, delete it and add it again.\n"
+      "\n"
+      "Examples:\n"
+      "  llm add model chat grok grok grok-4.7\n"
+      "  llm add model image noctq4 hiigara-qwenimage noctq-v40",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1845,8 +1876,8 @@ static const cmd_decl_t llm_del_decl = {
 static const cmd_decl_t llm_set_decl = {
   .module      = "llm",
   .name        = "set",
-  .usage       = "llm set model <name> <field> <value>",
-  .description = "Amend a registered model's declared properties",
+  .usage       = "llm set <model|service> <name> <field> <value>",
+  .description = "Amend a registered model or service",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1861,6 +1892,17 @@ static const cmd_decl_t llm_set_model_decl = {
   .name        = "model",
   .usage       = "llm set model <name> <max_context <tokens>|enabled <on|off>>",
   .description = "Declare a model's context window, or switch it off",
+  .help_long   =
+      "Change one declared property of a registered model.\n"
+      "\n"
+      "  max_context <tokens>  the model's context window, from the\n"
+      "                        provider's published figure (nothing probes it)\n"
+      "  enabled <on|off>      off keeps the model registered, with its\n"
+      "                        settings, but every request to it is refused\n"
+      "\n"
+      "Examples:\n"
+      "  llm set model claude-opus max_context 200000\n"
+      "  llm set model noctq4 enabled off",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1877,6 +1919,18 @@ static const cmd_decl_t llm_set_service_decl = {
   .name        = "service",
   .usage       = "llm set service <name> <url|api> <value>",
   .description = "Repoint a service at a new base URL or wire protocol",
+  .help_long   =
+      "Change where a service lives or how it is spoken to, without\n"
+      "touching its models.\n"
+      "\n"
+      "  url <base_url>          stored exactly as given; live traffic for\n"
+      "                          every model on the service moves at once\n"
+      "  api <openai|anthropic>  the wire protocol; the model list is\n"
+      "                          fetched again in the new one\n"
+      "\n"
+      "Examples:\n"
+      "  llm set service hiigara-embed url http://gpu-host:8005/v1\n"
+      "  llm set service claude api anthropic",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1893,6 +1947,12 @@ static const cmd_decl_t llm_del_service_decl = {
   .name        = "service",
   .usage       = "llm del service <name>",
   .description = "Delete a service (blocked while models reference it)",
+  .help_long   =
+      "Remove a service and its fetched model list. Refused while any\n"
+      "registered model still uses it: delete those models first.\n"
+      "\n"
+      "Example:\n"
+      "  llm del service gemini-free",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1909,6 +1969,13 @@ static const cmd_decl_t llm_del_model_decl = {
   .name        = "model",
   .usage       = "llm del model <name>",
   .description = "Delete a defined model",
+  .help_long   =
+      "Remove a model from the registry by its <name>. Settings and command\n"
+      "lists that name it (llm.model.<name>.*, plugin.ask.models, ...) are\n"
+      "left alone, so adding the same name back picks them up again.\n"
+      "\n"
+      "Example:\n"
+      "  llm del model grok",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1924,7 +1991,14 @@ static const cmd_decl_t llm_service_decl = {
   .module      = "llm",
   .name        = "service",
   .usage       = "llm service <name> refresh",
-  .description = "Refresh a service's cached /models list",
+  .description = "Re-fetch the list of models a service offers",
+  .help_long   =
+      "Fetch the service's model list again, in the background. The only\n"
+      "action is refresh. Read the result a few seconds later with\n"
+      "show llm service <name> models.\n"
+      "\n"
+      "Example:\n"
+      "  llm service gemini refresh",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1941,6 +2015,13 @@ static const cmd_decl_t llm_probe_decl = {
   .name        = "probe",
   .usage       = "llm probe <name>",
   .description = "Re-probe an embed model's output dimension",
+  .help_long   =
+      "Ask an embed model how many numbers its vectors hold and record the\n"
+      "answer. Runs in the background; the result goes to the log. Other\n"
+      "kinds have nothing to probe.\n"
+      "\n"
+      "Example:\n"
+      "  llm probe qwen3",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1956,7 +2037,19 @@ static const cmd_decl_t llm_test_decl = {
   .module      = "llm",
   .name        = "test",
   .usage       = "llm test <name> [prompt]",
-  .description = "Probe an LLM model synchronously",
+  .description = "Send a model one request and wait for the answer",
+  .help_long   =
+      "Send <name> one request and report the result, the time taken and\n"
+      "the HTTP status. [prompt] defaults to \"ping\". A chat model answers\n"
+      "the prompt, an embed model embeds it, an image model draws it (the\n"
+      "image itself is not kept). Speech models cannot be tested here.\n"
+      "\n"
+      "The wait is 15 seconds, 30 for an image model. A model slower than\n"
+      "that keeps running, and its result goes to the log instead.\n"
+      "\n"
+      "Examples:\n"
+      "  llm test claude-opus\n"
+      "  llm test q38q4 what is two plus two",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1987,6 +2080,13 @@ static const cmd_decl_t show_llm_models_decl = {
   .name        = "models",
   .usage       = "show llm models [type]",
   .description = "List registered LLM models, optionally one kind",
+  .help_long   =
+      "List every registered model with its service and provider id, or\n"
+      "only one [type]: chat, embed, image, stt or tts (plurals work too).\n"
+      "\n"
+      "Examples:\n"
+      "  show llm models\n"
+      "  show llm models image",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2004,6 +2104,13 @@ static const cmd_decl_t show_llm_model_decl = {
   .name        = "model",
   .usage       = "show llm model <name>",
   .description = "Show one LLM model: settings, dialect and traffic",
+  .help_long   =
+      "One model's card: provider id, service, status, context window,\n"
+      "reply cap, the efforts it accepts, what it has learned about the\n"
+      "provider's request format, and its traffic.\n"
+      "\n"
+      "Example:\n"
+      "  show llm model claude-opus",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2017,7 +2124,16 @@ static const cmd_decl_t show_llm_service_decl = {
   .module      = "llm",
   .name        = "service",
   .usage       = "show llm service [<name> [models]]",
-  .description = "Show LLM services (table, one service, or its /models)",
+  .description = "Show LLM services: all, one, or the models one offers",
+  .help_long   =
+      "  show llm service                every service in a table\n"
+      "  show llm service <name>         one service: address, protocol, key status\n"
+      "  show llm service <name> models  what the service offers, and which\n"
+      "                                  of those are registered as models\n"
+      "\n"
+      "Examples:\n"
+      "  show llm service\n"
+      "  show llm service gemini models",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

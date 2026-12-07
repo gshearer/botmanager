@@ -834,11 +834,13 @@ cmd_show_clam(const cmd_ctx_t *ctx)
 static const cmd_decl_t clam_decl = {
   .module      = "clam_cmd",
   .name        = "clam",
-  .usage       = "clam <subcommand>",
-  .description = "Manage user subscriptions to the CLAM event bus",
-  .help_long   = "Subscriptions route matching CLAM messages to one or more\n"
-                 "destinations. Subverbs: subscribe, unsubscribe. Reads go\n"
-                 "through show clam.",
+  .usage       = "clam <subcommand> ...",
+  .description = "Route the daemon's log messages to a chat, nick or file",
+  .help_long   =
+      "CLAM is botmanager's internal log stream. A subscription copies\n"
+      "the messages you pick to one or more destinations until you\n"
+      "unsubscribe or the daemon restarts; subscriptions are not saved.\n"
+      "List them with show clam.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -850,16 +852,24 @@ static const cmd_decl_t clam_subscribe_decl = {
   .module      = "clam_cmd",
   .name        = "subscribe",
   .usage       = "clam subscribe <name> <sev 0-7> [<regex>|-] [<dests>]",
-  .description = "Subscribe to CLAM messages with optional filter and"
-                 " destinations",
+  .description = "Send log messages at or above a severity to destinations",
   .help_long   =
-      "Destinations are comma-separated; each is one of:\n"
-      "  here                                 (the reply context)\n"
-      "  <bot>:<method>:<target>              (e.g. lessclam:irc:#botman)\n"
-      "  file:<absolute-path>                 (append-only log file)\n"
-      "If no destinations are supplied, defaults to 'here'.\n"
-      "Pass '-' for <regex> to skip the filter when specifying dests.\n"
-      "The regex is POSIX ERE matched against \"<context> <msg>\".",
+      "Starts a named subscription to the daemon's log. <name> is yours\n"
+      "to choose (letters, digits, _) and is what unsubscribe takes.\n"
+      "<sev> is the most verbose level passed: 0 fatal, 1 warn, 2 info,\n"
+      "3-7 debug (7 is everything).\n"
+      "<regex> is a POSIX extended regex, one word up to 99 characters,\n"
+      "matched against \"<context> <message>\"; fatal messages skip it.\n"
+      "Pass - to have no filter and still give destinations.\n"
+      "<dests> is a comma-separated list, up to 8, default here:\n"
+      "  here                     where you typed the command\n"
+      "  <bot>:<method>:<target>  e.g. botman:irc:#botman\n"
+      "  file:<absolute-path>     appended to, created if missing\n"
+      "\n"
+      "Examples:\n"
+      "  clam subscribe warns 1\n"
+      "  clam subscribe curl 7 ^curl botman:irc:#botman\n"
+      "  clam subscribe all 2 - file:/tmp/botman-info.log",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -891,7 +901,7 @@ static const cmd_decl_t show_clam_decl = {
   .module      = "clam_cmd",
   .name        = "clam",
   .usage       = "show clam",
-  .description = "List all CLAM subscriptions",
+  .description = "List log subscriptions",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

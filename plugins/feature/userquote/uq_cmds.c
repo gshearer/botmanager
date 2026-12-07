@@ -340,10 +340,25 @@ static const cmd_decl_t quote_decl = {
   .module      = "userquote",
   .name        = "quote",
   .usage       = "quote [-v] [-i <id>] [sayer]",
-  .description = "Recall a saved quote (least-recently-seen first).",
-  .help_long   = "With no argument, cycles the quote book for this namespace. "
-                 "Give a name to recall that person's quotes, -i <id> for a "
-                 "specific one, or -v for the full provenance card.",
+  .description = "Recall a saved quote (least-recently-seen first)",
+  .help_long   = "Show a quote from this namespace's quote book. Each recall\n"
+                 "picks the quote shown least recently, so repeating it cycles\n"
+                 "through the book.\n"
+                 "\n"
+                 "  quote               the next quote from the whole book\n"
+                 "  quote <sayer>       the next quote saved under that name\n"
+                 "                      (exact name, any case)\n"
+                 "  quote -i <id>       that one quote, by its number\n"
+                 "  quote -v ...        also say who saved it, when, and when\n"
+                 "                      it was last shown\n"
+                 "  quote add ...       save a quote (see help quote add)\n"
+                 "  quote del <id>      delete one\n"
+                 "  \" ...               short form of quote\n"
+                 "\n"
+                 "Examples:\n"
+                 "  quote\n"
+                 "  quote hawken\n"
+                 "  quote -v -i 1234",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -356,13 +371,22 @@ static const cmd_decl_t quote_add_decl = {
   .module      = "userquote",
   .name        = "add",
   .usage       = "quote add [<sayer> <text>]",
-  .description = "Save a quote. With no arguments, quotes the last thing said "
-                 "in the channel.",
+  .description = "Save a quote, or the last thing said in the channel",
   .help_long   =
-      "`quote add <sayer> <text>` saves an explicit quote under the "
-      "search key <sayer>. `quote add` on its own captures the most "
-      "recent line in the channel and attributes it to whoever said "
-      "it (resolved to their username when known).",
+      "Save a quote to this namespace's quote book.\n"
+      "\n"
+      "  quote add <sayer> <text>   save the text under the name <sayer>,\n"
+      "                             which is what quote <sayer> looks up\n"
+      "  quote add                  save the last line said in this channel,\n"
+      "                             under whoever said it\n"
+      "\n"
+      "The bare form works only in a channel the bot has heard someone\n"
+      "speak in. You must be identified. The reply gives the new quote's\n"
+      "number. Very long quotes are cut short.\n"
+      "\n"
+      "Examples:\n"
+      "  quote add hawken I never said that\n"
+      "  quote add",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -374,7 +398,13 @@ static const cmd_decl_t quote_del_decl = {
   .module      = "userquote",
   .name        = "del",
   .usage       = "quote del <id>",
-  .description = "Delete a quote by id (registered users, level >= 100).",
+  .description = "Delete a quote by id",
+  .help_long   = "Delete one quote from this namespace's book by its number\n"
+                 "(quote -v shows it). Needs an identified user at level 100\n"
+                 "or higher.\n"
+                 "\n"
+                 "Example:\n"
+                 "  quote del 1234",
   .group       = USERNS_GROUP_USER,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

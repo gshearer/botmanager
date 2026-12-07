@@ -1212,10 +1212,12 @@ static const cmd_nl_t show_bot_nl = {
 static const cmd_decl_t bot_decl = {
   .module      = "bot",
   .name        = "bot",
-  .usage       = "bot <subcommand> ...",
+  .usage       = "bot <subcommand> ... | bot <name> <verb> [args...]",
   .description = "Manage bot instances",
-  .help_long   = "Manages bot instances.\n"
-                 "Subcommands: add del start stop addmethod delmethod",
+  .help_long   =
+      "Creates, starts, stops and removes bots, and runs the verbs a\n"
+      "bot's plugins offer: bot <name> <verb> [args...]. help bot lists\n"
+      "those verbs; help bot <name> lists the ones that bot can reach.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1228,12 +1230,15 @@ static const cmd_decl_t bot_add_decl = {
   .name        = "add",
   .usage       = "bot add <name> [<kind>]",
   .description = "Create a bot instance",
-  .help_long   = "Creates a new bot instance. Give it methods with\n"
-                 "/bot addmethod, then start it.\n"
-                 "<kind> names the bot plugin that gives the bot a mind and\n"
-                 "defaults to the only one loaded (chat); name it explicitly\n"
-                 "only when more than one exists.\n"
-                 "Example: bot add mybot",
+  .help_long   =
+      "Creates a new, stopped bot and saves it so it survives a restart.\n"
+      "Give it a method with bot addmethod, then bot start it.\n"
+      "<kind> names the bot plugin that gives the bot its mind. It\n"
+      "defaults to the loaded one (chat); name it only when more than\n"
+      "one bot plugin is loaded.\n"
+      "\n"
+      "Example:\n"
+      "  bot add mybot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1249,8 +1254,13 @@ static const cmd_decl_t bot_del_decl = {
   .name        = "del",
   .usage       = "bot del <name>",
   .description = "Destroy a bot instance",
-  .help_long   = "Stops (if running) and destroys the named bot.\n"
-                 "Removes the bot's KV namespace and database records.",
+  .help_long   =
+      "Stops the named bot if it is running and destroys it: every\n"
+      "bot.<name>.* setting is deleted, and so is its saved record and\n"
+      "method list, so it does not come back on restart.\n"
+      "\n"
+      "Example:\n"
+      "  bot del mybot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1266,9 +1276,15 @@ static const cmd_decl_t bot_start_decl = {
   .name        = "start",
   .usage       = "bot start <name>",
   .description = "Start a bot",
-  .help_long   = "Starts the named bot. Creates method instances and\n"
-                 "initiates connections. The bot must have at least one\n"
-                 "method added.",
+  .help_long   =
+      "Starts a stopped bot: brings up each method added with\n"
+      "bot addmethod and connects it. Fails if the bot is already\n"
+      "running or one of its methods is not a loaded plugin.\n"
+      "Whether a bot starts by itself at launch is the setting\n"
+      "bot.<name>.autostart.\n"
+      "\n"
+      "Example:\n"
+      "  bot start mybot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1284,8 +1300,13 @@ static const cmd_decl_t bot_stop_decl = {
   .name        = "stop",
   .usage       = "bot stop <name>",
   .description = "Stop a bot",
-  .help_long   = "Stops the named bot. Disconnects method instances,\n"
-                 "and drains in-flight work.",
+  .help_long   =
+      "Stops a running bot: its methods disconnect and its in-flight\n"
+      "work is drained. The bot and its settings are kept; bot start\n"
+      "brings it back.\n"
+      "\n"
+      "Example:\n"
+      "  bot stop mybot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1301,10 +1322,13 @@ static const cmd_decl_t bot_addmethod_decl = {
   .name        = "addmethod",
   .usage       = "bot addmethod <name> <method>",
   .description = "Add a method to a bot",
-  .help_long   = "Adds a method plugin to a bot. The bot must be in CREATED\n"
-                 "state (not running). Configure method settings via set\n"
-                 "before starting.\n"
-                 "Example: bot addmethod mybot irc",
+  .help_long   =
+      "Adds a method (how the bot talks: irc, for example) to a bot\n"
+      "and saves it. The bot must be stopped. Configure the method\n"
+      "with set bot before starting the bot.\n"
+      "\n"
+      "Example:\n"
+      "  bot addmethod mybot irc",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1321,8 +1345,12 @@ static const cmd_decl_t bot_delmethod_decl = {
   .name        = "delmethod",
   .usage       = "bot delmethod <name> <method>",
   .description = "Remove a method from a bot",
-  .help_long   = "Removes a method from a bot. The bot must be in CREATED\n"
-                 "state (not running).",
+  .help_long   =
+      "Removes a method from a bot and from its saved record. The bot\n"
+      "must be stopped.\n"
+      "\n"
+      "Example:\n"
+      "  bot delmethod mybot irc",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1340,8 +1368,9 @@ static const cmd_decl_t show_bots_decl = {
   .usage       = "show bots",
   .description = "List all bot instances",
   .help_long   =
-      "Shows a colorized table of all bot instances with their bound\n"
-      "method kinds, state, command count, and namespace.",
+      "Shows a table of every bot with its methods, state (RUNNING\n"
+      "or CREATED, which means stopped), commands run, and user\n"
+      "namespace.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1354,13 +1383,17 @@ static const cmd_decl_t show_bot_decl = {
   .module      = "bot",
   .name        = "bot",
   .usage       = "show bot <name> [<verb> [args...]]",
-  .description = "Show bot details or a verb the bot's methods offer",
+  .description = "Show a bot's summary or one of its views",
   .help_long   =
-      "With just <name>, renders identity: state, autostart, methods,\n"
-      "identities. With a trailing verb, dispatches to the first child of\n"
-      "show/bot whose name matches and whose kind_filter is either empty\n"
-      "or names a method this bot has bound (every bot: personas,\n"
-      "memories, stats, candidates, knowledge, interests, model).",
+      "With just <name>, shows a summary of the bot (a chat bot answers\n"
+      "with its own: persona, model, commands). With a verb, runs\n"
+      "that read-only view for the bot; a verb only answers on a bot\n"
+      "with the method it needs. help show bot lists every verb, and\n"
+      "help show bot <name> lists the ones that bot can reach.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot botman\n"
+      "  show bot botman model",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1378,10 +1411,13 @@ static const cmd_decl_t say_decl = {
   .usage       = "say <bot> <target> <message>",
   .description = "Make a bot emit a line to a channel or nick",
   .help_long   =
-      "Sends <message> through the named running bot's first bound\n"
-      "method to <target> (an IRC #channel the bot has joined, or a\n"
-      "nick for a DM). Used for out-of-band announcements.\n"
-      "Example: say botman #cabal cp1 [mako] scored avg $/mo=812",
+      "Sends <message> through the named bot's first method to\n"
+      "<target>: on IRC, a #channel the bot has joined or a nick for a\n"
+      "private message. The bot must be running. The rest of the line\n"
+      "is the message.\n"
+      "\n"
+      "Example:\n"
+      "  say botman #botman back in five minutes",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1397,14 +1433,16 @@ static const cmd_decl_t quit_decl = {
   .usage       = "quit [reason]",
   .description = "Graceful shutdown",
   .help_long   =
-      "Initiates a graceful shutdown of BotManager. All in-flight\n"
-      "work is drained, plugins are unloaded in reverse dependency\n"
-      "order, and resources are released cleanly.\n"
+      "Shuts down the whole botmanager daemon, and with it every bot\n"
+      "it runs, not just this one. In-flight work is drained and\n"
+      "plugins are unloaded in reverse dependency order. Owner only.\n"
       "\n"
       "[reason] is the rest of the line and is passed to every method\n"
-      "as the bot goes down: on IRC it becomes the QUIT message the\n"
+      "as the bots go down: on IRC it becomes the QUIT message the\n"
       "channel sees, in place of the default \"shutting down\".\n"
-      "Example: quit rebuilding the kraken feed, back in two minutes",
+      "\n"
+      "Example:\n"
+      "  quit rebuilding the kraken feed, back in two minutes",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,

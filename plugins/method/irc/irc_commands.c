@@ -796,14 +796,11 @@ static const cmd_decl_t irc_decl = {
   .module      = "irc",
   .name        = "irc",
   .usage       = "irc <subcommand> ...",
-  .description = "IRC plugin commands",
-  .help_long   = "Manage IRC networks, servers, and channels.\n"
-                 "  /irc network ...  — manage networks\n"
-                 "  /irc server  ...  — manage servers\n"
-                 "  /irc channel ...  — manage channels\n"
-                 "  /irc join ...     — join a channel\n"
-                 "  /irc part ...     — leave a channel\n"
-                 "  /irc schema  ...  — show entity schemas",
+  .description = "Manage IRC networks, servers and channels",
+  .help_long   =
+      "Configure where the bots connect and which channels they sit in.\n"
+      "Networks and servers are shared by every bot; channels belong to one\n"
+      "bot. show irc reads the same settings back.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -817,10 +814,10 @@ static const cmd_decl_t irc_network_decl = {
   .usage       = "irc network <list|del> [name]",
   .description = "Manage IRC networks",
   .help_long   =
-      "Manage the IRC network registry. Networks are named groups\n"
-      "that organize IRC servers.\n"
-      "  /irc network list        — list all networks\n"
-      "  /irc network del <name>  — delete a network and its servers",
+      "A network is a name grouping the servers a bot may connect to. There\n"
+      "is no network add: irc server add creates the network with its first\n"
+      "server, and it lasts as long as it has one. With no subcommand this\n"
+      "lists the networks.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -849,6 +846,12 @@ static const cmd_decl_t network_del_decl = {
   .name        = "del",
   .usage       = "irc network del <name>",
   .description = "Delete a network and its servers",
+  .help_long   =
+      "Delete <name> and every server in it. Bots already connected stay\n"
+      "connected.\n"
+      "\n"
+      "Example:\n"
+      "  irc network del oldnet",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -865,10 +868,8 @@ static const cmd_decl_t irc_server_decl = {
   .name        = "server",
   .usage       = "irc server <add|del|list> ...",
   .description = "Manage IRC servers",
-  .help_long   = "Manage IRC servers within networks.\n"
-                 "  /irc server add <net> <host> [port]  — add a server\n"
-                 "  /irc server del <net> <host>         — remove a server\n"
-                 "  /irc server list [net]               — list servers",
+  .help_long   =
+      "The servers within each network. With no subcommand this lists them.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -883,6 +884,14 @@ static const cmd_decl_t server_add_decl = {
   .name        = "add",
   .usage       = "irc server add <network> <host> [port]",
   .description = "Add a server to a network",
+  .help_long   =
+      "Add <host> to <network>, creating the network if it is new. [port]\n"
+      "defaults to 6667. A new server starts at priority 100 with TLS off\n"
+      "and certificate checking on; change those with set kv on the keys\n"
+      "the reply prints (irc schema server lists them all).\n"
+      "\n"
+      "Example:\n"
+      "  irc server add libera irc.libera.chat 6697",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -899,6 +908,12 @@ static const cmd_decl_t server_del_decl = {
   .name        = "del",
   .usage       = "irc server del <network> <host>",
   .description = "Remove a server from a network",
+  .help_long   =
+      "Remove <host> from <network>. Removing a network's last server\n"
+      "removes the network too.\n"
+      "\n"
+      "Example:\n"
+      "  irc server del libera irc.libera.chat",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -915,6 +930,12 @@ static const cmd_decl_t server_list_decl = {
   .name        = "list",
   .usage       = "irc server list [network]",
   .description = "List servers",
+  .help_long   =
+      "Each server's address, port, priority and TLS settings, for every\n"
+      "network or only [network].\n"
+      "\n"
+      "Example:\n"
+      "  irc server list libera",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -932,10 +953,8 @@ static const cmd_decl_t irc_channel_decl = {
   .usage       = "irc channel <add|del|list> ...",
   .description = "Manage IRC channels for a bot",
   .help_long   =
-      "Manage IRC channel configuration for bot instances.\n"
-      "  /irc channel add <bot> <#channel> [key]  — add a channel\n"
-      "  /irc channel del <bot> <#channel>        — remove a channel\n"
-      "  /irc channel list <bot>                  — list channels",
+      "The channels each bot joins whenever it connects. The leading # is\n"
+      "optional everywhere.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -950,6 +969,13 @@ static const cmd_decl_t channel_add_decl = {
   .name        = "add",
   .usage       = "irc channel add <bot> <#channel> [key]",
   .description = "Add a channel to a bot",
+  .help_long   =
+      "Save <#channel> to <bot>'s list with autojoin on, so it is joined\n"
+      "on every connect; [key] is the channel password, if it has one. It\n"
+      "does not join now: follow with irc join for that.\n"
+      "\n"
+      "Example:\n"
+      "  irc channel add botman #botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -966,6 +992,12 @@ static const cmd_decl_t channel_del_decl = {
   .name        = "del",
   .usage       = "irc channel del <bot> <#channel>",
   .description = "Remove a channel from a bot",
+  .help_long   =
+      "Delete <#channel> and all of its settings from <bot>'s list, and\n"
+      "leave it now if the bot is connected.\n"
+      "\n"
+      "Example:\n"
+      "  irc channel del botman #oldroom",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -982,6 +1014,12 @@ static const cmd_decl_t channel_list_decl = {
   .name        = "list",
   .usage       = "irc channel list <bot>",
   .description = "List channels for a bot",
+  .help_long   =
+      "Each saved channel of <bot> with its autojoin, key and announce\n"
+      "settings, and its channel-admin settings where those are on.\n"
+      "\n"
+      "Example:\n"
+      "  irc channel list botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -999,9 +1037,12 @@ static const cmd_decl_t irc_join_decl = {
   .usage       = "irc join <bot> <#channel>",
   .description = "Instruct a bot to join a channel",
   .help_long   =
-      "Sends a JOIN command for the specified channel on the bot's\n"
-      "IRC connection. If a channel key is configured, it is sent\n"
-      "automatically. The bot must be connected to IRC.",
+      "Make <bot> join <#channel> now, sending the saved channel key if\n"
+      "there is one. The bot must be connected. Nothing is saved: use irc\n"
+      "channel add to have it rejoin after a reconnect.\n"
+      "\n"
+      "Example:\n"
+      "  irc join botman #botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -1018,8 +1059,12 @@ static const cmd_decl_t irc_part_decl = {
   .usage       = "irc part <bot> <#channel>",
   .description = "Instruct a bot to leave a channel",
   .help_long   =
-      "Sends a PART command for the specified channel on the bot's\n"
-      "IRC connection. The bot must be connected to IRC.",
+      "Make <bot> leave <#channel> now. The bot must be connected. The\n"
+      "saved channel list is untouched, so a saved channel is joined again\n"
+      "on the next connect: use irc channel del to drop it for good.\n"
+      "\n"
+      "Example:\n"
+      "  irc part botman #botman",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
@@ -1035,10 +1080,14 @@ static const cmd_decl_t irc_irc_schema_decl = {
   .name        = "irc-schema",
   .usage       = "irc schema [group]",
   .description = "Show IRC entity schemas",
-  .help_long   = "Display configurable properties for IRC entities.\n"
-                 "  /irc schema          — list available schema groups\n"
-                 "  /irc schema channel  — show channel properties\n"
-                 "  /irc schema server   — show server properties",
+  .help_long   =
+      "List the settings a channel or a server carries, with each one's\n"
+      "type and default. With no [group] it lists the groups: channel and\n"
+      "server.\n"
+      "\n"
+      "Examples:\n"
+      "  irc schema\n"
+      "  irc schema channel",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1054,9 +1103,8 @@ static const cmd_decl_t show_show_irc_decl = {
   .usage       = "show irc <subcommand> ...",
   .description = "IRC network and server information",
   .help_long   =
-      "Display IRC network and server configuration.\n"
-      "  /show irc networks  — list defined networks\n"
-      "  /show irc servers   — list servers (optionally by network)",
+      "Read back the IRC networks and servers set up with irc network and\n"
+      "irc server.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1071,8 +1119,8 @@ static const cmd_decl_t show_irc_networks_decl = {
   .name        = "networks",
   .usage       = "show irc networks",
   .description = "List IRC networks",
-  .help_long   = "Lists all defined IRC networks and the number of servers\n"
-                 "configured for each.",
+  .help_long   =
+      "Every IRC network and how many servers it has.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1087,9 +1135,12 @@ static const cmd_decl_t show_irc_servers_decl = {
   .name        = "servers",
   .usage       = "show irc servers [network]",
   .description = "List IRC servers",
-  .help_long   = "Lists IRC servers with address, port, priority, and TLS\n"
-                 "settings. If a network name is given, only servers for\n"
-                 "that network are shown.",
+  .help_long   =
+      "Each server's address, port, priority and TLS settings, for every\n"
+      "network or only [network].\n"
+      "\n"
+      "Example:\n"
+      "  show irc servers libera",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

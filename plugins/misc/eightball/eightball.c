@@ -68,11 +68,14 @@ static const cmd_decl_t eightball_decl = {
   .name        = "8ball",
   .usage       = "8ball <question>",
   .description = "Ask the Magic 8-Ball a question",
-  .help_long   = "Shake the Magic 8-Ball and receive its wisdom.\n"
+  .help_long   = "Shake the Magic 8-Ball and receive its wisdom: one of\n"
+                 "twenty classic answers, picked at random.\n"
                  "You must ask a question for the ball to answer.\n"
+                 "Short form: 8\n"
                  "\n"
-                 "Example:\n"
-                 "  !8ball Will it rain today?",
+                 "Examples:\n"
+                 "  8ball Will it rain today?\n"
+                 "  8 Should I order pizza tonight?",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

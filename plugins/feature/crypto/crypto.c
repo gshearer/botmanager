@@ -1731,20 +1731,33 @@ static const cmd_decl_t crypto_decl = {
   .module      = CRYPTO_CTX,
   .name        = "crypto",
   .usage       =
-      "crypto [options] [@list|symbol|rank|range…] | crypto --verbose <symbol>"
-      " | crypto --mcap"
-      " | crypto --add|--del <list> <symbols…>",
-  .description = "Show cryptocurrency market data from CoinMarketCap",
+      "crypto [options] [@list | symbol | rank | rank-rank ...]",
+  .description = "Crypto prices and market data from CoinMarketCap",
   .help_long   =
-      "Quote coins by symbol, rank or range, or a saved list with @name. "
-      "--verbose (-v) gives one coin the full card: price history, "
-      "supply, tags, the chains it is deployed on and its links. "
-      "--mcap reports the whole market: capitalisation, volume, "
-      "dominance, sectors and breadth. "
-      "--add creates or appends to a list and --del removes symbols (a "
-      "list disappears when its last symbol does); `show crypto list` "
-      "reads them. Lists are private to your namespace and holding or "
-      "changing one requires a known user.",
+      "Prices from CoinMarketCap. With nothing after it: the top coins by\n"
+      "market-cap rank.\n"
+      "\n"
+      "  crypto btc eth            coins by symbol (spaces or commas)\n"
+      "  crypto 5                  the coin at rank 5\n"
+      "  crypto 1-20               a range of ranks\n"
+      "  crypto @bags              a saved list\n"
+      "  crypto -v btc             one coin's full card: price history,\n"
+      "                            supply, tags, chains, links (--verbose)\n"
+      "  crypto --mcap             the whole market: capitalisation, volume,\n"
+      "                            dominance, sectors, breadth (-m, --global)\n"
+      "  crypto -s24h ...          sort by rank, symbol, price, cap, 1h, 24h,\n"
+      "                            7d or vol; -s-24h reverses (--sort=24h)\n"
+      "  crypto --add bags btc eth create a list or add to it (-a)\n"
+      "  crypto --del bags eth     remove symbols (-d); emptied lists go\n"
+      "\n"
+      "Up to 32 coins per request. A list holds up to 40 symbols and is\n"
+      "private to you; making or changing one needs you to be identified.\n"
+      "Your lists: show crypto list.\n"
+      "\n"
+      "Examples:\n"
+      "  crypto btc eth sol\n"
+      "  crypto --mcap\n"
+      "  crypto --add bags btc eth sol",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1757,8 +1770,13 @@ static const cmd_decl_t show_crypto_decl = {
   .module      = CRYPTO_CTX,
   .name        = "crypto",
   .usage       = "show crypto <subcommand> ...",
-  .description = "Read-only views of the crypto command's state.",
-  .help_long   = "Subcommands: list.",
+  .description = "Read-only views of your saved crypto lists",
+  .help_long   =
+      "  show crypto list [<list>]   your crypto lists, or one list's"
+      " symbols\n"
+      "\n"
+      "Example:\n"
+      "  show crypto list",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1770,11 +1788,16 @@ static const cmd_decl_t show_crypto_decl = {
 static const cmd_decl_t show_crypto_list_decl = {
   .module      = CRYPTO_CTX,
   .name        = "list",
-  .usage       = "show crypto list [list]",
-  .description = "Your saved crypto lists, or the symbols in one.",
-  .help_long   = "Bare: every list in this namespace with its symbol count. "
-                 "With a name (the '@' is optional): that list's symbols, "
-                 "without quoting them — `!crypto @name` prices a list.",
+  .usage       = "show crypto list [<list>]",
+  .description = "Your saved crypto lists, or the symbols in one",
+  .help_long   =
+      "With no name: every crypto list you have, with its symbol count.\n"
+      "With a name (the @ is optional): the symbols in that list, without\n"
+      "fetching prices; crypto @<list> prices them.\n"
+      "\n"
+      "Examples:\n"
+      "  show crypto list\n"
+      "  show crypto list bags",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

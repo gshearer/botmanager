@@ -382,8 +382,12 @@ static const cmd_decl_t exchange_decl = {
   .module      = "exchange",
   .name        = "exchange",
   .usage       = "exchange <subcommand>",
-  .description = "Exchange abstraction operator verbs.",
-  .help_long   = "Root for /exchange ... operator verbs. Today: `tickers`.",
+  .description = "Exchange diagnostics",
+  .help_long   =
+      "  exchange tickers <exchange>   every pair's 24-hour ticker\n"
+      "\n"
+      "Example:\n"
+      "  exchange tickers kraken",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -395,11 +399,17 @@ static const cmd_decl_t exchange_tickers_decl = {
   .module      = "exchange",
   .name        = "tickers",
   .usage       = "exchange tickers <exchange>",
-  .description = "Bulk-ticker snapshot from one exchange.",
-  .help_long   = "Calls the named exchange's bulk all-pairs ticker endpoint"
-                 " and prints the snapshot table (first 50 rows, with a"
-                 " '... N more' trailer when truncated). Public market data;"
-                 " no auth gate. NaN / UINT64_MAX sentinels print as '-'.",
+  .description = "Print every pair's 24-hour ticker from one exchange",
+  .help_long   =
+      "Fetches the exchange's all-pairs ticker list (public market data, no\n"
+      "API keys needed) and prints the first 50 rows: pair, price, 24-hour\n"
+      "change, base and quote volume, high, low, volume-weighted average\n"
+      "price, trade count and trading status. A last line counts the rows\n"
+      "not shown; a dash means the exchange gave no value. Waits up to 60\n"
+      "seconds for the exchange.\n"
+      "\n"
+      "Example:\n"
+      "  exchange tickers coinbase",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

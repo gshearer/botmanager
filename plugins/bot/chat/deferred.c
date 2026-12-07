@@ -2143,12 +2143,14 @@ static const cmd_decl_t remind_decl = {
       "A clock time is the bot's own local time unless you name a zone\n"
       "right after it - 3pm EST, 9am PT, 15:00 UTC, 8am America/Chicago\n"
       "- and a named zone keeps its own daylight rules. The reply says\n"
-      "when that is on the bot's clock. A repeat lasts until 'in cancel\n"
-      "<id>' and holds one of your behavior.soul.deferred.max_pending\n"
-      "slots while it does.\n"
+      "when that is on the bot's clock. An interval repeat may be no\n"
+      "closer than 5 minutes and no wider than 30 days, and any repeat\n"
+      "lasts until 'in cancel <id>'. You may have\n"
+      "behavior.soul.deferred.max_pending (default 10) reminders and\n"
+      "'in' commands pending with a bot, repeats included.\n"
       "\n"
       "Set in a channel it is delivered there; set in a DM it comes\n"
-      "back as a DM. Sugar over the same deferred spine /in uses, so\n"
+      "back as a DM. Reminders and 'in' commands share one queue, so\n"
       "'in list' and 'in cancel' see reminders too. Survives restarts\n"
       "and reloads.\n"
       "\n"
@@ -2156,13 +2158,17 @@ static const cmd_decl_t remind_decl = {
       "you ask (behavior.soul.deferred.back_quiet_secs, default 30\n"
       "min), then delivers on the next thing you say.\n"
       "\n"
-      "Name someone first to remind them instead of you -\n"
-      "'remind jaerchom every thursday at 5pm the liquor store' - and\n"
-      "it is said to them, in the channel you asked in, as coming from\n"
-      "you. Only in a channel, never a DM. 'back' then waits for them.\n"
-      "Write @nick for a name that is also a time word (@back). An\n"
-      "interval repeat for someone else is held to\n"
-      "behavior.soul.deferred.target_repeat_min_secs (default 4h).",
+      "Name someone first to remind them instead of you, and it is said\n"
+      "to them, in the channel you asked in, as coming from you. Only in\n"
+      "a channel, never a DM. 'back' then waits for them. Write @nick\n"
+      "for a name that is also a time word (@back). An interval repeat\n"
+      "for someone else is held to\n"
+      "behavior.soul.deferred.target_repeat_min_secs (default 4h).\n"
+      "\n"
+      "Examples:\n"
+      "  remind 20m flip the steaks\n"
+      "  remind every monday at 3pm EST water the plants\n"
+      "  remind jaerchom every thursday at 5pm the liquor store",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2178,24 +2184,29 @@ static const cmd_decl_t in_decl = {
   .usage       = "in <when> <command> [args]",
   .description = "Run a command later, as you, and report back in voice",
   .help_long   =
-      "Schedules any conversational command to run after a delay, in\n"
-      "your name: 'in 20m weather 45069'. When it fires the bot runs\n"
-      "the command as you — your permissions are re-checked at that\n"
-      "moment, and a refusal is spoken, never silent — captures the\n"
-      "output and tells you the outcome in its own voice, in the\n"
-      "channel or DM you asked from.\n"
+      "Schedules a command to run later, in your name: 'in 20m weather\n"
+      "45069'. When it fires the bot runs the command as you — your\n"
+      "permissions are re-checked at that moment, and a refusal is\n"
+      "spoken, never silent — captures the output and tells you the\n"
+      "outcome in its own voice, in the channel or DM you asked from.\n"
       "\n"
-      "Only commands the bot can reach conversationally qualify, and\n"
-      "only top-level ones. <when> takes every form /remind does -\n"
-      "'help -v remind' lists them - so 'in every weekday at 8am\n"
-      "weather 45069' is a morning forecast until you cancel it. A\n"
-      "repeat you are no longer allowed to run is stopped, and you are\n"
-      "told. 'in list' shows what you have pending; 'in cancel <id>'\n"
-      "drops one.\n"
+      "Only commands the bot can reach conversationally qualify, named\n"
+      "by their first word, and never 'in' or 'remind' themselves. The\n"
+      "command's arguments are checked when it runs, not now. <when>\n"
+      "takes every form 'remind' does, with the same limits - 'help -v\n"
+      "remind' lists them - so 'in every weekday at 8am weather 45069'\n"
+      "is a morning forecast until you cancel it. A repeat you are no\n"
+      "longer allowed to run is stopped, and you are told. 'in list'\n"
+      "shows what you have pending; 'in cancel <id>' drops one.\n"
       "\n"
       "'in back weather 45069' runs it when you are next around rather\n"
-      "than at a set time, after the same quiet period /remind waits\n"
-      "out (behavior.soul.deferred.back_quiet_secs, default 30 min).",
+      "than at a set time, after the same quiet period 'remind' waits\n"
+      "out (behavior.soul.deferred.back_quiet_secs, default 30 min).\n"
+      "\n"
+      "Examples:\n"
+      "  in 20m weather 45069\n"
+      "  in tomorrow at 7am weather 45069\n"
+      "  in back weather 45069",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2210,8 +2221,10 @@ static const cmd_decl_t in_list_decl = {
   .name        = "list",
   .usage       = "in list",
   .description = "List your pending deferred work",
-  .help_long   = "Everything you have waiting — reminders and scheduled\n"
-                 "commands alike — with the id 'in cancel' takes.",
+  .help_long   = "What you have waiting with this bot — reminders and\n"
+                 "scheduled commands alike, the soonest 20 — with when\n"
+                 "each is due, where it will land, and the id 'in cancel'\n"
+                 "takes.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2225,8 +2238,13 @@ static const cmd_decl_t in_cancel_decl = {
   .usage       = "in cancel <id>",
   .description = "Cancel one pending deferred item by id",
   .help_long   =
-      "Drops a pending item. Yours to cancel means the request came\n"
-      "from you; an admin may cancel any row in the namespace.",
+      "Drops a pending reminder or scheduled command, repeats\n"
+      "included. Yours to cancel means the request came from you; an\n"
+      "admin may cancel anyone's that this bot holds. 'in list' shows\n"
+      "the ids.\n"
+      "\n"
+      "Example:\n"
+      "  in cancel 42",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2242,9 +2260,14 @@ static const cmd_decl_t show_deferred_decl = {
   .usage       = "show deferred [<nick>]",
   .description = "Pending deferred work in the working namespace",
   .help_long   =
-      "Namespace-wide view of everything waiting to fire: id, who\n"
-      "asked, source, kind, how long until it is due and the venue it\n"
-      "will land in. With a nick, only that person's rows.",
+      "Namespace-wide view of what is waiting to fire, across every\n"
+      "bot, the soonest 20: id, who asked, source, kind, how long until\n"
+      "it is due and the venue it will land in. With a nick, only that\n"
+      "person's rows.\n"
+      "\n"
+      "Examples:\n"
+      "  show deferred\n"
+      "  show deferred alice",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

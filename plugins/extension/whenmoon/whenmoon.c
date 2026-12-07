@@ -358,8 +358,24 @@ static const cmd_decl_t whenmoon_decl = {
   .module      = "whenmoon",
   .name        = "whenmoon",
   .usage       = "whenmoon <subcommand> ...",
-  .description = "Whenmoon market + downloader + strategy controls.",
-  .help_long   = "Subcommands: market, download, strategy.",
+  .description = "Crypto trading: markets, orders, history, backtests",
+  .help_long   =
+      "Operator controls for the whenmoon trading engine (short form: wm).\n"
+      "A market in real mode trades the exchange account with real money.\n"
+      "\n"
+      "  market     start, stop, arm (mode), force-trade or cash-sync a market\n"
+      "  order      place or cancel an order directly at an exchange\n"
+      "  download   fetch historical 1m candles into the database\n"
+      "  strategy   attach, detach or reload a trading strategy\n"
+      "  backtest   compile candle snapshots and replay strategies on them\n"
+      "  mw         marketwatch: poll exchanges for big price movers\n"
+      "  manual     emergency halt: every market to manual mode\n"
+      "\n"
+      "Read-only views live under show whenmoon.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market start coinbase-btc-usd\n"
+      "  whenmoon manual",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -372,12 +388,21 @@ static const cmd_decl_t whenmoon_manual_decl = {
   .module      = "whenmoon",
   .name        = "manual",
   .usage       = "whenmoon manual",
-  .description = "Operator halt: flip every market into MANUAL mode regardless"
-                 " of position state. Strategies keep emitting advice but no"
-                 " synthetic or real fills are produced. Synthetic backtest"
-                 " markets are not touched. Recovery: per-market"
-                 " `/whenmoon market mode <id> <paper|real>` (still requires"
-                 " flat position) or `/whenmoon market force` to unwind.",
+  .description = "Emergency halt: every market to manual mode",
+  .help_long   =
+      "Switches every running market to manual mode, even one holding a\n"
+      "position, and saves the change. Strategies keep receiving prices and\n"
+      "logging advice, but no paper or real trade is made. Open positions\n"
+      "are left as they are (nothing is sold), and orders already resting\n"
+      "at an exchange are NOT cancelled: use whenmoon order cancel for\n"
+      "those. Backtests are not affected.\n"
+      "\n"
+      "To resume a market: whenmoon market mode <market> paper|real, which\n"
+      "is refused while the market holds a position; close it first with\n"
+      "whenmoon market force.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon manual",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -390,9 +415,23 @@ static const cmd_decl_t show_whenmoon_decl = {
   .module      = "whenmoon",
   .name        = "whenmoon",
   .usage       = "show whenmoon <subcommand> ...",
-  .description = "Whenmoon read-only state.",
-  .help_long   = "Subcommands: markets, balances, indicators, download,"
-                 " strategy.",
+  .description = "Read-only views of the whenmoon trading engine",
+  .help_long   =
+      "Short form: wm.\n"
+      "\n"
+      "  markets      running markets with live price and moves per grain\n"
+      "  market       trading sessions, or one market's detail card\n"
+      "  balances     exchange account balances\n"
+      "  orders       open orders at each exchange\n"
+      "  exchange     registered exchanges, auth state and rate limits\n"
+      "  indicators   latest indicator values for a market and grain\n"
+      "  strategy     loaded strategies and their parameters\n"
+      "  download     history download jobs and stored candles\n"
+      "  mw           marketwatch state and top movers\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon markets\n"
+      "  show whenmoon market coinbase-btc-usd",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -429,15 +468,23 @@ static const cmd_decl_t show_whenmoon_balances_decl = {
   .module      = "whenmoon",
   .name        = "balances",
   .usage       = "show whenmoon balances [exchange] [fresh]",
-  .description =
-      "Account-balance snapshot. Cache-first: reads the per-exchange"
-      " cache instantly with a vintage line (the scheduled poll keeps"
-      " real-mode exchanges warm; real fills fast-forward it). No arg ="
-      " every registered exchange; <exchange> = just that one. Add"
-      " `fresh` to force a blocking live refresh. A cache miss (e.g. a"
-      " paper-only deploy) also falls back to one blocking fetch."
-      " Doubles as a key check (per-currency balance/hold/available, or"
-      " the auth error).",
+  .description = "Exchange account balances, cached or fetched fresh",
+  .help_long   =
+      "Shows balance, hold and available for each currency held at an\n"
+      "exchange (all-zero rows are hidden). With no exchange named, every\n"
+      "registered exchange is shown. The answer comes from a cache that\n"
+      "is refreshed on a schedule while a real-mode market runs, and\n"
+      "after every real fill; the reply says how old it is. Add fresh\n"
+      "(or sync) to fetch live instead, which waits on the exchange. A\n"
+      "cache miss fetches live too.\n"
+      "\n"
+      "Doubles as a credentials check: an exchange with no API keys says\n"
+      "so, and a rejected key shows the exchange's error. A live fetch\n"
+      "also re-syncs the real-mode cash of flat markets on that exchange.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon balances\n"
+      "  show whenmoon balances coinbase fresh",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

@@ -485,8 +485,8 @@ cmd_show_dossiers_candidates(const cmd_ctx_t *ctx)
 static const cmd_decl_t show_dossiers_decl = {
   .module      = "dossier",
   .name        = "dossiers",
-  .usage       = "show dossiers [<subcommand>]",
-  .description = "Dossier listings and candidates",
+  .usage       = "show dossiers <subcommand>",
+  .description = "Find which dossiers belong to a user",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -501,10 +501,14 @@ static const cmd_decl_t show_dossiers_candidates_decl = {
   .usage       = "show dossiers candidates <bot> <user>",
   .description = "MFA-match dossier candidates for a user",
   .help_long   =
-      "Reconstructs each dossier's MFA string from its signatures\n"
-      "and checks against the user's registered MFA patterns. Only\n"
-      "IRC-method dossiers participate today; other methods are\n"
-      "skipped. The <bot> argument drives userns lookup.",
+      "Lists the dossiers in <bot>'s namespace that were seen under a\n"
+      "nick!user@host matching one of <user>'s registered host\n"
+      "patterns — the ones 'dossier merge' could fold into that user.\n"
+      "Only IRC sightings are checked, and a user with no patterns\n"
+      "has nothing to match.\n"
+      "\n"
+      "Example:\n"
+      "  show dossiers candidates mybot alice",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -531,10 +535,16 @@ static const cmd_decl_t show_dossier_decl = {
   .usage       = "show dossier [<id>]",
   .description = "List dossiers in the working namespace, or detail one by id",
   .help_long   =
-      "Without <id>, renders a colorized table of every dossier in\n"
-      "the cd'd userns. With <id>, displays that dossier's identity,\n"
-      "signatures, and facts. The dossier must belong to the cd'd\n"
-      "namespace. Use the 'stats' subcommand for process-wide counters.",
+      "Without <id>, a table of the dossiers in your working namespace\n"
+      "(the one you cd'd into, else the bot's own), most recently seen\n"
+      "first, up to 200. With <id>, that dossier's label, owner, the\n"
+      "signatures it was seen under, its newest 64 facts and anything\n"
+      "the person opted out of; the dossier must be in your working\n"
+      "namespace. 'show dossier stats' has process-wide counters.\n"
+      "\n"
+      "Examples:\n"
+      "  show dossier\n"
+      "  show dossier 42",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -552,6 +562,10 @@ static const cmd_decl_t show_dossier_stats_decl = {
   .name        = "stats",
   .usage       = "show dossier stats",
   .description = "Process-wide dossier subsystem counters",
+  .help_long   =
+      "Since the chat plugin last loaded: how many times a speaker was\n"
+      "matched to a dossier, dossiers created, sightings recorded,\n"
+      "merges, and identity-scorer calls.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

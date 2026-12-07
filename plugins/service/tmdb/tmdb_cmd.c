@@ -937,6 +937,30 @@ static const cmd_decl_t tmdb_decl = {
   .usage       = tmdb_usage,
   .description = "Movie, TV, and actor info from The Movie Database"
                  " (themoviedb.org)",
+  .help_long   =
+      "Look up a film, a TV series or a person on The Movie Database.\n"
+      "\n"
+      "  tmdb <title>                 the best match: year, rating, cast,\n"
+      "                               plot and links\n"
+      "  tmdb movie <title>           only films (also: film)\n"
+      "  tmdb tv <title>              only TV (also: show, series)\n"
+      "  tmdb actor <name>            a person (also: person, cast)\n"
+      "  tmdb trending [movies|tv] [day|week]\n"
+      "                               the top 10 trending now; both kinds\n"
+      "                               and today unless you say\n"
+      "  tmdb -s <query>              list up to 10 matches instead of\n"
+      "                               picking one\n"
+      "  -v                           more: tagline, longer plot, air\n"
+      "                               dates or box office, birthplace\n"
+      "\n"
+      "Flags go before the title. A title whose first word is one of the\n"
+      "words above (Cast Away, Person of Interest) is read as that word.\n"
+      "Needs an API key set by the operator (plugin.tmdb.creds.apikey).\n"
+      "\n"
+      "Examples:\n"
+      "  tmdb dune part two\n"
+      "  tmdb actor zendaya\n"
+      "  tmdb trending tv week",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

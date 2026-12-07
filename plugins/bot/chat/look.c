@@ -219,12 +219,16 @@ static const cmd_decl_t look_decl = {
   .usage       = "look [question]",
   .description = "Look through the bot's camera and say what it sees",
   .help_long   =
-      "Takes one still picture through the camera of the method you are\n"
-      "talking on and describes it. Ask something after it and the\n"
-      "picture is looked at for that: 'look is the door open?'.\n"
+      "Takes one still picture through the bot's own camera and\n"
+      "describes it. Ask something after it and the picture is looked\n"
+      "at for that instead.\n"
       "\n"
-      "Only a method with eyes can look; everywhere else it refuses.\n"
-      "behavior.image_vision.enabled switches it off for a bot.",
+      "Exists only where the bot has a camera (the robot); a bot with\n"
+      "behavior.image_vision.enabled off says its eyes are switched off.\n"
+      "\n"
+      "Examples:\n"
+      "  look\n"
+      "  look is the door open?",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_REACHY,

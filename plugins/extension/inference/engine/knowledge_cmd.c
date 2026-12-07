@@ -495,21 +495,25 @@ static const cmd_decl_t knowledge_ingest_decl = {
   .usage       = "knowledge ingest <corpus> <path|url> [base-url]",
   .description = "Ingest a file, directory or URL into a corpus",
   .help_long   =
-      "Slurps the file (or every .md/.markdown/.txt in a directory),"
-      " splits into chunks, and writes them to the named corpus."
-      " Creates the corpus on first use. Embeddings are submitted"
-      " asynchronously; /show knowledge reports completion. When"
-      " base-url is given, each chunk's source_url becomes"
-      " '<base-url>/<filename-stem>' — so a throwaway ingest dir"
-      " (e.g. mktemp scratch) can still produce citable public URLs"
-      " (e.g. https://wiki.archlinux.org/title/ZFS)."
-      " An http:// or https:// argument is fetched instead: the page is"
-      " stripped to text and chunked VERBATIM — not digested — with the"
-      " URL itself as source_url and the page's <title> as the section"
-      " heading. base-url does not apply to that form, and the answer"
-      " arrives asynchronously, so give botmanctl a -w. An argument"
-      " longer than 255 bytes is silently truncated by the command"
-      " parser, which this path cannot detect.",
+      "Split text into chunks and store them, with embeddings, in <corpus>\n"
+      "for the bots to retrieve from. The corpus is created on first use.\n"
+      "Private messages and the console only.\n"
+      "\n"
+      "  <path>      one file, or every .md, .markdown and .txt file at the\n"
+      "              top of a directory (not its subdirectories)\n"
+      "  <url>       an http:// or https:// page, fetched and stored as its\n"
+      "              plain text, word for word, with its title as heading\n"
+      "  [base-url]  files only: each chunk is cited as <base-url>/<file\n"
+      "              name without extension> instead of its local path\n"
+      "\n"
+      "Ingest resumes rather than duplicates: running it again stores only\n"
+      "what is new and embeds any chunk still missing one. Embedding runs in\n"
+      "the background (show knowledge tracks it), and a URL's reply arrives\n"
+      "when the fetch finishes. Arguments over 255 bytes are cut short.\n"
+      "\n"
+      "Examples:\n"
+      "  knowledge ingest archwiki /srv/archwiki https://wiki.archlinux.org/title\n"
+      "  knowledge ingest notes https://example.com/release-notes",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -525,7 +529,7 @@ static const cmd_decl_t knowledge_corpus_decl = {
   .module      = "knowledge",
   .name        = "corpus",
   .usage       = "knowledge corpus",
-  .description = "Corpus management (upsert, del, prune)",
+  .description = "Create, delete or prune a corpus",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -538,13 +542,15 @@ static const cmd_decl_t knowledge_corpus_upsert_decl = {
   .module      = "knowledge",
   .name        = "upsert",
   .usage       = "knowledge corpus upsert <name>",
-  .description = "Create (or ensure) a named corpus; thin wrapper over"
-                 " knowledge_corpus_upsert()",
+  .description = "Create a named corpus, or confirm it exists",
   .help_long   =
-      "Useful as a bootstrap step — bm-restore.sh uses this to create"
-      " an acquired-content corpus before binding it via"
-      " bot.<name>.llm.acquired_corpus. Idempotent: re-running is a"
-      " no-op when the corpus already exists.",
+      "Create an empty corpus so a bot can be bound to it before anything\n"
+      "is ingested. Running it on a corpus that exists changes nothing.\n"
+      "Corpus names are letters, digits and underscores. Private messages\n"
+      "and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  knowledge corpus upsert hedgehogg_acquired",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -561,7 +567,13 @@ static const cmd_decl_t knowledge_corpus_del_decl = {
   .module      = "knowledge",
   .name        = "del",
   .usage       = "knowledge corpus del <name>",
-  .description = "Delete a corpus and all its chunks + embeddings",
+  .description = "Delete a corpus and all its chunks and embeddings",
+  .help_long   =
+      "Delete <name> and everything stored in it: chunks, embeddings and\n"
+      "images. There is no undo. Private messages and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  knowledge corpus del scratch",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -580,19 +592,19 @@ static const cmd_decl_t knowledge_corpus_prune_decl = {
   .usage       = "knowledge corpus prune <corpus> <url>",
   .description = "Delete the chunks one source left behind in a corpus",
   .help_long   =
-      "Deletes every chunk of <corpus> whose source_url starts with"
-      " <url>, and the embeddings and images hanging off them. This is"
-      " what a source that stops being refreshed needs: dropping an"
-      " interest's watch entry leaves its scraped pages in the corpus,"
-      " still ranked by retrieval, with nothing ever superseding them."
-      " The match is a PREFIX, because a feed's chunks are stored under"
-      " each article's own URL and not the feed's — so name the site"
-      " ('https://www.coindesk.com/') rather than the feed URL you"
-      " removed. The URL is canonicalised the same way an ingested one"
-      " is, and the reply names the prefix that was actually used."
-      " Unlike /knowledge corpus del this leaves the corpus itself in"
-      " place, and unlike the automatic page supersede it applies to a"
-      " file-ingested corpus too.",
+      "Delete every chunk of <corpus> whose source link starts with <url>,\n"
+      "with its embeddings and images, and keep the corpus itself. Use it\n"
+      "when a source stops being refreshed: its old pages otherwise stay\n"
+      "in the corpus and keep being retrieved.\n"
+      "\n"
+      "The match is a prefix, and a feed's articles are stored under their\n"
+      "own links rather than the feed's, so name the site, not the feed.\n"
+      "<url> must name at least a host. It is normalised the way stored\n"
+      "links are, and the reply shows the prefix actually used. Private\n"
+      "messages and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  knowledge corpus prune hedgehogg_acquired https://www.coindesk.com/",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -610,6 +622,13 @@ static const cmd_decl_t knowledge_stats_decl = {
   .name        = "stats",
   .usage       = "knowledge stats [<corpus>]",
   .description = "Show per-corpus or subsystem-wide statistics",
+  .help_long   =
+      "List each corpus with its chunk count, last ingest time (UTC) and\n"
+      "description, then the totals. Name a <corpus> to list only that one.\n"
+      "\n"
+      "Examples:\n"
+      "  knowledge stats\n"
+      "  knowledge stats archwiki",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -653,6 +672,12 @@ static const cmd_decl_t show_knowledge_corpus_decl = {
   .name        = "corpus",
   .usage       = "show knowledge corpus <name>",
   .description = "Preview the 20 most recently ingested chunks of a corpus",
+  .help_long   =
+      "The newest 20 chunks of <name>: id, section heading, source link and\n"
+      "the opening of the text.\n"
+      "\n"
+      "Example:\n"
+      "  show knowledge corpus archwiki",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

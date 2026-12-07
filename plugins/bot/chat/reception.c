@@ -808,15 +808,22 @@ static const cmd_decl_t show_bot_reception_decl = {
   .description = "How the room has been taking what a bot says",
   .help_long   =
       "Scores for each channel line the bot spoke, over the last 7 days\n"
-      "or as many as you name, against the same stretch before it.\n"
-      "'landed' is how far the room's reaction was the one this\n"
-      "character would want; 'in character' is how well the line fits\n"
-      "its personality file. Both are 0-10 from the model named by\n"
-      "bot.<name>.behavior.soul.reception.model.\n"
+      "or as many as you name (1 to 365), against the same stretch\n"
+      "before it. 'landed' is how far the room's reaction was the one\n"
+      "this character would want; 'in character' is how well the line\n"
+      "fits its personality file. Both are 0-10 averages from the most\n"
+      "recent judge model (bot.<name>.behavior.soul.reception.model);\n"
+      "also counted: how often anyone spoke after a reply or after a\n"
+      "line the bot volunteered.\n"
       "\n"
-      "The worst and best turns follow with the room's own words, so\n"
-      "you can check the judge against your own reading. Nothing here\n"
-      "is ever shown to the bot.",
+      "A per-day table follows, then the three worst and three best\n"
+      "turns with the room's own words, so you can check the judge\n"
+      "against your own reading. Nothing here is ever shown to the bot.\n"
+      "Recording needs bot.<name>.behavior.soul.reception.enabled.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot mybot reception\n"
+      "  show bot mybot reception 30",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

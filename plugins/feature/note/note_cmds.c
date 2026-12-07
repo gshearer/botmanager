@@ -218,12 +218,23 @@ static const cmd_decl_t note_decl = {
   .name        = "note",
   .usage       = "note <user> <message>",
   .description = "Leave a message for another user, delivered when they're"
-                 " next seen.",
+                 " next seen",
   .help_long   =
-      "The recipient must be a user of this namespace and must have been "
-      "idle longer than plugin.note.min_idle_secs — if they were just "
-      "here, tell them yourself. The note is announced wherever they next "
-      "speak, addressed to them, then marked delivered.",
+      "Leave a message for someone who is away. The next time they speak\n"
+      "where a bot can see it, the bot greets them with your note, your\n"
+      "name and how long ago you left it.\n"
+      "\n"
+      "You must be identified to leave a note. The recipient must be a\n"
+      "registered user here, not you, and must have been idle for a\n"
+      "while (10 minutes unless the operator changed\n"
+      "plugin.note.min_idle_secs) \xe2\x80\x94 if they were just here, tell them\n"
+      "yourself. One person can have only so many notes waiting (10 by\n"
+      "default), and a long message is cut short (400 characters by\n"
+      "default).\n"
+      "\n"
+      "Examples:\n"
+      "  note adairen you're really great\n"
+      "  note doc check the build logs",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

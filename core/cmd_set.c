@@ -274,8 +274,8 @@ cmd_set_kv(const cmd_ctx_t *ctx)
 // missing value is reported as one.
 
 static const char set_bot_usage[] =
-    "usage: set bot <bot> [<kind>] <key> <value> | "
-    "set bot <bot> --clear|--delete [<kind>] <key>";
+    "usage: set bot <bot> [<method>] <key> <value> | "
+    "set bot <bot> --clear|--delete [<method>] <key>";
 
 static const cmd_arg_desc_t ad_set_bot[] = {
   { "bot",  CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                BOT_NAME_SZ - 1, NULL },
@@ -549,27 +549,20 @@ static const cmd_decl_t set_kv_decl = {
   .usage       = "set kv <key> <value> | set kv --clear|--delete <key>",
   .description = "Set a configuration value",
   .help_long   =
-      "--clear empties a STR key — the empty value `set kv` could not\n"
-      "otherwise express, since a bare key fails arg parsing and \"\" is\n"
-      "stored as two literal quote characters. Refused on every other\n"
-      "type: \"\" parses for STR alone, and an empty number would have to\n"
-      "mean zero, which is a value and not an absence.\n"
+      "Sets a registered configuration key and saves it; the value is the\n"
+      "rest of the line and is checked against the key's type. An unknown\n"
+      "key is refused. help kv <key> says what a key does.\n"
       "\n"
-      "--delete retires a registered key's STORED value: the key reverts\n"
-      "to the default its declaration named and its database row goes, so\n"
-      "the next boot reads the declaration. The key itself stays\n"
-      "registered. This is not db delete kv, which drops a persisted row\n"
-      "that no live key claims — that one is still the only tool for an\n"
-      "orphan, and it unregisters, which for a live key would make the\n"
-      "knob stop existing.\n"
+      "  --clear <key>   empty a text key; refused on every other type,\n"
+      "                  where empty is not a value\n"
+      "  --delete <key>  forget the saved value: the key goes back to its\n"
+      "                  built-in default and stays registered\n"
       "\n"
-      "The flags go after `kv`, not before it. `set bot` takes the same\n"
-      "two, in the same position — after the bot name, ahead of the key\n"
-      "(OBS-54). A flag is recognised by where it sits and nowhere else,\n"
-      "on both commands, because validate_kv_key accepts '-' and so a\n"
-      "flag-shaped token is a legal key and a legal value alike.\n"
+      "The flags go right after kv, never later in the line. To remove a\n"
+      "stored key that nothing uses any more, use db delete kv instead.\n"
       "\n"
       "Examples:\n"
+      "  set kv plugin.tmdb.language en-GB\n"
       "  set kv --clear plugin.urlgrabber.crawler_agent\n"
       "  set kv --delete plugin.tmdb.language",
   .group       = USERNS_GROUP_ADMIN,
@@ -585,22 +578,18 @@ static const cmd_decl_t set_kv_decl = {
 static const cmd_decl_t set_bot_decl = {
   .module      = "cmd",
   .name        = "bot",
-  .usage       = "set bot <bot> [<method>] <key> <value> | "
-                 "set bot <bot> --clear|--delete [<method>] <key>",
-  .description = "Set a per-bot configuration value (sugar over set kv)",
+  .usage       = "set bot <bot> [--clear|--delete] [<method>] <key> [<value>]",
+  .description = "Set one bot's configuration value without typing the full key",
   .help_long   =
-      "Builds the namespaced KV path for a bot. Three-arg form writes\n"
-      "bot.<bot>.<key>; four-arg form writes bot.<bot>.<method>.<key>\n"
-      "and requires <method> to name a method the bot has bound. Which\n"
-      "form you get is decided by the token count and that lookup — never\n"
-      "by whether a value follows, which is what made an absent value\n"
-      "address a different real key (OBS-54).\n"
-      "Refuses keys that are not registered.\n"
+      "Shorthand for set kv on a bot's own keys:\n"
+      "  set bot <bot> <key> <value>           sets bot.<bot>.<key>\n"
+      "  set bot <bot> <method> <key> <value>  sets bot.<bot>.<method>.<key>\n"
+      "The four-word form is used only when <method> is a method the bot\n"
+      "has (see show bot); a value may contain spaces. Unknown keys are\n"
+      "refused.\n"
       "\n"
-      "--clear and --delete mean exactly what they mean on `set kv`, and\n"
-      "go after the bot name: this is the tier where an empty value is\n"
-      "most wanted, since bot.<n>.behavior.aka is why a `-` sentinel had\n"
-      "to be invented to spell one.\n"
+      "--clear and --delete work as they do on set kv, go right after\n"
+      "the bot name, and take no value; without them a value is required.\n"
       "\n"
       "Examples:\n"
       "  set bot mini reachy attention.mode name\n"

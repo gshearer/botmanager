@@ -117,8 +117,13 @@ static const char nylottery_help[] =
     "  lotto megamillions (mm)  Mega Millions\n"
     "\n"
     "The coloured number is the game's own ball. Results usually\n"
-    "appear the morning after a draw. Mega Millions has drawn no\n"
-    "multiplier since April 2025, so none is shown for it.";
+    "appear the morning after a draw. Since April 2025 each Mega\n"
+    "Millions ticket carries its own multiplier and none is drawn, so\n"
+    "none is shown for it.\n"
+    "\n"
+    "Examples:\n"
+    "  lotto\n"
+    "  lotto pb";
 
 static const cmd_decl_t nylottery_decl = {
   .module      = NYLOTTERY_CTX,

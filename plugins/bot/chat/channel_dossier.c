@@ -799,14 +799,20 @@ static const cmd_decl_t show_bot_channel_decl = {
       "in the namespace shares one list per channel, and a model reads\n"
       "each week of the room once it is over to keep it up to date.\n"
       "\n"
-      "By default you see the entries strong enough to use: seen in at\n"
-      "least 5 weeks, from at least 3 people, and not gone quiet. 'all'\n"
-      "adds the weaker and dropped ones, and an entry's number shows the\n"
-      "lines behind it. Correct the list with 'dossier channel'.\n"
+      "By default you see the entries strong enough to use: pinned ones,\n"
+      "and learned ones seen in at least 5 weeks, from at least 3\n"
+      "people, and not gone quiet for 8 weeks. 'all' adds the weaker and\n"
+      "dropped ones, and an entry's number shows the lines behind it.\n"
+      "Correct the list with 'dossier channel'.\n"
       "\n"
       "bot.<name>.behavior.soul.channel_dossier.enabled makes a bot\n"
       "collect; bot.<name>.behavior.channel_dossier.in_prompt lets it\n"
-      "use the list.",
+      "use the list.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot mybot channel #lobby\n"
+      "  show bot mybot channel #lobby all\n"
+      "  show bot mybot channel #lobby 42",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -950,11 +956,12 @@ static const cmd_arg_desc_t ad_dossier_channel_id[] = {
   { "id", CMD_ARG_DIGITS, CMD_ARG_REQUIRED, 18, NULL },
 };
 
-#define CHANDOSS_ADMIN_DECL(verb, desc, args, n_args, fn) \
+#define CHANDOSS_ADMIN_DECL(verb, desc, args, help, n_args, fn) \
   { .module      = "dossier", \
     .name        = verb, \
     .usage       = "dossier channel " verb args, \
     .description = desc, \
+    .help_long   = help, \
     .group       = USERNS_GROUP_ADMIN, \
     .level       = 100, \
     .scope       = CMD_SCOPE_ANY, \
@@ -967,19 +974,25 @@ static const cmd_arg_desc_t ad_dossier_channel_id[] = {
 static const cmd_decl_t dossier_channel_decl = {
   .module      = "dossier",
   .name        = "channel",
-  .usage       = "dossier channel",
+  .usage       = "dossier channel <add|edit|pin|drop|release> ...",
   .description = "Correct what the bots have learned about a channel",
   .help_long   =
-      "The numbers come from 'show bot <name> channel <channel>'.\n"
+      "Hand corrections to a channel's dossier, the list every bot in a\n"
+      "namespace shares. Entry numbers come from\n"
+      "'show bot <name> channel <channel>'.\n"
       "\n"
-      "add      write an entry yourself; it is pinned\n"
-      "edit     replace an entry's sentence; it is pinned\n"
-      "pin      always use it, and never let a reading change it\n"
-      "drop     never use it, and never let a reading learn it again\n"
-      "release  undo a pin or a drop\n"
+      "  add      write an entry yourself; it is pinned\n"
+      "  edit     replace an entry's sentence; it is pinned\n"
+      "  pin      always use it, and never let a reading change it\n"
+      "  drop     never use it, and never let a reading learn it again\n"
+      "  release  undo a pin or a drop\n"
       "\n"
       "A sentence that begins with a quotation mark must be wrapped whole\n"
-      "in another pair, or the command takes its first mark as its own.",
+      "in another pair, or the command takes its first mark as its own.\n"
+      "\n"
+      "Examples:\n"
+      "  dossier channel add mybot #lobby joke the toaster is a person\n"
+      "  dossier channel drop 42",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -990,16 +1003,38 @@ static const cmd_decl_t dossier_channel_decl = {
 
 static const cmd_decl_t dossier_channel_verbs[] = {
   CHANDOSS_ADMIN_DECL("add", "Write a channel entry yourself",
-      " <bot> <channel> <kind> <text>", ad_dossier_channel_add,
-      cmd_dossier_channel_add),
+      " <bot> <channel> <kind> <text>",
+      "Adds an entry to the channel's dossier for the namespace <bot>\n"
+      "belongs to. It is pinned: always used, never changed by a\n"
+      "reading. <kind> is one of language, joke, ritual, taste,\n"
+      "history, people, storyline or norm.\n"
+      "\n"
+      "Example:\n"
+      "  dossier channel add mybot #lobby language gg means good game",
+      ad_dossier_channel_add, cmd_dossier_channel_add),
   CHANDOSS_ADMIN_DECL("edit", "Rewrite a channel entry",
-      " <id> <text>", ad_dossier_channel_edit, cmd_dossier_channel_edit),
+      " <id> <text>",
+      "Replaces entry <id>'s sentence and pins it, so a reading never\n"
+      "changes it back.\n"
+      "\n"
+      "Example:\n"
+      "  dossier channel edit 42 the toaster is the channel mascot",
+      ad_dossier_channel_edit, cmd_dossier_channel_edit),
   CHANDOSS_ADMIN_DECL("pin", "Always use a channel entry, as it stands",
-      " <id>", ad_dossier_channel_id, cmd_dossier_channel_pin),
+      " <id>",
+      "Marks entry <id> always used, however weak its evidence, and\n"
+      "never changed by a reading. 'dossier channel release' undoes it.",
+      ad_dossier_channel_id, cmd_dossier_channel_pin),
   CHANDOSS_ADMIN_DECL("drop", "Never use a channel entry or relearn it",
-      " <id>", ad_dossier_channel_id, cmd_dossier_channel_drop),
+      " <id>",
+      "Marks entry <id> never used, and keeps a reading from learning\n"
+      "it again. 'dossier channel release' undoes it.",
+      ad_dossier_channel_id, cmd_dossier_channel_drop),
   CHANDOSS_ADMIN_DECL("release", "Undo a pin or a drop",
-      " <id>", ad_dossier_channel_id, cmd_dossier_channel_release),
+      " <id>",
+      "Hands entry <id> back to the bots: readings may change it again,\n"
+      "and it is used only while its evidence is strong enough.",
+      ad_dossier_channel_id, cmd_dossier_channel_release),
 };
 
 bool

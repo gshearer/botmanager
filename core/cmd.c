@@ -3531,11 +3531,22 @@ static const cmd_decl_t help_decl = {
   .name        = "help",
   .usage       = "help [-v|--long] [command ...] | help kv <key>",
   .description = "Command reference",
-  .help_long   = "Lists all commands available on this bot instance.\n"
-                 "Use help --long for that list with descriptions and arguments.\n"
-                 "Use help <command> to see usage and subcommands.\n"
-                 "Use help -v <command> for verbose help.\n"
-                 "Use help kv <key> for configuration key help.",
+  .help_long   = "Lists the commands you are allowed to run here, or explains one.\n"
+                 "A command you may not run is answered as unknown.\n"
+                 "\n"
+                 "  help                 every command, names only\n"
+                 "  help --long          the same, with descriptions and how each is typed\n"
+                 "  help <command>       a command's usage line and its subcommands\n"
+                 "  help -v <command>    its full page: description, details, examples\n"
+                 "  help kv <key>        a configuration key's type, value and meaning\n"
+                 "\n"
+                 "-v, --verbose and --long are one flag. A command may be named with or\n"
+                 "without its prefix, and a subcommand by its full path.\n"
+                 "\n"
+                 "Examples:\n"
+                 "  help weather\n"
+                 "  help -v show bot\n"
+                 "  help kv core.pool.max_threads",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -3573,7 +3584,7 @@ static const cmd_decl_t version_decl = {
   .module      = "cmd",
   .name        = "version",
   .usage       = "version",
-  .description = "Show program version",
+  .description = "Show which version of botmanager is running",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

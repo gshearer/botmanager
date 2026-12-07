@@ -376,7 +376,10 @@ static const cmd_decl_t db_decl = {
   .module      = "cmd",
   .name        = "db",
   .usage       = "db <subcommand> ...",
-  .description = "Admin janitoring (delete kv, ...)",
+  .description = "Database housekeeping: find and drop stranded state",
+  .help_long   =
+      "Housekeeping for stored state nothing uses any more. orphans\n"
+      "reports it; delete removes it. Needs admin level 1000.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -387,8 +390,8 @@ static const cmd_decl_t db_decl = {
 static const cmd_decl_t db_delete_decl = {
   .module      = "cmd",
   .name        = "delete",
-  .usage       = "db delete <what> ...",
-  .description = "Delete persisted state (kv, ...)",
+  .usage       = "db delete kv <key>",
+  .description = "Delete stored state (configuration keys)",
   .group       = USERNS_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -403,15 +406,15 @@ static const cmd_decl_t db_delete_kv_decl = {
   .usage       = "db delete kv <key>",
   .description = "Drop one KV key from memory and the database",
   .help_long   =
-      "Removes exactly one configuration key — whole-key match, never a\n"
-      "prefix — from the live registry and its persisted row. Use it to\n"
-      "sweep orphans a schema change stranded (keys no longer owned by any\n"
-      "plugin), which otherwise linger in memory until the next restart.\n"
+      "Removes one configuration key, matched whole (never as a prefix),\n"
+      "from the live settings and from the database. Use it on a key\n"
+      "nothing uses any more, such as one a code change renamed; at\n"
+      "startup every stored key is loaded whether used or not, so such\n"
+      "a key otherwise stays forever.\n"
       "\n"
-      "This retires an orphaned ROW and unregisters what claimed it. To\n"
-      "retire a registered key's stored VALUE — reverting it to its\n"
-      "declared default with the key still registered — use\n"
-      "/set kv --delete <key> instead. Two operations, not one.\n"
+      "Do not point it at a key in use: the key stops existing and its\n"
+      "reader silently falls back. To put a live key back to its\n"
+      "default, use set kv --delete <key>.\n"
       "\n"
       "Example:\n"
       "  db delete kv plugin.ask.system",
@@ -428,8 +431,8 @@ static const cmd_decl_t db_delete_kv_decl = {
 static const cmd_decl_t db_orphans_decl = {
   .module      = "cmd",
   .name        = "orphans",
-  .usage       = "db orphans <what>",
-  .description = "Report persisted state nothing claims (kv, userns)",
+  .usage       = "db orphans kv | userns",
+  .description = "Report stored state nothing claims (kv, userns)",
   .group       = USERNS_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -444,14 +447,14 @@ static const cmd_decl_t db_orphans_kv_decl = {
   .usage       = "db orphans kv",
   .description = "List persisted KV rows no live entry claims",
   .help_long   =
-      "Every configuration key a plugin registers is a live binding over a\n"
-      "durable database row. Unloading the plugin drops the binding and\n"
-      "keeps the row — that is what makes a reload cost no reconfiguration\n"
-      "— so its keys appear here until it loads again.\n"
+      "Lists stored configuration rows that no live key claims, with\n"
+      "their values (credentials hidden), up to 200.\n"
       "\n"
-      "A row also lands here when a schema change retires the key. Core\n"
-      "cannot tell the two apart and never prunes on its own; when you are\n"
-      "sure a key is retired, drop it with db delete kv <key>.",
+      "At startup every stored row is loaded as a live key, so this only\n"
+      "shows rows stranded since then: mostly the keys of a plugin\n"
+      "unloaded since startup, which come back when it is loaded again.\n"
+      "A key a code change retired does not appear here. Nothing is\n"
+      "deleted; when you are sure a key is dead, use db delete kv <key>.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -464,22 +467,18 @@ static const cmd_decl_t db_orphans_userns_decl = {
   .module      = "cmd",
   .name        = "userns",
   .usage       = "db orphans userns",
-  .description = "List rows keyed to a userns id that no longer exists",
+  .description = "List rows that point at a user namespace that is gone",
   .help_long   =
-      "A user namespace id is not stable. scripts/bm-wipe.sh drops it and\n"
-      "the daemon recreates it, so every id can move, and rows elsewhere\n"
-      "that stored one are then pointing at nothing. Nothing raises: reads\n"
-      "are scoped by ns_id, so a stranded row is simply never selected\n"
-      "again and the surface it fed goes quiet.\n"
+      "Rows in many tables are tied to a user namespace by its number,\n"
+      "and that number can change when the database is wiped and\n"
+      "restored. Rows left pointing at a number that no longer exists\n"
+      "are never read again, and nothing reports it.\n"
       "\n"
-      "A foreign key does not prevent this, which is the surprising part.\n"
-      "DROP TABLE userns CASCADE removes the constraints pointing at it\n"
-      "and leaves the referencing tables standing; CREATE TABLE IF NOT\n"
-      "EXISTS then finds the table present and never restores them.\n"
-      "\n"
-      "This reads the rows instead, over every table the catalog says has\n"
-      "an ns_id column — so a plugin's new table needs no registration\n"
-      "here. Run it after any wipe+restore.",
+      "This checks every table with a namespace column and lists, per\n"
+      "table, how many rows are stranded and which old numbers they\n"
+      "name, and how many tables lack a database-enforced link. It only\n"
+      "reports; moving or dropping the rows is your call. Run it after\n"
+      "any wipe and restore.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,

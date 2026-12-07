@@ -235,11 +235,13 @@ static const cmd_decl_t dice_decl = {
       "Roll dice and hear how it went.\n"
       "numsides is one of 4, 6, 8, 12 or 20 — 20 if you don't say.\n"
       "numdice is 1 to 5 — 1 if you don't say.\n"
+      "To roll several dice, name the sides first: dice 6 2 is 2d6.\n"
+      "Short form: d\n"
       "\n"
       "Examples:\n"
-      "  !dice        one 20-sided die\n"
-      "  !dice 6      one 6-sided die\n"
-      "  !dice 6 3    three 6-sided dice, and their total",
+      "  dice        one 20-sided die\n"
+      "  dice 6      one 6-sided die\n"
+      "  dice 6 3    three 6-sided dice, and their total",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

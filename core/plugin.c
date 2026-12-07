@@ -3597,14 +3597,17 @@ static const cmd_decl_t show_plugin_decl = {
   .usage       = "show plugin [all | <name>]",
   .description = "List installed plugins or show plugin details",
   .help_long   =
-      "Shows loaded plugins with type, kind, state, and approximate\n"
-      "memory usage. Memory is estimated by matching each plugin's\n"
-      "kind against tracked allocation module names.\n\n"
-      "Use show plugin all to also list available .so files in\n"
-      "the plugin directory that are not currently loaded.\n\n"
-      "Use show plugin <name> to show detailed information about\n"
-      "a specific plugin including features, config keys, schema\n"
-      "groups, and lifecycle callbacks.",
+      "Lists loaded plugins with version, type, kind, state and an\n"
+      "estimate of the memory each holds. Owner only.\n"
+      "\n"
+      "  show plugin          the loaded plugins\n"
+      "  show plugin all      also the plugin files on disk not loaded\n"
+      "  show plugin <name>   one plugin in detail: what it provides and\n"
+      "                       needs, its settings and entity schemas\n"
+      "\n"
+      "Examples:\n"
+      "  show plugin all\n"
+      "  show plugin weather",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -3620,7 +3623,7 @@ static const cmd_decl_t plugin_decl = {
   .module      = "plugin",
   .name        = "plugin",
   .usage       = "plugin <subcommand> ...",
-  .description = "Manage plugins",
+  .description = "Load, unload, reload and audit plugins (owner only)",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -3635,10 +3638,13 @@ static const cmd_decl_t plugin_load_decl = {
   .usage       = "plugin load <name>",
   .description = "Load a plugin",
   .help_long   =
-      "Loads a plugin by name from the plugin directory. The .so\n"
-      "file is located by matching the embedded plugin name against\n"
-      "the requested name. After loading, the plugin is resolved,\n"
-      "initialized, and started automatically.",
+      "Finds the plugin with that name in the plugin directory, loads\n"
+      "it and starts it. If its requirements are not met or it fails\n"
+      "to start, it is unloaded again. This does not make it load at\n"
+      "the next startup; that list is core.plugin.autoload.\n"
+      "\n"
+      "Example:\n"
+      "  plugin load weather",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -3655,9 +3661,15 @@ static const cmd_decl_t plugin_unload_decl = {
   .usage       = "plugin unload <name>",
   .description = "Unload a plugin",
   .help_long   =
-      "Unloads a plugin by name. The plugin is stopped, deinitialized,\n"
-      "and removed from memory. Fails if another loaded plugin depends\n"
-      "on a feature this plugin provides.",
+      "Stops a plugin and removes it from memory. Refused if another\n"
+      "loaded plugin needs something it provides, or it is the mind of\n"
+      "an existing bot (destroy that bot first; plugin reload does not\n"
+      "need that).\n"
+      "Its settings are kept for when it is loaded again. If it is in\n"
+      "core.plugin.autoload it comes back at the next startup.\n"
+      "\n"
+      "Example:\n"
+      "  plugin unload weather",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -3674,18 +3686,18 @@ static const cmd_decl_t plugin_reload_decl = {
   .usage       = "plugin reload <name>",
   .description = "Reload a plugin and everything that requires it",
   .help_long   =
-      "Unloads and loads a plugin back from the same .so, cycling\n"
-      "every loaded plugin that transitively requires a feature it\n"
-      "provides — a strategy cannot outlive the whenmoon it links\n"
-      "against, so unloading one alone is refused and always was.\n\n"
-      "Dependents come down in reverse dependency order and go back\n"
-      "up in forward order. If any of them refuses to unload, the\n"
-      "ones already taken down are loaded back and nothing is\n"
-      "reloaded: a partial cascade is worse than none.\n\n"
-      "Refused up front if a bot is bound to a driver in the closure\n"
-      "(destroy the bot first) or the plugin is a synthetic core\n"
-      "provider. KV rows survive the cycle — the persisted row is the\n"
-      "durable value and registration re-reads it.",
+      "Unloads a plugin and loads it again from disk, taking every\n"
+      "loaded plugin that depends on it down and back up with it, so a\n"
+      "rebuilt plugin goes live without a restart.\n"
+      "\n"
+      "Bots running on any of them are detached and attached again\n"
+      "afterwards. If any plugin refuses to unload, the ones already\n"
+      "taken down are loaded back and nothing is reloaded. Refused for\n"
+      "a built-in part of the core. Settings survive the cycle; a reply\n"
+      "a bot was still writing is lost.\n"
+      "\n"
+      "Example:\n"
+      "  plugin reload weather",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -3700,26 +3712,22 @@ static const cmd_decl_t plugin_audit_decl = {
   .module      = "plugin",
   .name        = "audit",
   .usage       = "plugin audit <name> | all",
-  .description = "Report the registrations a plugin's teardown must account"
-                 " for",
+  .description = "Report what a plugin has registered that unloading must"
+                 " release",
   .help_long   =
-      "Sweeps every registry that retains a pointer — commands, KV,\n"
-      "clam subscribers, bot KV contributors and driver bindings,\n"
-      "method drivers, tasks, in-flight curl requests, the dlsym\n"
-      "shim cache, and the DB driver — and reports each one that\n"
-      "points into the named plugin's mapping.\n\n"
-      "Against a RUNNING plugin this is a worklist, not a verdict: a\n"
-      "healthy plugin's live surface is supposed to be here, and a\n"
-      "large count means a large plugin. Most of it is Class A —\n"
-      "commands, KV, clam subscribers, bot KV contributors, dlsym\n"
-      "slots — which core reclaims at unload whether or not the\n"
-      "plugin releases them itself. Only Class B (tasks, in-flight\n"
-      "requests, bound vtables) can refuse an unload, and the real\n"
-      "verdict is taken automatically after deinit() runs.\n\n"
-      "Attribution is by the object's load address, not by any name\n"
-      "the plugin registers under.\n\n"
-      "Report-only: this command never unloads or refuses anything.\n"
-      "Use plugin audit all for a one-line summary per plugin.",
+      "A developer check. Lists everything core holds that points into\n"
+      "the plugin's code: commands, settings, log subscribers, bot and\n"
+      "method hooks, tasks, in-flight web requests and the database\n"
+      "driver. On a running plugin a long list is normal; most of it\n"
+      "core releases at unload on its own, and only running tasks,\n"
+      "in-flight requests and bound bots can block an unload.\n"
+      "Report only: it never unloads or refuses anything.\n"
+      "\n"
+      "  plugin audit <name>   the full list for one plugin\n"
+      "  plugin audit all      a one-line count per loaded plugin\n"
+      "\n"
+      "Example:\n"
+      "  plugin audit weather",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,

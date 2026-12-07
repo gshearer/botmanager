@@ -1085,30 +1085,34 @@ static const cmd_decl_t cmd_decl = {
   .module      = CLAUDE_CTX,
   .name        = CLAUDE_CTX,
   .usage       = "claude [--model <name>] [--effort <level>] <prompt>",
-  .description = "Run the claude CLI with <prompt>, reply with its stdout",
+  .description = "Run Claude Code on the project with a prompt and reply with"
+                 " its output",
   .help_long   =
-      "Owner-only bridge to the claude CLI. The prompt is prefixed"
-      " by the preamble at plugin.claude.preamble_path (default:"
-      " prompts/claude_builtin.txt in the project root) and passed as"
-      " `claude -p <preamble+prompt>`. Captured stdout replies on"
-      " the originating method (IRC channel, DM, or botmanctl).\n"
+      "Run the claude command-line tool on the project tree with <prompt> and\n"
+      "reply with what it prints, on the channel, DM or console it came from.\n"
+      "Owner only. One session runs at a time; a second caller is told it is\n"
+      "busy and for how long.\n"
       "\n"
-      "--model and --effort override the plugin.claude.model /"
-      " plugin.claude.effort KV defaults for this invocation only;"
-      " either or both may be given, in either order, before the"
-      " prompt text. `!show claude` lists a reference set of known"
-      " model names and effort levels -- values are passed straight"
-      " through to the claude CLI, which is authoritative on what it"
-      " actually accepts.\n"
+      "  claude <prompt>              run with the configured model and effort\n"
+      "  claude --model <name> ...    another model, for this call only\n"
+      "  claude --effort <level> ...  another effort, for this call only\n"
+      "  show claude                  known model names and effort levels\n"
       "\n"
-      "If the preamble instructs the CLI to restart the daemon, it"
-      " invokes scripts/botman-restart.sh, which runs ninja, stashes"
-      " the reply in KV, and asks botman to quit. The supervisor"
-      " relaunches; the stashed reply is delivered to the original"
-      " channel automatically.\n"
+      "The flags may appear anywhere in the line; the rest is the prompt.\n"
+      "Their defaults are plugin.claude.model and plugin.claude.effort, and\n"
+      "the values are passed straight to the tool, which decides what it\n"
+      "accepts: show claude lists a reference set, not a complete one.\n"
       "\n"
-      "Configuration lives under plugin.claude.*. See"
-      " plugins/extension/inference/claude/AGENTS.md.",
+      "Every prompt is preceded by a standing preamble\n"
+      "(plugin.claude.preamble_path). When the work needs the daemon\n"
+      "restarted, the preamble has the tool rebuild, save its reply and\n"
+      "restart; the reply is delivered to the same channel once the bot is\n"
+      "back. Other settings live under plugin.claude.*.\n"
+      "\n"
+      "Examples:\n"
+      "  claude summarize what changed in the last commit\n"
+      "  claude --effort high why does the weather command time out\n"
+      "  show claude",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -1122,7 +1126,7 @@ static const cmd_decl_t show_cmd_decl = {
   .module      = CLAUDE_CTX,
   .name        = CLAUDE_CTX,
   .usage       = "show claude",
-  .description = "List known --model names and --effort levels for /claude",
+  .description = "List known --model names and --effort levels for claude",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,

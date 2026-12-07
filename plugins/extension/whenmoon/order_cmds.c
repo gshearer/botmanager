@@ -398,12 +398,22 @@ static const cmd_decl_t whenmoon_order_decl = {
   .module      = "whenmoon",
   .name        = "order",
   .usage       = "whenmoon order <verb> ...",
-  .description = "Ad-hoc order management against any registered exchange.",
-  .help_long   = "Subcommands: buy <market_id> <limit|maker|market> <qty>"
-                 " [<price>], sell <market_id> <limit|maker|market> <qty>"
-                 " [<price>], cancel <exchange> <order_id>.\n"
-                 "Orders here are independent of the whenmoon market"
-                 " subsystem — no book, no strategy, no PnL attribution.",
+  .description = "Real-money orders placed directly at an exchange",
+  .help_long   =
+      "Sends orders straight to an exchange account, with real money. They\n"
+      "bypass the whenmoon markets entirely: no strategy, no risk checks,\n"
+      "and no market ledger records the trade.\n"
+      "\n"
+      "  buy <market> limit|maker|market <qty> [<price>]    place a buy\n"
+      "  sell <market> limit|maker|market <qty> [<price>]   place a sell\n"
+      "  cancel <exchange> <order-id>                       cancel one\n"
+      "\n"
+      "<market> is <exchange>-<base>-<quote>, such as coinbase-btc-usd.\n"
+      "Short form: or. Open orders and their ids: show whenmoon orders.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon order buy coinbase-btc-usd maker 0.001 90000\n"
+      "  whenmoon order cancel coinbase <order-id>",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -418,12 +428,27 @@ static const cmd_decl_t whenmoon_order_buy_decl = {
   .name        = "buy",
   .usage       = "whenmoon order buy <exch>-<base>-<quote>"
                  " <limit|maker|market> <qty> [<price>]",
-  .description = "Submit a buy order against the named exchange.",
-  .help_long   = "limit and maker orders require a <price>; market orders"
-                 " do not. Market-buys interpret <qty> as quote-currency"
-                 " notional (e.g. USD); market-sells, limits and makers"
-                 " interpret <qty> as base-currency size.\n"
-                 "'maker' is a limit order submitted post_only: the venue REJECTS it rather than filling it if it would cross, which is what buys maker fees (60 bps/side here) instead of taker (120). A rejection is the flag working, not an error — reprice and resubmit.",
+  .description = "Real-money buy at an exchange, outside any market",
+  .help_long   =
+      "Places a buy order at the exchange right away, with real money; no\n"
+      "whenmoon market, strategy or risk check is involved. The exchange's\n"
+      "answer (order id, or its error) arrives as a later reply.\n"
+      "\n"
+      "  limit <qty> <price>    buy <qty> of the base currency at <price> or\n"
+      "                         better; rests until filled or cancelled\n"
+      "  maker <qty> <price>    the same, but post-only (see below)\n"
+      "  market <qty>           buy now at the market; <qty> here is the\n"
+      "                         amount of QUOTE currency to spend (USD in\n"
+      "                         btc-usd), and no price is accepted\n"
+      "\n"
+      "maker is a limit order sent post-only: if it would fill at once\n"
+      "against a waiting order, the exchange rejects it instead, so it\n"
+      "can only ever pay the lower maker fee, never the taker fee. A\n"
+      "rejection is that working, not a fault: reprice and send again.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon order buy coinbase-btc-usd maker 0.001 90000\n"
+      "  whenmoon order buy coinbase-btc-usd market 25",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -437,10 +462,26 @@ static const cmd_decl_t whenmoon_order_sell_decl = {
   .name        = "sell",
   .usage       = "whenmoon order sell <exch>-<base>-<quote>"
                  " <limit|maker|market> <qty> [<price>]",
-  .description = "Submit a sell order against the named exchange.",
-  .help_long   = "Symmetric to /whenmoon order buy. <qty> is base-currency"
-                 " size in every mode (market, limit and maker alike).\n"
-                 "'maker' is a limit order submitted post_only: the venue REJECTS it rather than filling it if it would cross, which is what buys maker fees (60 bps/side here) instead of taker (120). A rejection is the flag working, not an error — reprice and resubmit.",
+  .description = "Real-money sell at an exchange, outside any market",
+  .help_long   =
+      "Places a sell order at the exchange right away, with real money; no\n"
+      "whenmoon market, strategy or risk check is involved. The exchange's\n"
+      "answer (order id, or its error) arrives as a later reply. <qty> is\n"
+      "always in the base currency (BTC in btc-usd).\n"
+      "\n"
+      "  limit <qty> <price>    sell at <price> or better; rests until\n"
+      "                         filled or cancelled\n"
+      "  maker <qty> <price>    the same, but post-only (see below)\n"
+      "  market <qty>           sell now at the market; no price accepted\n"
+      "\n"
+      "maker is a limit order sent post-only: if it would fill at once\n"
+      "against a waiting order, the exchange rejects it instead, so it\n"
+      "can only ever pay the lower maker fee, never the taker fee. A\n"
+      "rejection is that working, not a fault: reprice and send again.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon order sell coinbase-btc-usd maker 0.001 105000\n"
+      "  whenmoon order sell coinbase-btc-usd market 0.001",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -453,7 +494,15 @@ static const cmd_decl_t whenmoon_order_cancel_decl = {
   .module      = "whenmoon",
   .name        = "cancel",
   .usage       = "whenmoon order cancel <exchange> <order-id>",
-  .description = "Cancel a resting order at the named exchange.",
+  .description = "Cancel an order resting at an exchange",
+  .help_long   =
+      "Asks the exchange to cancel one open order, by the id that\n"
+      "show whenmoon orders lists. Works for any order on the account,\n"
+      "including one a whenmoon market placed: the market then drops it\n"
+      "when the exchange confirms. The answer arrives as a later reply.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon order cancel coinbase <order-id>",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

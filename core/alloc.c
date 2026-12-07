@@ -424,7 +424,11 @@ static const cmd_decl_t show_memory_decl = {
   .module      = "mem",
   .name        = "memory",
   .usage       = "show memory",
-  .description = "Show memory utilization",
+  .description = "Show the daemon's memory use by module",
+  .help_long   =
+      "Lists the daemon's tracked heap allocations grouped by module\n"
+      "and purpose, with counts and bytes. This is process memory, not\n"
+      "what the bots remember about people (see show memstore).",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

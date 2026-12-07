@@ -862,13 +862,15 @@ static const cmd_decl_t bot_do_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "do",
   .usage       = "bot <name> do <move>",
-  .description = "Play one of the robot's emotion moves.",
+  .description = "Play one of the robot's emotion moves",
   .help_long   =
-      "The move is played by the robot's own daemon, on its own clock; "
-      "botman only names it and is told whether it started. Names come "
-      "from `show bot <name> moves`. A name the library does not hold "
-      "comes back as an http 404 rather than silence. The bot must "
-      "have the reachy method bound; any other bot is refused by name.",
+      "Have the robot play <move> from its library of recorded emotion\n"
+      "moves. The reply says whether the move started; a name the robot\n"
+      "does not know is refused by the robot. show bot <name> moves lists\n"
+      "the names. Only for a bot with a robot (the reachy method).\n"
+      "\n"
+      "Example:\n"
+      "  bot karan do cheerful1",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -885,16 +887,16 @@ static const cmd_decl_t bot_say_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "say",
   .usage       = "bot <name> say <text>",
-  .description = "Make the robot speak a line aloud.",
+  .description = "Make the robot speak a line aloud",
   .help_long   =
-      "Three hops: the text is synthesized by the tts model named in "
-      "bot.<name>.reachy.tts_model, the resulting WAV is uploaded to "
-      "the robot, and the robot plays it. Turn `bot <name> wobble on` "
-      "first and the head moves in time with the words. The voice and "
-      "rate come from bot.<name>.reachy.tts_voice and .tts_speed — "
-      "per bot, so two creatures sharing one body keep their own "
-      "voices; the model row itself is registered with "
-      "`llm add model tts ...`.",
+      "Turn <text> into speech in the bot's own voice and play it on the\n"
+      "robot's speaker. The voice is set per bot: bot.<name>.reachy.tts_model\n"
+      "(a registered tts model, required), .tts_voice and .tts_speed. With\n"
+      "wobble on, the head moves in time with the words. Only for a bot\n"
+      "with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  bot karan say Good morning, everyone.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -911,13 +913,14 @@ static const cmd_decl_t bot_wake_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "wake",
   .usage       = "bot <name> wake",
-  .description = "Bring the robot up out of rest.",
+  .description = "Bring the robot up out of rest",
   .help_long   =
-      "Enables the motors, then plays the daemon's wake_up move: the "
-      "head rises, the body re-centres, the antennas come down. Both "
-      "steps are needed — the daemon never raises torque on its own, "
-      "and a limp robot plays the whole move without stirring. Safe to "
-      "repeat; the motion takes about two and a half seconds.",
+      "Switch the motors on, then play the wake-up move: the head rises,\n"
+      "the body re-centres and the antennas come down, over about two and\n"
+      "a half seconds. Safe to repeat. Only for a bot with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  bot karan wake",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -931,13 +934,15 @@ static const cmd_decl_t bot_sleep_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "sleep",
   .usage       = "bot <name> sleep",
-  .description = "Settle the robot back into rest.",
+  .description = "Settle the robot back into rest",
   .help_long   =
-      "Plays the daemon's goto_sleep move: the robot lowers itself "
-      "into its shell over about two and a half seconds, and the "
-      "daemon drops torque once it arrives. It is then limp, and only "
-      "`bot <name> wake` will lift it again. `show bot <name> robot` "
-      "reports which of the two states it is in.",
+      "Play the go-to-sleep move: the robot lowers itself over about two\n"
+      "and a half seconds and its motors switch off when it arrives. It\n"
+      "then stays limp until bot <name> wake; show bot <name> robot says\n"
+      "which state it is in. Only for a bot with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  bot karan sleep",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -951,13 +956,14 @@ static const cmd_decl_t bot_volume_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "volume",
   .usage       = "bot <name> volume <0-100>",
-  .description = "Set the robot's speaker level.",
+  .description = "Set the robot's speaker level",
   .help_long   =
-      "Writes bot.<name>.reachy.volume and then applies it. The KV row "
-      "is the control surface and the robot is a cache of it: the "
-      "method driver re-applies that number on every connect, reload "
-      "and restart, so this is the level the bot keeps rather than the "
-      "level it happens to be at.",
+      "Set the speaker to <0-100> percent. The level is saved in\n"
+      "bot.<name>.reachy.volume and applied again every time the bot\n"
+      "connects to the robot, so it sticks. Only for a bot with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  bot karan volume 85",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -974,15 +980,18 @@ static const cmd_decl_t bot_track_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "track",
   .usage       = "bot <name> track <on|off> [weight]",
-  .description = "Make the robot follow faces with its head.",
+  .description = "Make the robot follow faces with its head",
   .help_long   =
-      "Face detection and the head motion that follows it both run on "
-      "the robot; botman only switches them on. The weight is how "
-      "strongly the head is pulled toward the face, from 0.0 to 1.0, "
-      "and defaults to 0.6 — high enough to be obviously alive, low "
-      "enough not to snap. It is stored in "
-      "bot.<name>.reachy.tracking_weight, where `off` is simply 0, and "
-      "re-applied whenever the bot connects.",
+      "Switch face following on or off; the robot does the detecting and\n"
+      "the moving itself. [weight], from 0.0 to 1.0 (default 0.6), is how\n"
+      "strongly the head is pulled toward a face. The setting is saved in\n"
+      "bot.<name>.reachy.tracking_weight (off is 0) and applied again on\n"
+      "every connect. Only for a bot with a robot.\n"
+      "\n"
+      "Examples:\n"
+      "  bot karan track on\n"
+      "  bot karan track on 0.3\n"
+      "  bot karan track off",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -999,12 +1008,15 @@ static const cmd_decl_t bot_wobble_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "wobble",
   .usage       = "bot <name> wobble <on|off>",
-  .description = "Let played audio drive the robot's head.",
+  .description = "Let played audio drive the robot's head",
   .help_long   =
-      "With wobbling enabled, ANY sound the daemon plays moves the "
-      "head in time with it. It costs nothing and it is what makes the "
-      "robot look like it is speaking rather than broadcasting. Stored "
-      "in bot.<name>.reachy.wobble and re-applied on every connect.",
+      "With wobble on, any sound the robot plays moves its head in time,\n"
+      "which makes it look like it is speaking. Saved in\n"
+      "bot.<name>.reachy.wobble and applied again on every connect. Only\n"
+      "for a bot with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  bot karan wobble on",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -1021,16 +1033,16 @@ static const cmd_decl_t show_bot_robot_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "robot",
   .usage       = "show bot <name> robot",
-  .description = "What the bot's robot is doing right now.",
+  .description = "What the bot's robot is doing right now",
   .help_long   =
-      "Two live reads in one card: the daemon's own status — its "
-      "state, version, whether it still holds the camera and "
-      "microphone, and the face it is currently tracking — and the "
-      "microphone array's direction of arrival, which is the bearing "
-      "it last heard a voice on and whether it is hearing one now. It "
-      "also reports whether the motors are on at all, which is the "
-      "difference between a robot ignoring you and one that "
-      "physically cannot answer.",
+      "A live card from the robot: its state and software version, whether\n"
+      "it holds its camera and microphone, whether the motors are on (off\n"
+      "means moves play but nothing moves), the face it is following, and\n"
+      "the direction it last heard a voice from and whether it hears one\n"
+      "now. Only for a bot with a robot.\n"
+      "\n"
+      "Example:\n"
+      "  show bot karan robot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -1044,13 +1056,15 @@ static const cmd_decl_t show_bot_moves_decl = {
   .module      = REACHYCMD_CTX,
   .name        = "moves",
   .usage       = "show bot <name> moves [filter]",
-  .description = "The emotion moves the robot knows.",
+  .description = "The emotion moves the robot knows",
   .help_long   =
-      "Asks the robot's daemon for the move library it ships with — 84 "
-      "recordings at daemon 1.9.0 — and prints them four to a line. A "
-      "filter narrows the list to names containing it, case "
-      "insensitively, which is the fast way to find every dance or "
-      "every way of saying no. Play one with `bot <name> do <move>`.",
+      "Ask the robot for its library of emotion moves and list them four\n"
+      "to a line. [filter] keeps only names containing it, ignoring case.\n"
+      "Play one with bot <name> do <move>. Only for a bot with a robot.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot karan moves\n"
+      "  show bot karan moves dance",
   .group       = USERNS_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,

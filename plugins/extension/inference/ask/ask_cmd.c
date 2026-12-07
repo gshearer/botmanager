@@ -2212,7 +2212,7 @@ static const char ask_cmd_help[] =
     "  ask -m <model> ...   ask exactly that model, from the allowlist\n"
     "  ask -e <effort> ...  how hard that model thinks before answering\n"
     "  ask -n <count> ...   the same question to that many models at once\n"
-    "  show ask             the request !ask would make on this bot\n"
+    "  show ask             the request ask would make on this bot\n"
     "  show ask queue       what is running and what is waiting\n"
     "\n"
     "A flag may appear anywhere in the line; everything left over is the\n"
@@ -2250,11 +2250,11 @@ static const char ask_cmd_help[] =
     "identified shares two between them.\n"
     "\n"
     "Examples:\n"
-    "  !ask why is the sky blue\n"
-    "  !a -m gfll summarize the CAP theorem\n"
-    "  !ask -e high derive the CAP theorem from first principles\n"
-    "  !ask -n 3 is a hot dog a sandwich\n"
-    "  !show ask";
+    "  ask why is the sky blue\n"
+    "  a -m claude-opus summarize the CAP theorem\n"
+    "  ask -e high derive the CAP theorem from first principles\n"
+    "  ask -n 3 is a hot dog a sandwich\n"
+    "  show ask";
 
 static const cmd_decl_t ask_decl = {
   .module      = ASK_CMD_CTX,
@@ -2273,7 +2273,7 @@ static const cmd_decl_t show_ask_decl = {
   .module      = ASK_CMD_CTX,
   .name        = "ask",
   .usage       = "show ask",
-  .description = "Report the model, effort and limits !ask would use here",
+  .description = "Report the model, effort and limits ask would use here",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2285,7 +2285,7 @@ static const cmd_decl_t show_ask_queue_decl = {
   .module      = ASK_CMD_CTX,
   .name        = "queue",
   .usage       = "show ask queue",
-  .description = "List the !ask queries running and waiting",
+  .description = "List the ask queries running and waiting",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

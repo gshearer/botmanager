@@ -350,8 +350,16 @@ static const cmd_decl_t remember_decl = {
       "picked up from ordinary conversation can never overwrite what\n"
       "you state here.\n"
       "\n"
-      "Keys are a fixed list — 'remember' with a key it does not keep\n"
-      "answers with the list. Use 'forget <key>' to drop one.",
+      "Keys are a fixed list — location, postal_code, birthday,\n"
+      "timezone, occupation, vehicle, pets, favorite_food and more;\n"
+      "a key it does not keep is answered with the whole list. Write\n"
+      "a birthday as MM-DD (03-14), or the bot cannot wish you one.\n"
+      "Use 'forget <key>' to drop one.\n"
+      "\n"
+      "Examples:\n"
+      "  remember postal_code 45069\n"
+      "  remember location West Chester, OH\n"
+      "  remember birthday 03-14",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -368,10 +376,15 @@ static const cmd_decl_t forget_decl = {
   .description = "Drop a fact the bot keeps about you",
   .help_long   =
       "Removes what the bot has stored under one key for you, and\n"
-      "only for you. 'forget vehicle' after you sell the car.\n"
+      "only for you. The keys are the ones 'remember' keeps; a key\n"
+      "it does not keep is answered with the list.\n"
       "\n"
       "The bot may learn it again from what you say later — this is\n"
-      "not a mute, it is an erasure of what is stored now.",
+      "not a mute, it is an erasure of what is stored now.\n"
+      "\n"
+      "Examples:\n"
+      "  forget vehicle\n"
+      "  forget location",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

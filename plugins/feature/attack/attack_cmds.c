@@ -1499,22 +1499,33 @@ static const cmd_decl_t attack_decl = {
   .module      = "attack",
   .name        = "attack",
   .usage       = "attack <nick>|--end",
-  .description = "Attack another combatant in the pit.",
+  .description = "Attack another combatant in the pit",
   .help_long   =
-      "Every combatant enters with full health. Damage is rolled the "
-      "same way for everyone, and a blow in the top band counts as a "
-      "critical hit; the first to reach 0 hit points ends the round "
-      "and, where the protocol allows it, leaves the channel feet "
-      "first. You may strike once per wave — once every living "
-      "combatant has swung, the wave turns and anyone may go again. "
-      "Targets must be registered users who are present in the room. "
-      "A blow occasionally goes wide and lands on every combatant but "
-      "the one who swung, for the same damage each — "
-      "`plugin.attack.aoe_chance_pct` is how often, and it needs at "
-      "least two others standing. "
-      "A fight also has a life of its own and expires on its own "
-      "clock; `attack --end` stops one early, and anyone who can "
-      "attack can end it.",
+      "A brawl game for group chat. Attacking someone pulls you both into\n"
+      "this room's fight, starting one if none is running. Everyone\n"
+      "enters at full health, each is dealt a character class that\n"
+      "changes only the words, and the damage roll is the same for all.\n"
+      "\n"
+      "  attack <nick>    strike another combatant\n"
+      "  attack --end     stop this room's fight early; anyone who can\n"
+      "                   attack may, and nobody wins it\n"
+      "  heal [nick]      mend instead of striking (some classes only)\n"
+      "  defer            skip your turn for a heavier next one\n"
+      "\n"
+      "You get one turn per wave; once every living combatant has taken\n"
+      "one, the wave turns. The target must be a registered user (or an\n"
+      "opted-in bot) who is in the room, and not you. A blow sometimes\n"
+      "goes wide and hits everyone else in the fight, and a blow can\n"
+      "leave a wound that keeps hurting for a while. The first to reach\n"
+      "0 health dies and the round ends; on IRC, where the bot has the\n"
+      "power, the fallen is removed from the channel or the network too.\n"
+      "A fight nobody touches for a while is over, and the next attack\n"
+      "starts a new one. Only identified users can play. show attack\n"
+      "rules has the live numbers.\n"
+      "\n"
+      "Examples:\n"
+      "  attack pops\n"
+      "  attack --end",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,
@@ -1528,15 +1539,14 @@ static const cmd_decl_t attack_reload_decl = {
   .module      = "attack",
   .name        = "reload",
   .usage       = "attack reload",
-  .description = "Re-read the character sheets from disk.",
+  .description = "Re-read the character sheets from disk",
   .help_long   =
-      "Re-scans `plugin.attack.classes_path`, re-parses every sheet in "
-      "it, and swaps the whole registry at once — a sheet that fails "
-      "validation leaves the previously loaded set untouched for every "
-      "other class. Replies with the tally and names each rejected "
-      "file; the log carries the line number and the reason. Note that "
-      "a combatant nicknamed `reload` cannot be attacked, because this "
-      "child resolves before the root command's argument.",
+      "Re-scans the folder named by plugin.attack.classes_path, re-reads\n"
+      "every character sheet in it and swaps the whole set at once. A\n"
+      "sheet that fails its checks is left out and named in the reply;\n"
+      "the log carries the line and the reason. Admin only, no\n"
+      "arguments. Because of this subcommand, a player nicknamed reload\n"
+      "cannot be attacked.",
   .group       = USERNS_GROUP_ADMIN,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1548,19 +1558,22 @@ static const cmd_decl_t heal_decl = {
   .module      = "attack",
   .name        = "heal",
   .usage       = "heal [nick]",
-  .description = "Mend a combatant instead of striking one.",
+  .description = "Mend a combatant instead of striking one",
   .help_long   =
-      "Only a combatant whose character class knows healing may heal — "
-      "`show attack classes` says which do. Healing spends your turn "
-      "for the wave exactly as an attack does, so it is a trade and "
-      "never a free action, and it is the one thing a class can do that "
-      "another cannot. With no argument you mend yourself, which is "
-      "allowed and is the common case. How much is restored is rolled "
-      "by the pit, not by your class: a minor mend restores "
-      "`plugin.attack.heal.minor_min`..`minor_max` hit points and a "
-      "major one `major_min`..`major_max`. Nobody can be healed past "
-      "the health they started with, and the number announced is always "
-      "the number the health bar moved.",
+      "Restore health to yourself or another combatant in this room's\n"
+      "fight. Only some character classes can heal; show attack classes\n"
+      "says which. Healing uses your turn for the wave just as an attack\n"
+      "does. With no nick you mend yourself.\n"
+      "\n"
+      "The pit rolls a minor or a major mend, the same for every class,\n"
+      "and nobody is healed past the health they started with. You\n"
+      "cannot heal the dead, someone already whole, or someone not in\n"
+      "the fight, and those refusals cost no turn. Healing never starts\n"
+      "a fight; only attack does. show attack rules has the amounts.\n"
+      "\n"
+      "Examples:\n"
+      "  heal\n"
+      "  heal pops",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,
@@ -1573,19 +1586,19 @@ static const cmd_decl_t defer_decl = {
   .module      = "attack",
   .name        = "defer",
   .usage       = "defer",
-  .description = "Give up your turn for a heavier next one.",
+  .description = "Give up your turn for a heavier next one",
   .help_long   =
-      "Surrendering a turn buys a bonus on your next attack or heal. "
-      "The bonus is rolled by the pit — `plugin.attack.defer.step_min_pct` "
-      "to `step_max_pct` — and deferrals ADD, so hesitating twice is "
-      "worth roughly twice as much; `plugin.attack.defer.bonus_cap_pct` "
-      "is the hard ceiling and defaults to at most double damage. You "
-      "may defer `plugin.attack.defer.max` times per round. It costs "
-      "your turn for the wave exactly as swinging does, and the bonus "
-      "scales the number only: the words you speak still come from the "
-      "band your roll landed in, and the ⚡ badge on the line is what "
-      "explains the difference. A bonus dies with its round if you never "
-      "get to spend it.",
+      "Skip your turn this wave to bank a bonus on your next attack or\n"
+      "heal. The bonus is rolled; deferring again adds to it, up to a\n"
+      "ceiling, and you may defer only a few times per round. It uses\n"
+      "your turn for the wave just as swinging does, and an unspent\n"
+      "bonus is lost when the round ends. The bonus raises the number\n"
+      "only, and the line that spends it carries a lightning badge.\n"
+      "You must already be in a fight; deferring never starts one. Takes\n"
+      "no arguments. show attack rules has the live percentages.\n"
+      "\n"
+      "Example:\n"
+      "  defer",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,

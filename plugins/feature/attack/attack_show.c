@@ -1133,14 +1133,18 @@ static const cmd_decl_t show_attack_decl = {
   .module      = "attack",
   .name        = "attack",
   .usage       = "show attack",
-  .description = "The current round in this pit.",
+  .description = "The current round in this pit",
   .help_long   =
-      "Draws the round burning in this room: every combatant's health, "
-      "what they have dealt and taken, the heaviest blow struck, and "
-      "who has yet to swing this wave. In a direct message, where there "
-      "is no room to speak of, it shows whichever brawl in the "
-      "namespace was last touched. A finished round keeps its card "
-      "until the next one opens.",
+      "Draws this room's fight: every combatant's health and class, what\n"
+      "they have dealt and taken, the heaviest blow struck, and who has\n"
+      "yet to swing this wave. A finished round keeps its card until the\n"
+      "next one opens. In a direct message it shows whichever fight was\n"
+      "touched last. Takes no arguments.\n"
+      "\n"
+      "  show attack           this room's fight\n"
+      "  show attack rules     how the game works, with live numbers\n"
+      "  show attack classes   the character classes\n"
+      "  show attack scores    lifetime standings",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1152,12 +1156,12 @@ static const cmd_decl_t show_attack_scores_decl = {
   .module      = "attack",
   .name        = "scores",
   .usage       = "show attack scores",
-  .description = "Lifetime standings for every combatant.",
+  .description = "Lifetime standings for every combatant",
   .help_long   =
-      "Everyone in this namespace who has ever fought, ordered by the "
-      "damage they have dealt: rounds entered, kills, deaths, damage "
-      "given and taken, critical hits, and their heaviest single blow. "
-      "The row count is `plugin.attack.scoreboard_rows`.",
+      "Everyone here who has ever fought, most damage dealt first:\n"
+      "rounds entered, kills, deaths, damage given and taken, critical\n"
+      "hits and their heaviest single blow. The operator sets how many\n"
+      "rows show (plugin.attack.scoreboard_rows). Takes no arguments.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1169,19 +1173,16 @@ static const cmd_decl_t show_attack_classes_decl = {
   .module      = "attack",
   .name        = "classes",
   .usage       = "show attack classes",
-  .description = "The character classes a combatant may be dealt.",
+  .description = "The character classes a combatant may be dealt",
   .help_long   =
-      "One row per loaded character sheet: how many damage moves it "
-      "carries, how many afflictions it can inflict, how many heals it "
-      "knows, and what it is. Below the table, what the four damage "
-      "tiers actually pay at the current tunables. A class changes "
-      "only the WORDS the pit speaks — the engine rolls the same "
-      "numbers for everybody, and a sheet with forty critical lines "
-      "hits exactly as hard as one with a single line. Everyone in a "
-      "round is dealt a different class, and a brawl with more "
-      "combatants than there are sheets starts repeating them. Sheets "
-      "live in `plugin.attack.classes_path` and are re-read by `attack "
-      "reload`.",
+      "One row per character class: how many attack moves it has, how\n"
+      "many lingering wounds it can inflict, how many heals it knows, and\n"
+      "what it is. Below the table, what the four damage tiers pay at the\n"
+      "current settings. A class changes only the words the pit speaks;\n"
+      "every class rolls the same numbers. Everyone in a round is dealt a\n"
+      "different class until there are more fighters than classes. An\n"
+      "admin adds classes as files and loads them with attack reload.\n"
+      "Takes no arguments.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1193,16 +1194,13 @@ static const cmd_decl_t show_attack_rules_decl = {
   .module      = "attack",
   .name        = "rules",
   .usage       = "show attack rules",
-  .description = "How the pit works, at the numbers it is running now.",
+  .description = "How the pit works, at the numbers it is running now",
   .help_long   =
-      "The whole game in one card: what a swing rolls, what a mend "
-      "restores, what surrendering a turn buys, how an affliction pays "
-      "itself out, when a blow goes wide, and what ends a round. Every "
-      "figure is read from the live tunables rather than written down, "
-      "so the card cannot go stale when an operator turns a knob — the "
-      "damage bands at the foot come from the same function the "
-      "renderer asks, and describe the pit exactly as it will play the "
-      "next blow.",
+      "The whole game in one card: what a swing rolls, what a heal\n"
+      "restores, what deferring a turn buys, how a lingering wound plays\n"
+      "out, when a blow goes wide, and what ends a round. Every figure is\n"
+      "read from the live settings, so the card is always current; a\n"
+      "feature the operator switched off says so. Takes no arguments.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

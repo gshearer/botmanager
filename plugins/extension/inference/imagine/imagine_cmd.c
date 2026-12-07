@@ -1975,11 +1975,11 @@ static const char imagine_cmd_help[] =
     "identified shares a single entry between them.\n"
     "\n"
     "Examples:\n"
-    "  !imagine a red panda in a chef hat\n"
-    "  !ig -m noctq4 a neon city skyline at dusk\n"
-    "  !ig -n 3 a lighthouse in a thunderstorm\n"
-    "  !show imagine\n"
-    "  !show imagine queue";
+    "  imagine a red panda in a chef hat\n"
+    "  ig -m noctq4 a neon city skyline at dusk\n"
+    "  ig -n 3 a lighthouse in a thunderstorm\n"
+    "  show imagine\n"
+    "  show imagine queue";
 
 static const cmd_decl_t imagine_decl = {
   .module      = IMG_CMD_CTX,
@@ -1998,7 +1998,7 @@ static const cmd_decl_t show_imagine_decl = {
   .module      = IMG_CMD_CTX,
   .name        = "imagine",
   .usage       = "show imagine",
-  .description = "Report the model, settings and hosting !imagine would use"
+  .description = "Report the model, settings and hosting imagine would use"
                  " here",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
@@ -2011,7 +2011,7 @@ static const cmd_decl_t show_imagine_queue_decl = {
   .module      = IMG_CMD_CTX,
   .name        = "queue",
   .usage       = "show imagine queue",
-  .description = "List the !imagine renders running and waiting",
+  .description = "List the imagine renders running and waiting",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

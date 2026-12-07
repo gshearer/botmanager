@@ -784,6 +784,16 @@ static const cmd_decl_t identify_decl = {
   .name        = "identify",
   .usage       = "identify <username> <password>",
   .description = "Authenticate with the bot",
+  .help_long   =
+      "Logs this connection in as your account, for when the bot does\n"
+      "not already recognise you from where you connect. Works only in\n"
+      "a private message, since the password is on the line.\n"
+      "The login survives a nick change and lasts while you are active\n"
+      "or share a channel with the bot; it ends when you quit, or with\n"
+      "'deauth'. A wrong name and a wrong password get the same answer.\n"
+      "\n"
+      "Example:\n"
+      "  identify alice correct-horse-battery",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -797,6 +807,10 @@ static const cmd_decl_t deauth_decl = {
   .name        = "deauth",
   .usage       = "deauth",
   .description = "End your authenticated session",
+  .help_long   =
+      "Drops the login 'identify' gave this connection. If the bot\n"
+      "knows you from where you connect rather than from a login, there\n"
+      "is nothing to drop and it says so.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -808,6 +822,16 @@ static const cmd_decl_t register_decl = {
   .name        = "register",
   .usage       = "register <password>",
   .description = "Set password for a discovered account",
+  .help_long   =
+      "For an account the bot made for you by recognising where you\n"
+      "connect from, and which has no password yet: sets one and logs\n"
+      "you in. Works only in a private message. An account that already\n"
+      "has a password uses 'identify' instead, and changes it with\n"
+      "'user password <old> <new>'. The password must meet the\n"
+      "password policy.\n"
+      "\n"
+      "Example:\n"
+      "  register correct-horse-battery",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -822,6 +846,15 @@ static const cmd_decl_t id_decl = {
   .name        = "id",
   .usage       = "id [nickname]",
   .description = "Show identity info for yourself, a nick, or the channel",
+  .help_long   =
+      "Shows which account the bot takes a nick to be, whether that\n"
+      "nick is identified (acting as the account) or only recognised,\n"
+      "and the account's groups. With a nick, that person. With nothing,\n"
+      "in a channel: everyone in it; in a private message: you.\n"
+      "\n"
+      "Examples:\n"
+      "  id\n"
+      "  id alice",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

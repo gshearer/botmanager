@@ -50,6 +50,18 @@ static const cmd_decl_t bot_dossiersweep_decl = {
   .name        = "dossiersweep",
   .usage       = "bot <name> dossiersweep",
   .description = "Fire one LLM fact-extraction sweep for this bot now",
+  .help_long   =
+      "Reads the conversation this bot has logged since its last sweep\n"
+      "and asks its chat model what the people in it said about\n"
+      "themselves, now rather than on the schedule. Waits for the model\n"
+      "and reports how many facts it wrote and how long it took.\n"
+      "\n"
+      "Reports 0 without saying why when behavior.fact_extract.enabled\n"
+      "is off for the bot, when behavior.fact_extract.max_per_hour has\n"
+      "been reached, or when nothing new has been said.\n"
+      "\n"
+      "Example:\n"
+      "  bot mybot dossiersweep",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -320,10 +332,19 @@ cmd_dossier_fact_del(const cmd_ctx_t *ctx)
 static const cmd_decl_t dossier_decl = {
   .module      = "dossier",
   .name        = "dossier",
-  .usage       = "dossier <subcommand> ...",
-  .description = "Dossier admin mutators",
-  .help_long   = "Manages dossiers in a namespace.\n"
-                 "Subcommands: merge, split, fact",
+  .usage       = "dossier <merge|split|fact|channel> ...",
+  .description = "Correct what the bots know about people and channels",
+  .help_long   = "A dossier is everything the bots have gathered about one\n"
+                 "person in a namespace: the nick/user/host signatures\n"
+                 "they were seen under, and facts about them. These\n"
+                 "commands correct it by hand:\n"
+                 "\n"
+                 "  merge    fold several dossiers into one, owned by a user\n"
+                 "  split    move one signature out into a new dossier\n"
+                 "  fact     set or delete a single fact\n"
+                 "  channel  correct a channel's dossier\n"
+                 "\n"
+                 "'show dossier' lists and details them.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -337,10 +358,14 @@ static const cmd_decl_t dossier_merge_decl = {
   .usage       = "dossier merge <bot> <username> <id> [<id>...]",
   .description = "Merge dossiers into the first id and attach to user",
   .help_long   =
-      "First id is the survivor. Remaining ids are absorbed via\n"
-      "dossier_merge(), then the survivor is attached to the named\n"
-      "user via dossier_set_user(). All ids must be in the named\n"
-      "bot's userns.",
+      "The first id survives: the rest are folded into it, and it is\n"
+      "then attached to <username>, the account in <bot>'s namespace.\n"
+      "With one id it only attaches. The ids being merged must share\n"
+      "the survivor's namespace, which should be <bot>'s; at most 32\n"
+      "ids. 'show dossiers candidates' suggests which to merge.\n"
+      "\n"
+      "Example:\n"
+      "  dossier merge mybot alice 42 57 103",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -359,11 +384,14 @@ static const cmd_decl_t dossier_split_decl = {
   .usage       = "dossier split <signature_id>",
   .description = "Detach a signature into a new dossier (facts not migrated)",
   .help_long   =
-      "Best-effort split: the named signature row is reassigned to\n"
-      "a brand-new dossier in the same namespace, inheriting the\n"
-      "source dossier's display_label. Facts stay on the source --\n"
-      "dossier_facts has no source-signature provenance. The source\n"
-      "must retain at least one remaining signature.",
+      "Moves one signature (a nick/user/host the bots saw) out of its\n"
+      "dossier into a brand-new one in the same namespace, with the\n"
+      "same label. Facts stay on the original, since nothing records\n"
+      "which signature they came from. The original must keep at least\n"
+      "one signature.\n"
+      "\n"
+      "Example:\n"
+      "  dossier split 318",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -378,8 +406,8 @@ static const cmd_decl_t dossier_split_decl = {
 static const cmd_decl_t dossier_fact_decl = {
   .module      = "dossier",
   .name        = "fact",
-  .usage       = "dossier fact",
-  .description = "Dossier-fact mutators (set, del)",
+  .usage       = "dossier fact <set|del> ...",
+  .description = "Set or delete one fact on a dossier",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -394,33 +422,25 @@ static const cmd_decl_t dossier_fact_set_decl = {
   .usage       = "dossier fact set <dossier_id> <kind> <key> <value> [conf]",
   .description = "Admin-seed a fact on a dossier (source=admin_seed)",
   .help_long   =
-      "Writes a single fact onto a dossier, bypassing the LLM\n"
-      "extractor. The row is stamped source='admin_seed' and upserted\n"
-      "with REPLACE merge policy, so a subsequent admin set overrides\n"
-      "whatever the extractor (or a prior admin seed) wrote. The fact\n"
-      "becomes visible in the llm prompt's 'ABOUT PEOPLE MENTIONED'\n"
-      "block the next time the bot resolves this dossier.\n"
+      "Writes one fact onto a dossier by hand. It overwrites whatever\n"
+      "is stored under the same dossier, kind and key, and it outranks\n"
+      "anything the bots learn or the person states with 'remember',\n"
+      "whatever its confidence; it never decays. Bots use it the next\n"
+      "time the person comes up. Chores that act only on what a person\n"
+      "said themselves (birthday wishes, follow-ups) ignore it.\n"
       "\n"
-      "Arguments:\n"
-      "  dossier_id  Numeric dossier id (see /show dossier, or\n"
-      "              /show dossiers candidates <bot> <user>).\n"
-      "              Must exist in the database.\n"
-      "  kind        One of preference | attribute | relation | event |\n"
-      "              opinion | freeform. Determines how the llm reply\n"
-      "              pipeline frames the fact in the prompt.\n"
-      "  key         Short stable slug (e.g. 'pronouns', 'hometown',\n"
-      "              'favorite_editor'). Combined with (dossier_id, kind)\n"
-      "              for dedupe: a second set with the same triple\n"
-      "              overwrites the existing row.\n"
-      "  value       Free-form value. Quote if it contains spaces.\n"
-      "  conf        Optional confidence, 0.0-1.0 (default 1.0). Lower\n"
-      "              values let a higher-confidence LLM extraction\n"
-      "              override later.\n"
+      "  dossier_id  from 'show dossier' or 'show dossiers candidates'\n"
+      "  kind        preference | attribute | relation | event |\n"
+      "              opinion | freeform\n"
+      "  key         short stable name (pronouns, hometown, employer)\n"
+      "  value       one word, or quoted if it has spaces\n"
+      "  conf        confidence 0.0-1.0, default 1.0 (out of range\n"
+      "              is read as 1.0)\n"
       "\n"
       "Examples:\n"
-      "  /dossier fact set 42 attribute pronouns she/her\n"
-      "  /dossier fact set 42 preference favorite_editor neovim 0.9\n"
-      "  /dossier fact set 17 relation employer \"ACME Corp\"",
+      "  dossier fact set 42 attribute pronouns she/her\n"
+      "  dossier fact set 42 preference favorite_editor neovim 0.9\n"
+      "  dossier fact set 17 relation employer \"ACME Corp\"",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -439,17 +459,12 @@ static const cmd_decl_t dossier_fact_del_decl = {
   .usage       = "dossier fact del <fact_id>",
   .description = "Delete a dossier-fact by id",
   .help_long   =
-      "Removes a single row from dossier_facts. The id is the row's\n"
-      "own primary key (NOT the dossier_id). Find it via\n"
-      "/show dossier <dossier_id>, which renders each fact with its\n"
-      "fact-id prefix.\n"
+      "Deletes one fact by its own id — not the dossier's id. Works\n"
+      "only in a private message. 'show dossier <id>' does not print\n"
+      "fact ids, so today the id has to come from the database.\n"
       "\n"
-      "Arguments:\n"
-      "  fact_id     Primary-key id of the dossier_facts row.\n"
-      "\n"
-      "Examples:\n"
-      "  /dossier fact del 312\n"
-      "  /dossier fact del 9",
+      "Example:\n"
+      "  dossier fact del 312",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,

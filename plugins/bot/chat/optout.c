@@ -761,7 +761,14 @@ static const cmd_decl_t optout_decl = {
       "of. It lasts until you 'optin', on every bot that shares this\n"
       "one's memory of you. The bot keeps what it knows — it stops\n"
       "acting on it. Anything you ask for yourself, like a reminder or\n"
-      "a weather lookup, is untouched.",
+      "a weather lookup, is untouched; opted-out price watches stay set\n"
+      "but silent. For identified users. Nobody can opt anyone else out:\n"
+      "'for <nick>' is answered, never applied.\n"
+      "\n"
+      "Examples:\n"
+      "  optout birthdays\n"
+      "  optout weather followups\n"
+      "  optout",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -772,13 +779,17 @@ static const cmd_decl_t optout_decl = {
 static const cmd_decl_t optin_decl = {
   .module      = "chat",
   .name        = "optin",
-  .usage       = "optin <weather|birthdays|followups|prices|all ...>",
+  .usage       = "optin [weather|birthdays|followups|prices|all ...]",
   .description = "Undo an optout",
   .help_long   =
       "Lets the bot do again what you opted out of: weather, birthdays,\n"
       "followups, prices, or all. Opting back into one after 'optout\n"
       "all' leaves the rest off. With nothing named it lists what you\n"
-      "have opted out of.",
+      "have opted out of. For identified users, and only for yourself.\n"
+      "\n"
+      "Examples:\n"
+      "  optin weather\n"
+      "  optin all",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

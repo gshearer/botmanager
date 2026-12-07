@@ -1492,19 +1492,29 @@ static const cmd_decl_t pricewatch_decl = {
   .description = "Be told once when a pair crosses a price",
   .help_long   =
       "Watches a trading pair and tells you, in the bot's own voice,\n"
-      "the first time it trades above (or below) the price you name:\n"
-      "'pricewatch BTC-USD below 90000'. Set it in a channel and the\n"
-      "answer lands there; set it in a DM and it comes back as a DM.\n"
+      "the first time it reaches or passes the price you name. Set it\n"
+      "in a channel and the answer lands there; set it in a DM and it\n"
+      "comes back as a DM.\n"
       "\n"
-      "It fires ONCE — ask again to re-arm. Prices read like 90000,\n"
-      "90k or $1.25, and a bare symbol means the dollar pair, so BTC\n"
-      "is BTC-USD. Only pairs on this bot's watchlist can be watched;\n"
-      "'show bot <name> watchlist' is the list, and an admin curates\n"
-      "it with 'bot <name> watchlist add <PAIR>'.\n"
+      "  <PAIR>         BTC-USD or btc/usd; a bare symbol (BTC) means\n"
+      "                 the dollar pair\n"
+      "  above | below  also over/under, up/down, > or <\n"
+      "  <price>        90000, 90k, 1.5m, $90,000 or 0.42\n"
+      "\n"
+      "It fires ONCE — ask again to re-arm. Only pairs on this bot's\n"
+      "watchlist can be watched: 'show bot <name> watchlist' is the\n"
+      "list, and an admin curates it. You may hold up to\n"
+      "behavior.soul.deferred.max_pending (default 10) armed watches.\n"
+      "An operator must turn the chore on:\n"
+      "behavior.soul.pricewatch.enabled.\n"
       "\n"
       "Public market data only — the bot reads prices and never\n"
       "trades. 'pricewatch list' shows yours (spent ones for a day\n"
-      "after); 'pricewatch cancel <id>' drops one.",
+      "after); 'pricewatch cancel <id>' drops one.\n"
+      "\n"
+      "Examples:\n"
+      "  pricewatch BTC-USD below 90000\n"
+      "  pricewatch eth above 4k",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1520,7 +1530,8 @@ static const cmd_decl_t pricewatch_list_decl = {
   .usage       = "pricewatch list",
   .description = "List your price watches, armed and recently spent",
   .help_long   =
-      "Everything you have watching, with the id 'pricewatch cancel'\n"
+      "Everything you have watching — id, pair, direction, price and\n"
+      "where the answer will land — with the id 'pricewatch cancel'\n"
       "takes. A watch that has already fired stays listed as (spent)\n"
       "for a day so you can see that it did.",
   .group       = USERNS_GROUP_EVERYONE,
@@ -1538,7 +1549,10 @@ static const cmd_decl_t pricewatch_cancel_decl = {
   .help_long   =
       "Drops an armed watch. Yours to cancel means you set it; an\n"
       "admin may cancel any watch in the namespace. A spent watch has\n"
-      "nothing left to cancel.",
+      "nothing left to cancel. 'pricewatch list' shows the ids.\n"
+      "\n"
+      "Example:\n"
+      "  pricewatch cancel 12",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1555,16 +1569,21 @@ static const cmd_decl_t bot_watchlist_decl = {
   .usage       = "bot <name> watchlist <add|del> <PAIR>",
   .description = "Curate what a bot is willing to watch prices on",
   .help_long   =
-      "Adds or removes an exchange product id (BTC-USD; a bare symbol\n"
-      "means the dollar pair) from this bot's watchlist. Users may set\n"
-      "price watches only on listed pairs, which is the whole scope\n"
-      "fence: public market data, no trading.\n"
+      "Adds or removes ('del' or 'rm') an exchange product id (BTC-USD;\n"
+      "a bare symbol means the dollar pair) from this bot's watchlist.\n"
+      "Users may set price watches only on listed pairs, which is the\n"
+      "whole scope fence: public market data, no trading. Prices come\n"
+      "from the exchange behavior.soul.pricewatch.exchange names.\n"
       "\n"
       "A pair is not checked against the exchange here — the next\n"
       "sweep prices it, and 'show bot <name> watchlist' shows what it\n"
       "found, so a pair that never gets a price is one the exchange\n"
       "does not publish. Removing a pair also cancels the armed\n"
-      "watches on it, and says how many.",
+      "watches on it, and says how many.\n"
+      "\n"
+      "Examples:\n"
+      "  bot mybot watchlist add BTC-USD\n"
+      "  bot mybot watchlist del DOGE",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1585,7 +1604,8 @@ static const cmd_decl_t show_bot_watchlist_decl = {
       "One line per pair: the last price the sweep saw, how long ago\n"
       "it saw it, and how many watches are armed against it. A pair\n"
       "with no price has not been priced yet — either the sweep has\n"
-      "not run or the exchange does not publish that pair.",
+      "not run or the exchange does not publish that pair. The heading\n"
+      "names the exchange and says so when the chore is switched off.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -156,9 +156,14 @@ static const cmd_decl_t roulette_decl = {
       "Spin the cylinder and squeeze the trigger. One of six chambers\n"
       "holds a live round; the other five are empty. Every pull is an\n"
       "independent one-in-six gamble \xe2\x80\x94 the revolver keeps no memory.\n"
+      "Takes no arguments. Short form: rr\n"
+      "\n"
+      "On IRC, if the bot is an IRC operator, losing is real: the loser\n"
+      "is disconnected from the network. Anywhere else the bang is\n"
+      "only words.\n"
       "\n"
       "Example:\n"
-      "  !roulette",
+      "  roulette",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

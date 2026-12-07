@@ -83,7 +83,8 @@ static const cmd_decl_t coinflip_decl = {
   .usage       = "coinflip",
   .description = "Flip a coin",
   .help_long   = "Flip a fair coin and hear about it.\n"
-                 "Takes no arguments; the coin has already made up its mind.",
+                 "Takes no arguments; the coin has already made up its mind.\n"
+                 "Short form: cf",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

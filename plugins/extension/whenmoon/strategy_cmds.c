@@ -634,10 +634,21 @@ static const cmd_decl_t whenmoon_strategy_decl = {
   .module      = "whenmoon",
   .name        = "strategy",
   .usage       = "whenmoon strategy <verb> ...",
-  .description = "Trading-strategy registry controls.",
-  .help_long   = "Subcommands: attach <market_id> <name>,"
-                 " detach <market_id> <name>,"
-                 " reload <name>.",
+  .description = "Attach, detach or reload a market's trading strategy",
+  .help_long   =
+      "A strategy is a loaded plugin that reads a market's candles and\n"
+      "advises buy or sell; the market's mode decides what happens next.\n"
+      "A market runs at most one strategy.\n"
+      "\n"
+      "  attach <market> <strategy>   give a running market a strategy\n"
+      "  detach <market> <strategy>   take it away\n"
+      "  reload <strategy>            load a fresh build of a strategy\n"
+      "\n"
+      "Loaded strategies and their parameters: show whenmoon strategy.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon strategy attach coinbase-btc-usd example_sma_cross\n"
+      "  whenmoon strategy reload example_sma_cross",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -649,14 +660,23 @@ static const cmd_decl_t whenmoon_strategy_decl = {
 static const cmd_decl_t whenmoon_strategy_attach_decl = {
   .module      = "whenmoon",
   .name        = "attach",
-  .usage       = "whenmoon strategy attach <market_id> <strategy_name>",
-  .description = "Attach a strategy to a running market."
-                 " Registers per-attachment KV override slots at"
-                 " plugin.whenmoon.market.<id>.strategy.<name>.<param>"
-                 " and runs the strategy's init() callback. Strategy must"
-                 " already be loaded (visible via /show whenmoon strategy)."
-                 " A market holds exactly one strategy (WM-MI-3) — attaching"
-                 " to an occupied market fails; detach first.",
+  .usage       = "whenmoon strategy attach <exch>-<base>-<quote>[@<instance>]"
+                 " <strategy>",
+  .description = "Give a running market a strategy (kept on restart)",
+  .help_long   =
+      "Attaches a loaded strategy to a running market and remembers the\n"
+      "pairing, so the market re-attaches it whenever it starts. The\n"
+      "market then fills in whatever candle history the strategy needs\n"
+      "before acting on its advice. A market holds one strategy: detach\n"
+      "the current one first. Per-market overrides of the strategy's\n"
+      "parameters are operator settings under\n"
+      "plugin.whenmoon.market.<market>.strategy.<strategy>.<param>.\n"
+      "\n"
+      "Attaching does not arm the market: its mode still decides whether\n"
+      "advice is ignored, paper-traded or really traded.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon strategy attach coinbase-btc-usd example_sma_cross",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -668,11 +688,17 @@ static const cmd_decl_t whenmoon_strategy_attach_decl = {
 static const cmd_decl_t whenmoon_strategy_detach_decl = {
   .module      = "whenmoon",
   .name        = "detach",
-  .usage       = "whenmoon strategy detach <market_id> <strategy_name>",
-  .description =
-      "Detach a strategy from a running market."
-      " Calls the strategy's finalize() and frees the per-attachment"
-      " context. KV override slots persist for inspection.",
+  .usage       = "whenmoon strategy detach <exch>-<base>-<quote>[@<instance>]"
+                 " <strategy>",
+  .description = "Remove a market's strategy",
+  .help_long   =
+      "Detaches the strategy from the market and forgets the pairing, so\n"
+      "it is not re-attached on restart. The market keeps running with no\n"
+      "advice, and keeps any open position. Parameter overrides set for\n"
+      "this pairing are left in place.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon strategy detach coinbase-btc-usd example_sma_cross",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -684,12 +710,19 @@ static const cmd_decl_t whenmoon_strategy_detach_decl = {
 static const cmd_decl_t whenmoon_strategy_reload_decl = {
   .module      = "whenmoon",
   .name        = "reload",
-  .usage       = "whenmoon strategy reload <strategy_name>",
-  .description = "Detach all attachments, dlclose the strategy plugin,"
-                 " dlopen it (picks up a fresh build), re-init, and re-attach"
-                 " the captured attachments automatically (WM-RELOAD-1); the"
-                 " reply carries detached/reattached counts and misses are"
-                 " logged.",
+  .usage       = "whenmoon strategy reload <strategy>",
+  .description = "Load a fresh build of a strategy and re-attach it",
+  .help_long   =
+      "Detaches the strategy from every market using it, unloads its\n"
+      "plugin, loads it again from disk (picking up a new build), and\n"
+      "re-attaches it to the same markets. The reply counts how many were\n"
+      "detached and re-attached; any that failed are named in the log and\n"
+      "need whenmoon strategy attach by hand. Also recovers a strategy\n"
+      "that a plain plugin reload left unknown to whenmoon. To reload\n"
+      "while backtests may be running, use whenmoon backtest reload.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon strategy reload example_sma_cross",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -701,13 +734,18 @@ static const cmd_decl_t whenmoon_strategy_reload_decl = {
 static const cmd_decl_t show_whenmoon_strategy_decl = {
   .module      = "whenmoon",
   .name        = "strategy",
-  .usage       = "show whenmoon strategy [<name>]",
-  .description = "List loaded strategies (no arg) or show details for one.",
-  .help_long   = "With no argument: one-line per loaded strategy with name,"
-                 " version, grains_mask, param count, and live attachment"
-                 " count.\n"
-                 "With a name: full meta + param schema + per-attachment"
-                 " bars_seen / signals_emitted / last_signal.",
+  .usage       = "show whenmoon strategy [<strategy>]",
+  .description = "Loaded strategies, or one strategy in detail",
+  .help_long   =
+      "With no name: one line per loaded strategy with its version, candle\n"
+      "grains, parameter count and how many markets use it.\n"
+      "With a name: its file, the history it needs per grain, every\n"
+      "parameter with type, default, range and meaning, and each market it\n"
+      "is attached to with bars seen, signals sent and the last signal.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon strategy\n"
+      "  show whenmoon strategy example_sma_cross",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

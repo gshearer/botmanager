@@ -902,7 +902,7 @@ static const cmd_decl_t show_acquire_decl = {
   .module      = ACQUIRE_CTX,
   .name        = "acquire",
   .usage       = "show acquire",
-  .description = "Show acquisition engine state + lifetime counters",
+  .description = "Show acquisition engine state and lifetime counters",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -918,12 +918,13 @@ static const cmd_decl_t show_acquire_hosts_decl = {
   .usage       = "show acquire hosts",
   .description = "Hosts acquisition cannot read, and the ones it skips",
   .help_long   =
-      "Lists hosts whose result pages have failed (401, 403, 451, or a"
-      " page under acquire.page_min_usable_bytes) since their last"
-      " success, and when each skip expires. Also prints the operator"
-      " rule, acquire.page_url_skip_regex, which skips by URL without"
-      " learning anything. Both apply to acquisition's own fetches only;"
-      " !search and !news are untouched.",
+      "Sites whose pages acquisition has failed to read since their last\n"
+      "success (refused with HTTP 401, 403 or 451, or a page shorter than\n"
+      "acquire.page_min_usable_bytes), and when each skip expires. Also\n"
+      "prints the operator's rule, acquire.page_url_skip_regex, which skips\n"
+      "matching links without learning anything. Both apply to acquisition\n"
+      "only; the search and news commands are untouched.\n"
+      "acquire unskip <host> clears one.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -937,6 +938,13 @@ static const cmd_decl_t unskip_decl = {
   .name        = "unskip",
   .usage       = "acquire unskip <host>",
   .description = "Forget a learned host skip; its next result is fetched",
+  .help_long   =
+      "Clear what acquisition has learned about <host> (see show acquire\n"
+      "hosts), so the next search result on it is fetched again.\n"
+      "Private messages and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  acquire unskip www.reuters.com",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -953,16 +961,18 @@ static const cmd_decl_t trigger_decl = {
   .usage       = "acquire trigger <bot> <topic>",
   .description = "Fire a proactive query for a registered (bot, topic) pair",
   .help_long   =
-      "Bypasses the per-bot tick cadence and weight-random topic"
-      " picker: the named topic runs its proactive query right now,"
-      " through the same SXNG → fetch → digest → ingest chain the"
-      " scheduled path uses.\n"
+      "Run one of a bot's acquisition topics right now instead of waiting\n"
+      "for the scheduler to pick it: its standing query is searched, the\n"
+      "pages fetched, summarised and stored, as on a scheduled run.\n"
       "\n"
-      "The hourly rate limiter (acquire.max_reactive_per_hour) still"
-      " applies — spamming trigger will be declined once the cap is"
-      " reached. Topics with no concrete `query` (template-only)"
-      " cannot be proactively fired and will be declined with"
-      " no_query.",
+      "The hourly cap (acquire.max_reactive_per_hour) still applies, and a\n"
+      "topic with no standing query of its own is declined. Results land in\n"
+      "the log and the bot's corpus, not in the reply. <topic> is a single\n"
+      "word, so a topic whose name has a space in it cannot be named here.\n"
+      "Private messages and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  acquire trigger hedgehogg cryptocurrency",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -975,12 +985,18 @@ static const cmd_decl_t fire_decl = {
   .module      = ACQUIRE_CTX,
   .name        = "fire",
   .usage       = "acquire fire <bot> <topic> <subject>",
-  .description = "Enqueue a reactive job end-to-end for (bot, topic, subject)",
+  .description = "Look up a subject now, as if a chat line had mentioned it",
   .help_long   =
-      "Bypasses the chat-line keyword scanner: synthesises the exact"
-      " (bot, topic, subject) tuple that a matching chat mention would"
-      " produce, and kicks the per-bot drain so the query fires within"
-      " ~1 s. Honours the dedup LRU and rate limiter.",
+      "Queue the lookup a chat mention of <subject> under <topic> would\n"
+      "have started for <bot>, without waiting for someone to say it. It\n"
+      "runs within about a second. <topic> is a single word (a topic whose\n"
+      "name has a space cannot be named here); <subject> is the rest of the\n"
+      "line. A subject looked up recently is declined as a duplicate\n"
+      "(acquire.reactive_dedup_ttl_secs), and the hourly cap still applies.\n"
+      "Private messages and the console only.\n"
+      "\n"
+      "Example:\n"
+      "  acquire fire hedgehogg cryptocurrency bitcoin etf",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -994,16 +1010,17 @@ static const cmd_decl_t digest_test_decl = {
   .name        = "digest-test",
   .usage       = "acquire digest-test <topic> <body>",
   .description =
-      "Summarize + relevance-score an inline body via the configured"
-      " chat model",
+      "Summarise and relevance-score a pasted text, as acquisition would",
   .help_long   =
-      "Submits the given body to the acquisition digester as if it"
-      " had been fetched by the reactive/active pipeline. Prints the"
-      " relevance score and summary paragraph once the LLM responds.\n"
+      "Hand <body> to acquisition's summariser as if it had been fetched for\n"
+      "<topic> (one word), and print the relevance score and summary when\n"
+      "the model answers. Nothing is stored. The model is acquire.digest_model,\n"
+      "or llm.default_chat_model when that is empty. Use it to tune the\n"
+      "summariser on known-relevant and known-irrelevant text. Private\n"
+      "messages and the console only.\n"
       "\n"
-      "Useful for tuning the digester's prompt or sampling the"
-      " distribution of scores on known-relevant / known-irrelevant"
-      " text fixtures before letting the engine run unattended.",
+      "Example:\n"
+      "  acquire digest-test cryptocurrency Bitcoin rose 4% after the ETF vote.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -1016,7 +1033,7 @@ static const cmd_decl_t source_decl = {
   .module      = ACQUIRE_CTX,
   .name        = "source",
   .usage       = "acquire source <subcommand>",
-  .description = "Personality-declared feed admin commands",
+  .description = "Commands for the feeds a bot's personality declares",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
@@ -1029,17 +1046,16 @@ static const cmd_decl_t acquire_source_trigger_decl = {
   .module      = ACQUIRE_CTX,
   .name        = "trigger",
   .usage       = "acquire source trigger <bot> <url>",
-  .description = "Arm a personality-declared feed to fire on the next tick",
+  .description = "Make a personality-declared feed fetch on the next tick",
   .help_long   =
-      "Locates the feed whose URL matches (case-insensitive) on the"
-      " named bot and zeroes its last-fetched timestamp. The next"
-      " acq_feeds_tick will therefore select it, honouring the shared"
-      " per-(bot, topic) hourly rate limiter and the normal parse /"
-      " digest / ingest chain.\n"
+      "Find the feed on <bot> whose address is <url> (case does not\n"
+      "matter) and mark it due, so the next scheduler tick fetches,\n"
+      "summarises and stores it; the hourly cap still applies. Replies as\n"
+      "soon as the feed is marked, not when it has been fetched: watch the\n"
+      "log for the result. Private messages and the console only.\n"
       "\n"
-      "Does not wait for the fetch to complete — returns immediately"
-      " once the slot is armed. Watch the clam log for the resulting"
-      " `feed fetch`, `feed RSS`, and `ingested` lines.",
+      "Example:\n"
+      "  acquire source trigger hedgehogg https://www.rockpapershotgun.com/feed/",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,

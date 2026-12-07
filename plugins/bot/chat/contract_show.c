@@ -85,10 +85,10 @@ static const cmd_decl_t show_contracts_decl = {
   .usage       = "show contracts",
   .description = "List output contract files in bot.chat.contractpath",
   .help_long   =
-      "Lists every *.txt file in the configured contractpath,\n"
-      "parsing each file's frontmatter for name and description.\n"
-      "Contracts with parse errors are shown in red with the error\n"
-      "message. No file bodies are read.",
+      "Lists every *.txt file in the directory bot.chat.contractpath\n"
+      "names, one row each with the name and description from the\n"
+      "file's header. A file whose header does not parse is shown in\n"
+      "red with the error. Only headers are read, never the body.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

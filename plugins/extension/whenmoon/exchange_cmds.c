@@ -280,12 +280,17 @@ static const cmd_decl_t show_whenmoon_orders_decl = {
   .module      = "whenmoon",
   .name        = "orders",
   .usage       = "show whenmoon orders [exchange]",
-  .description = "List open orders across registered exchanges.",
-  .help_long   = "Without an argument, fires one async list_orders call per"
-                 " registered exchange — each exchange's response arrives as a"
-                 " separate reply. With an argument, queries that single"
-                 " exchange. Auth-gated: exchanges without configured API keys"
-                 " reply with 'error: <name>: api keys not configured'.",
+  .description = "Open orders resting at each exchange account",
+  .help_long   =
+      "Asks each exchange (or just the one named) for the account's open\n"
+      "orders and lists them: pair, side, type, size, filled, price,\n"
+      "status and order id. This covers every open order on the account,\n"
+      "whether a whenmoon market or a person placed it. Waits on the\n"
+      "exchange. An exchange with no API keys says so and is skipped.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon orders\n"
+      "  show whenmoon orders coinbase",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -298,10 +303,15 @@ static const cmd_decl_t show_whenmoon_exchange_decl = {
   .module      = "whenmoon",
   .name        = "exchange",
   .usage       = "show whenmoon exchange [name]",
-  .description = "Snapshot of registered exchanges and their capabilities.",
-  .help_long   = "Per-exchange row: sandbox flag, auth state, advertised"
-                 " rps/burst, cached product count (active/total), local"
-                 " active-market count routed to that exchange.",
+  .description = "Registered exchanges, auth state and rate limits",
+  .help_long   =
+      "One row per exchange (or just the one named): whether API keys are\n"
+      "configured (auth), the request rate and burst it advertises (rps),\n"
+      "and how many whenmoon markets run on it. Short form: exch.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon exchange\n"
+      "  show whenmoon exchange kraken",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

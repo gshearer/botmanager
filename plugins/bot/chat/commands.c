@@ -214,10 +214,19 @@ static const cmd_decl_t bot_hush_decl = {
   .usage       = "bot <name> hush <duration>",
   .description = "Mute a chat bot's replies for a duration",
   .help_long   =
-      "Suppresses all replies from the named bot for the given\n"
-      "duration. Sets bot.<name>.behavior.mute_until to (now + duration).\n"
-      "Auto-clears when the deadline passes, or manually via\n"
-      "/set kv bot.<name>.behavior.mute_until 0.",
+      "Silences the named bot's conversation for the given duration:\n"
+      "replies (even when addressed directly), unprompted remarks and\n"
+      "scheduled deliveries. Reminders and other due work are not lost;\n"
+      "they arrive once the mute lapses. Typed commands still answer.\n"
+      "A new hush replaces the old deadline rather than adding to it.\n"
+      "\n"
+      "<duration> is 30s, 5m, 2h, 1h30m, 1d, 1w, or bare seconds. The\n"
+      "mute clears itself at the deadline; to lift it early,\n"
+      "set kv bot.<name>.behavior.mute_until 0.\n"
+      "\n"
+      "Examples:\n"
+      "  bot mybot hush 30m\n"
+      "  bot mybot hush 2h",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -238,11 +247,14 @@ static const cmd_decl_t bot_refresh_prompts_decl = {
       "Personality body and output contract are read fresh from disk on\n"
       "every reply, so edits to those files already take effect without\n"
       "this command. Use this after editing the personality file's\n"
-      "`interests:` frontmatter block, or any time you want to force\n"
-      "bot.<name>.behavior.personality and bot.<name>.behavior.contract to be\n"
-      "re-read from KV. Re-parses the interests block into the\n"
-      "reactive-topic cache and re-registers topics with the\n"
-      "acquisition engine.",
+      "'interests:' block, or to force bot.<name>.behavior.personality\n"
+      "and bot.<name>.behavior.contract to be re-read. Re-parses the\n"
+      "interests block and re-registers its topics for news gathering,\n"
+      "then reports how many topics parsed — 'declared but none\n"
+      "parsed' means the block has a syntax error.\n"
+      "\n"
+      "Example:\n"
+      "  bot mybot refresh_prompts",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

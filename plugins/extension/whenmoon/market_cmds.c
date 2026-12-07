@@ -731,16 +731,24 @@ static const cmd_decl_t whenmoon_market_decl = {
   .module      = "whenmoon",
   .name        = "market",
   .usage       = "whenmoon market <start|stop|mode|force|sync> ...",
-  .description =
-      "Add or remove a live market and manage its session."
-      " Starts: WS subscribe + live-ring 1m backfill."
-      " Stops: unsubscribe + clear enabled flag."
-      " Mode: change the market's mode (manual|paper|real)."
-      " Force: operator-issued forced trade (manual+paper synth fill"
-      " or real-mode submit, all gates honored)."
-      " Sync: force a fresh reconcile of real-mode cash + re-anchor the"
-      " daily-loss baseline (usually unnecessary — flat markets"
-      " auto-reconcile from the balance cache).",
+  .description = "Start, stop, arm and hand-trade live markets",
+  .help_long   =
+      "A market is one trading pair on one exchange, written\n"
+      "<exchange>-<base>-<quote> (for example coinbase-btc-usd). Add\n"
+      "@<instance> to run a second, independent session on the same pair.\n"
+      "\n"
+      "  start <market>                      begin tracking; kept on restart\n"
+      "  stop <market>                       stop tracking; not restored\n"
+      "  mode <market> manual|paper|real     choose how advice is acted on\n"
+      "  force <market> buy|sell <qty> [px]  operator trade in current mode\n"
+      "  sync <market>                       re-read real cash from exchange\n"
+      "\n"
+      "Modes: manual acts on nothing, paper simulates fills, real places\n"
+      "orders at the exchange with real money.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market start coinbase-btc-usd\n"
+      "  whenmoon market mode coinbase-btc-usd paper",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -752,13 +760,26 @@ static const cmd_decl_t whenmoon_market_decl = {
 static const cmd_decl_t whenmoon_market_start_decl = {
   .module      = "whenmoon",
   .name        = "start",
-  .usage       = "whenmoon market start <exch>-<base>-<quote>",
-  .description =
-      "Start a market: WS subscribe, live-ring backfill (300 rows of"
-      " 1m candles via REST), and persist (wm_market.enabled=true)"
-      " so it survives daemon restarts. History catch-up is not"
-      " automatic — drive `/whenmoon download <market>` for a"
-      " deeper history.",
+  .usage       = "whenmoon market start <exch>-<base>-<quote>[@<instance>]",
+  .description = "Start tracking a market and keep it across restarts",
+  .help_long   =
+      "Subscribes to the market's live price feed, loads its most recent\n"
+      "1m candles from the exchange, and saves it so a daemon restart\n"
+      "brings it back. A newly started market is in manual mode: nothing\n"
+      "trades until whenmoon market mode arms it. Starting one that is\n"
+      "already running changes nothing.\n"
+      "\n"
+      "If a strategy was bound to the market by whenmoon strategy attach,\n"
+      "it is attached again and the market fills in the candle history\n"
+      "that strategy needs before acting on it. For deeper history, use\n"
+      "whenmoon download.\n"
+      "\n"
+      "@<instance> starts a separate session, with its own strategy and\n"
+      "books, on a pair that already has one.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market start coinbase-btc-usd\n"
+      "  whenmoon market start coinbase-btc-usd@slow",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -770,10 +791,17 @@ static const cmd_decl_t whenmoon_market_start_decl = {
 static const cmd_decl_t whenmoon_market_stop_decl = {
   .module      = "whenmoon",
   .name        = "stop",
-  .usage       = "whenmoon market stop <exch>-<base>-<quote>",
-  .description = "Stop a market: WS unsubscribe, drop from the live set, and"
-                 " flip wm_market.enabled=false so it does not resume on next"
-                 " plugin start.",
+  .usage       = "whenmoon market stop <exch>-<base>-<quote>[@<instance>]",
+  .description = "Stop a market; it stays stopped after a restart",
+  .help_long   =
+      "Unsubscribes the market's price feed, removes it from the running\n"
+      "set, and marks it disabled so a restart leaves it stopped. Its last\n"
+      "profit-and-loss record is kept. Stopping does not sell an open\n"
+      "position and does not cancel orders resting at an exchange; check\n"
+      "show whenmoon orders and whenmoon order cancel first.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon market stop coinbase-btc-usd",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -785,18 +813,29 @@ static const cmd_decl_t whenmoon_market_stop_decl = {
 static const cmd_decl_t whenmoon_market_mode_decl = {
   .module      = "whenmoon",
   .name        = "mode",
-  .usage       = "whenmoon market mode <exch>-<base>-<quote>"
+  .usage       = "whenmoon market mode <exch>-<base>-<quote>[@<instance>]"
                  " <manual|paper|real>",
-  .description =
-      "Change a market's mode. PAPER = synthetic fills against the"
-      " cached mark + paper-stats accumulation. REAL = exchange"
-      " submission + risk gates (daily satoshi drawdown, per-order"
-      " satoshi cap, pending-cap, mark staleness) + real-stats"
-      " accumulation."
-      " MANUAL = strategies"
-      " still receive ticks and log advice but the market takes no"
-      " action; force-trades (WM-MK-4) drive the position. Refused"
-      " when the market currently holds a position — flatten first.",
+  .description = "Set a market to manual, paper or real trading",
+  .help_long   =
+      "Changes how the market acts on its strategy's advice, and saves it.\n"
+      "\n"
+      "  manual   advice is only logged; trade by hand with market force\n"
+      "  paper    simulated fills at the live price, with simulated fees\n"
+      "           and slippage, kept in a separate paper ledger\n"
+      "  real     limit orders at the exchange, with real money\n"
+      "\n"
+      "Refused while the market holds a position: close it first.\n"
+      "\n"
+      "Every real order passes risk checks first: exchange credentials, a\n"
+      "daily loss limit and an optional per-order size cap (both counted\n"
+      "in bitcoin), a cap on orders waiting at the exchange, and a\n"
+      "stale-price check. Switching into real also sets the market's cash\n"
+      "from the exchange balance (see market sync). Switching away from\n"
+      "real does not cancel orders still resting at the exchange.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market mode coinbase-btc-usd paper\n"
+      "  whenmoon market mode coinbase-btc-usd manual",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -810,19 +849,25 @@ static const cmd_decl_t whenmoon_market_force_decl = {
   .name        = "force",
   .usage       = "whenmoon market force <exch>-<base>-<quote>[@<instance>]"
                  " <buy|sell> <qty> [<px>]",
-  .description =
-      "Operator-issued forced trade. Bypasses strategy advisors and"
-      " the market's mode gate. Manual + paper modes: synthetic fill"
-      " at <px> or last ticker (paper applies synth slippage only on"
-      " the fallback path). Real mode: limit order via the exchange"
-      " abstraction (credentials, daily satoshi drawdown, pending-cap"
-      " and per-order satoshi cap gates apply; fill arrives"
-      " asynchronously). Giving"
-      " an explicit <px> also waives the mark-staleness gate — the"
-      " price is yours, not one inferred from a feed. Same"
-      " fill ledger choke point as accepted strategy advice — stats"
-      " accumulate in the current mode's ledger. Refused on"
-      " sell-against-flat (manual+paper) and any real-mode gate trip.",
+  .description = "Buy or sell on a market by hand, in its current mode",
+  .help_long   =
+      "Trades the market by hand, whatever its strategy advises and in\n"
+      "whatever mode it is in. <qty> is in the base currency (BTC for\n"
+      "btc-usd). Positions are long-only, so a sell needs a holding.\n"
+      "\n"
+      "  manual, paper  filled at once at <px>, or at the last live price;\n"
+      "                 paper adds simulated slippage only without <px>\n"
+      "  real           a limit order at <px> or the last live price, with\n"
+      "                 real money; it fills later, and every real-mode\n"
+      "                 risk check applies\n"
+      "\n"
+      "In real mode an explicit <px> also skips the stale-price check,\n"
+      "since the price is yours rather than the feed's. The trade lands\n"
+      "in the current mode's ledger like any strategy trade.\n"
+      "\n"
+      "Examples:\n"
+      "  whenmoon market force coinbase-btc-usd buy 0.001\n"
+      "  whenmoon market force coinbase-btc-usd sell 0.001 98000",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -835,16 +880,21 @@ static const cmd_decl_t whenmoon_market_sync_decl = {
   .module      = "whenmoon",
   .name        = "sync",
   .usage       = "whenmoon market sync <exch>-<base>-<quote>",
-  .description =
-      "Force a fresh reconcile of the market's REAL-mode cash ledger"
-      " against the live quote-currency `available` balance on its bound"
-      " exchange, and re-anchor the daily-loss baseline. Real order"
-      " sizing is size_frac * cash. Usually unnecessary: a flat market"
-      " auto-reconciles from the balance cache (the scheduled poll, an"
-      " on-demand `/show whenmoon balances`, or a real fill), and"
-      " switching into real mode also reconciles. Use this to force a"
-      " refresh after an external deposit/withdrawal. Blocks on an"
-      " authenticated account fetch; requires exchange credentials.",
+  .description = "Set a market's real cash from its exchange balance",
+  .help_long   =
+      "Fetches the quote-currency balance available at the market's\n"
+      "exchange (USD for btc-usd) and makes it the market's real-mode\n"
+      "cash, the pot real orders are sized from; the market's quote\n"
+      "allocation settings may cap it. The daily loss limit is measured\n"
+      "afresh from that point. Waits on the exchange and needs its API\n"
+      "credentials.\n"
+      "\n"
+      "Rarely needed: a flat market re-syncs by itself whenever balances\n"
+      "refresh, and switching into real mode syncs too. Use it after\n"
+      "moving money in or out of the exchange account.\n"
+      "\n"
+      "Example:\n"
+      "  whenmoon market sync coinbase-btc-usd",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -856,11 +906,20 @@ static const cmd_decl_t whenmoon_market_sync_decl = {
 static const cmd_decl_t show_whenmoon_indicators_decl = {
   .module      = "whenmoon",
   .name        = "indicators",
-  .usage       = "show whenmoon indicators <exch>-<base>-<quote> <gran>"
-                 " latest",
-  .description = "Print the latest closed bar's indicator block for the named"
-                 " market and granularity (1m|5m|15m|1h|4h|1d). NaN slots"
-                 " indicate insufficient history for that indicator's window.",
+  .usage       = "show whenmoon indicators <exch>-<base>-<quote>"
+                 " <1m|5m|15m|1h|4h|1d> [latest]",
+  .description = "Latest indicator values for a running market",
+  .help_long   =
+      "Prints the latest closed candle of a running market at the chosen\n"
+      "grain: its open, high, low, close and volume, then moving averages\n"
+      "(SMA, EMA), MACD, RSI, stochastics, CCI, Bollinger bands, VWAP,\n"
+      "OBV, MFI, VPT, ATR, ADX, ROC, momentum, Williams %R, parabolic SAR\n"
+      "and candle shape. NaN means there is not yet enough history for\n"
+      "that indicator. The trailing word latest is optional.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon indicators coinbase-btc-usd 1h\n"
+      "  show whenmoon indicators coinbase-btc-usd 1m latest",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1666,10 +1725,16 @@ static const cmd_decl_t show_whenmoon_markets_decl = {
   .module      = "whenmoon",
   .name        = "markets",
   .usage       = "show whenmoon markets",
-  .description =
-      "Market subscriptions: one row per distinct (exchange, product)"
-      " with the live last-trade price and, per candle grain (1m…1d),"
-      " the % move from that grain's latest completed candle close.",
+  .description = "Running markets: live price and move per candle grain",
+  .help_long   =
+      "One row per exchange and pair being tracked (sessions on the same\n"
+      "pair share a row), with the last trade price and, for each candle\n"
+      "grain from 1m to 1d, the percent move since that grain's last\n"
+      "completed candle closed. Short form: mar. For trading state, see\n"
+      "show whenmoon market sessions.\n"
+      "\n"
+      "Example:\n"
+      "  show whenmoon markets",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1682,12 +1747,26 @@ static const cmd_decl_t show_whenmoon_markets_decl = {
 static const cmd_decl_t show_whenmoon_market_decl = {
   .module      = "whenmoon",
   .name        = "market",
-  .usage       = "show whenmoon market [sessions|<id>]",
-  .description = "No arg: the subscriptions table (as `markets`)."
-                 " `sessions` (abbr `ses`): every trading session with side,"
-                 " trade count, starting vs current equity, total P/L, and the"
-                 " entry price + move-from-entry for open longs."
-                 " `<id>`: a per-session detail card plus recent fills tails.",
+  .usage       = "show whenmoon market [sessions | <exch>-<base>-<quote>"
+                 "[@<instance>]]",
+  .description = "Trading sessions table, or one market's detail card",
+  .help_long   =
+      "  show whenmoon market            the same table as show whenmoon\n"
+      "                                  markets\n"
+      "  show whenmoon market sessions   every session: mode, side, trade\n"
+      "                                  count, starting and current\n"
+      "                                  equity, profit or loss, and the\n"
+      "                                  entry price of an open position\n"
+      "  show whenmoon market <market>   one market's card: mode, paper and\n"
+      "                                  real ledgers, risk limits, orders\n"
+      "                                  waiting at the exchange with their\n"
+      "                                  age, recent fills, and its strategy\n"
+      "\n"
+      "sessions may be shortened to ses; the command itself to mk.\n"
+      "\n"
+      "Examples:\n"
+      "  show whenmoon market sessions\n"
+      "  show whenmoon market coinbase-btc-usd",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

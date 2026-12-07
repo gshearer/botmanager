@@ -649,6 +649,20 @@ static const cmd_decl_t bot_embedbackfill_decl = {
   .name        = "embedbackfill",
   .usage       = "bot <name> embedbackfill",
   .description = "Embed conversation-log rows the live path never got to",
+  .help_long   =
+      "Makes this bot's namespace's past conversation searchable by\n"
+      "meaning: every logged line that was never embedded — written while\n"
+      "memory.embed_model was unset, or of a kind that was not eligible\n"
+      "then — is embedded now, under today's rules (minimum length,\n"
+      "exclusion pattern, which kinds of line). Lines already embedded\n"
+      "are skipped, so it is safe to run again.\n"
+      "\n"
+      "It runs in the background, one batch at a time, and only one\n"
+      "backfill runs at once; 'show memstore' shows its progress. Needs\n"
+      "the memory store enabled and memory.embed_model set.\n"
+      "\n"
+      "Example:\n"
+      "  bot mybot embedbackfill",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

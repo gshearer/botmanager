@@ -721,6 +721,30 @@ static const cmd_decl_t rawg_decl = {
   .description =
       "Video-game info, search, and what's trending — from the RAWG "
       "database (rawg.io)",
+  .help_long   =
+      "Look up a video game on RAWG, or list what is popular.\n"
+      "\n"
+      "  rawg <game>                  the best match: release, rating,\n"
+      "                               platforms, genres\n"
+      "  rawg -s <query>              list up to 10 matches instead\n"
+      "  rawg trending [year]         most popular games released this\n"
+      "                               year (also: popular)\n"
+      "  rawg best [year]             best by Metacritic score, all time\n"
+      "                               unless a year is given (also: top)\n"
+      "  rawg new [year]              released in the last 30 days\n"
+      "                               (also: latest)\n"
+      "  -v                           more: description, developers,\n"
+      "                               publishers, stores and tags\n"
+      "  game ...                     short form of rawg\n"
+      "\n"
+      "Flags go first. A title whose first word is one of the list words\n"
+      "above is read as that list. Needs an API key set by the operator\n"
+      "(plugin.rawg.creds.apikey).\n"
+      "\n"
+      "Examples:\n"
+      "  rawg elden ring\n"
+      "  rawg best 2024\n"
+      "  rawg -s zelda",
   .group       = "everyone",
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

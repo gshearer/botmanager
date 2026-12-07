@@ -918,6 +918,17 @@ static const cmd_decl_t show_bot_default_decl = {
   .usage       = "show bot <name>",
   .description = "Text bot summary (commands, converse toggle, persona,"
                  " model)",
+  .help_long   =
+      "One screen on a chat bot: commands handled and when it was last\n"
+      "active, its namespace and methods, other names it answers to,\n"
+      "whether it converses or only takes commands, its persona,\n"
+      "replies in flight, whether it is hushed, how readily it joins in\n"
+      "(interject_prob), its chat model ('(default)' when it uses\n"
+      "llm.default_chat_model) and which commands it may run from\n"
+      "conversation. Other verbs: 'help show bot'.\n"
+      "\n"
+      "Example:\n"
+      "  show bot mybot",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -930,7 +941,14 @@ static const cmd_decl_t show_bot_personas_decl = {
   .module      = "llm",
   .name        = "personas",
   .usage       = "show bot <name> personas",
-  .description = "List personalities or show the active persona",
+  .description = "Show the bot's active persona",
+  .help_long   =
+      "The persona bot.<name>.behavior.personality names, with its\n"
+      "version and description, or '(not loaded)' when the file cannot\n"
+      "be read. 'show personalities' lists every persona available.\n"
+      "\n"
+      "Example:\n"
+      "  show bot mybot personas",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -943,7 +961,18 @@ static const cmd_decl_t show_bot_memories_decl = {
   .module      = "llm",
   .name        = "memories",
   .usage       = "show bot <name> memories [<query>]",
-  .description = "Recent conversation log or RAG query over facts/messages",
+  .description = "Recent conversation log, or search it by meaning",
+  .help_long   =
+      "Without a query: the 20 newest lines this bot logged, with\n"
+      "time (seconds since 1970), kind and channel. With a query: the\n"
+      "10 logged lines closest in meaning across the bot's whole\n"
+      "namespace (every bot sharing it), best first, each with its\n"
+      "similarity score. Facts about people are not searched; see\n"
+      "'show dossier' for those. A search needs memory.embed_model.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot mybot memories\n"
+      "  show bot mybot memories who has a new dog",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -958,6 +987,10 @@ static const cmd_decl_t show_bot_stats_decl = {
   .usage       = "show bot <name> stats",
   .description = "Bot-instance counters (in-flight requests, namespace"
                  " totals)",
+  .help_long   =
+      "The bot's namespace, how many replies it is generating right\n"
+      "now, and how many dossiers and dossier facts its namespace\n"
+      "holds.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -972,6 +1005,15 @@ static const cmd_decl_t show_bot_knowledge_decl = {
   .usage       = "show bot <name> knowledge [<query>]",
   .description = "Preview the bound knowledge corpus or run a RAG query"
                  " against it",
+  .help_long   =
+      "The reference material bot.<name>.corpus binds to the bot (a\n"
+      "semicolon-separated list of corpora). Without a query: the list\n"
+      "and the 10 most recently added passages. With a query: the\n"
+      "passages that best match it in meaning, each with its score.\n"
+      "\n"
+      "Examples:\n"
+      "  show bot mybot knowledge\n"
+      "  show bot mybot knowledge opening hours",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -986,6 +1028,13 @@ static const cmd_decl_t show_bot_interests_decl = {
   .usage       = "show bot <name> interests",
   .description = "List registered acquisition topics with per-topic runtime"
                  " stats",
+  .help_long   =
+      "The news topics the bot's persona declares under 'interests:',\n"
+      "one row each: how much attention it gets, how many search names\n"
+      "it has, searches run (q) and items gathered (ing), when it last\n"
+      "searched on its own and in reaction to chat (UTC), and who it is\n"
+      "for when the topic names people. After editing the interests\n"
+      "block, 'bot <name> refresh_prompts' re-reads it.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1000,9 +1049,12 @@ static const cmd_decl_t show_bot_model_decl = {
   .usage       = "show bot <name> model",
   .description = "Report the LLM model currently bound to a chat bot",
   .help_long   =
-      "Reads bot.<name>.chat_model, falling back to\n"
-      "llm.default_chat_model when unset. Designed to back NL queries\n"
-      "like \"what LLM are you?\" via the NL bridge.",
+      "Names the language model this bot talks with:\n"
+      "bot.<name>.chat_model, else llm.default_chat_model. Anyone may\n"
+      "ask, and a bot asked \"what model are you?\" looks it up here.\n"
+      "\n"
+      "Example:\n"
+      "  show bot mybot model",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1016,6 +1068,10 @@ static const cmd_decl_t show_extract_decl = {
   .name        = "extract",
   .usage       = "show extract <subcommand>",
   .description = "Fact extraction subsystem read-only inspection",
+  .help_long   =
+      "Fact extraction is the sweep that reads conversation and keeps\n"
+      "what people say about themselves. 'show extract stats' has its\n"
+      "counters; 'bot <name> dossiersweep' runs one sweep now.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1029,6 +1085,10 @@ static const cmd_decl_t show_extract_stats_decl = {
   .name        = "stats",
   .usage       = "show extract stats",
   .description = "Process-wide fact-extraction counters",
+  .help_long   =
+      "Since the chat plugin last loaded: sweeps run, sweeps skipped by the\n"
+      "per-hour limit, model calls and model errors, facts written,\n"
+      "and facts the model offered that failed validation.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,

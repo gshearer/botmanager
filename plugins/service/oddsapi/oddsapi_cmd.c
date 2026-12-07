@@ -1783,12 +1783,12 @@ static const cmd_decl_t show_odds_decl = {
   .module      = ODDSAPI_CTX,
   .name        = "odds",
   .usage       = "show odds",
-  .description = "The Odds API's credit quota and what the odds cache holds.",
-  .help_long   = "Credits come from the headers of the last reply of any "
-                 "kind, free calls included, so they are unknown until the "
-                 "plugin has made one. Each cache row is one league's lines, "
-                 "game list, scores or futures, with its age. Reads only "
-                 "local state; costs nothing.",
+  .description = "The Odds API's credit quota and what the odds cache holds",
+  .help_long   = "How many of the month's Odds API credits are left, and one\n"
+                 "row per cached answer (a league's lines, game list, scores\n"
+                 "or futures) with its age. Credits are unknown until the\n"
+                 "bot has made at least one request. Reads only what the bot\n"
+                 "already holds, so it costs nothing. Takes no arguments.",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1800,30 +1800,38 @@ static const cmd_decl_t odds_decl = {
   .module      = ODDSAPI_CTX,
   .name        = "odds",
   .usage       = ODDSAPI_ODDS_USAGE,
-  .description = "Betting lines — a league's slate or one team's next game, "
-                 "consensus and best price across US sportsbooks "
-                 "(the-odds-api.com)",
-  .help_long   = "A league alone lists its games: the consensus money line, "
-                 "home spread and total, each the median across the books "
-                 "that quote it. A team — with or without its league — "
-                 "shows its next game book by book, then the consensus and "
-                 "the best price with the book offering it. Spreads and "
-                 "totals are priced at the line most books agree on, so a "
-                 "best price is never one from a different line. `odds` "
-                 "alone lists the league names. A league's lines are cached "
-                 "for plugin.oddsapi.odds_ttl and every answer says how old "
-                 "it is; "
-                 "when the month's credits run low, the cached copy is "
-                 "served with its age instead of spending more. "
-                 "--futures (-f) lists a league's outright market, "
-                 "favourite first: the consensus price, the probability it "
-                 "implies — vig included, so the column sums past 100% — "
-                 "and the best price with its book. "
-                 "--props (-p) with a team shows its next game's player "
-                 "props — a few headline markets per sport, each player's "
-                 "consensus line and the best price on either side; it "
-                 "costs about one credit per market, once per game while "
-                 "cached.",
+  .description = "Betting lines for a league's slate or a team's next game, "
+                 "across US sportsbooks",
+  .help_long   =
+      "Sportsbook betting lines from The Odds API.\n"
+      "\n"
+      "  odds <league>               the league's games: money line, home\n"
+      "                              spread and total, each the median of\n"
+      "                              the books quoting it\n"
+      "  odds [league] <team>        the team's next game book by book,\n"
+      "                              then the consensus and the best price\n"
+      "  odds <league> --futures     who is favoured to win the title,\n"
+      "                              with the implied chance (short: -f)\n"
+      "  odds [league] <team> --props\n"
+      "                              headline player bets for the team's\n"
+      "                              next game (short: -p)\n"
+      "  odds                        list the league names\n"
+      "\n"
+      "Leagues: nfl, ncaaf (cfb), nba, ncaab (cbb), wnba, mlb, nhl, mls,\n"
+      "epl, laliga, ucl, ufc (mma), boxing. Futures: nfl, ncaaf, nba,\n"
+      "ncaab, mlb, nhl. Props: the US leagues only, not soccer or\n"
+      "fights. A team needs at least three letters.\n"
+      "\n"
+      "Spreads and totals are priced at the line most books agree on.\n"
+      "The implied chances include the books' cut, so they add up past\n"
+      "100%. Answers are cached (lines for 30 minutes by default) and say\n"
+      "how old they are; when the month's credits run low the cached\n"
+      "copy is served instead. Needs plugin.oddsapi.creds.apikey.\n"
+      "\n"
+      "Examples:\n"
+      "  odds nba\n"
+      "  odds chiefs\n"
+      "  odds mlb --futures",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1836,13 +1844,25 @@ static const cmd_decl_t scores_decl = {
   .name        = "scores",
   .usage       = ODDSAPI_SCORES_USAGE,
   .description = "Live and recent scores (the-odds-api.com)",
-  .help_long   = "A league lists its games live now, then finals from the "
-                 "last day, newest first, then the next to start. A team — "
-                 "with or without its league — shows its live game, else "
-                 "its latest final, else its next game. The source has no "
-                 "game clock, so a game in progress says only LIVE. "
-                 "`scores` alone lists the league names. A league's scores "
-                 "are cached for plugin.oddsapi.scores_ttl.",
+  .help_long   =
+      "Live and recent scores from The Odds API.\n"
+      "\n"
+      "  scores <league>          games live now, then finals from the\n"
+      "                           last day (newest first), then the next\n"
+      "                           to start\n"
+      "  scores [league] <team>   the team's live game, else its latest\n"
+      "                           final, else its next game\n"
+      "  scores                   list the league names\n"
+      "\n"
+      "Same leagues as odds. A team is found only while it has a game\n"
+      "live or still to come, so a team whose season is over is not\n"
+      "found. There is no game clock: a game in progress says only LIVE.\n"
+      "Scores are cached for 10 minutes by default\n"
+      "(plugin.oddsapi.scores_ttl). Needs plugin.oddsapi.creds.apikey.\n"
+      "\n"
+      "Examples:\n"
+      "  scores nhl\n"
+      "  scores yankees",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
