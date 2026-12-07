@@ -5,6 +5,7 @@
 //                         can answer it
 //   !a <query>            short alias
 //   !ask -m <model> ...   pick a specific model from the per-bot allowlist
+//   !ask -n <count> ...   the same question to that many models at once
 //   !show ask             the request !ask would make, and under what limits
 //   !show ask queue       what is running and what is waiting
 //
@@ -16,7 +17,9 @@
 #define ASK_CMD_INTERNAL
 #include "ask_cmd.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>    // strtoul
 #include <string.h>
 #include <strings.h>   // strcasecmp
 
@@ -98,6 +101,12 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
   { "plugin.ask.max_per_anonymous", KV_UINT32, "2",
     "Queue entries shared by ALL unauthenticated callers, on every method,"
     " in flight included" },
+  // Plugin tier only, like the rest of the queue shape: it is the cost
+  // lever — one -n spends that many calls, on whoever pays for each model.
+  { "plugin.ask.max_parallel", KV_UINT32, "0",
+    "Most models one !ask -n may ask at once; it can never exceed the"
+    " length of the ask.models list. 0 or 1 turns -n off. Each model asked"
+    " is a billed call and takes an in-flight slot of its own" },
 };
 
 // -----------------------------------------------------------------------
@@ -561,12 +570,33 @@ ask_query_append(char *query, size_t cap, size_t *len, const char *tok)
     *len += (size_t)wrote < cap - *len ? (size_t)wrote : cap - *len - 1;
 }
 
-// Split the raw argument string into the optional "-m <model>" and
-// "-e <effort>" selections and the residual query. Each flag is consumed
-// on its first occurrence; a trailing flag with no following token is
-// dropped. Anything else is query text, "-x" included — !ask is a natural
-// -language surface and refusing an unknown dash-word would eat the
-// question.
+// A whole decimal token, as -n takes it. Bounds are the caller's.
+static bool
+ask_parse_count(const char *tok, uint32_t *out)
+{
+  char          *end;
+  unsigned long  v;
+
+  if(tok[0] < '0' || tok[0] > '9')
+    return(FAIL);
+
+  errno = 0;
+  v     = strtoul(tok, &end, 10);
+
+  if(errno != 0 || *end != '\0' || v > UINT32_MAX)
+    return(FAIL);
+
+  *out = (uint32_t)v;
+  return(SUCCESS);
+}
+
+// Split the raw argument string into the optional "-m <model>",
+// "-e <effort>" and "-n <count>" selections and the residual query. Each
+// flag is consumed on its first occurrence; a trailing flag with no
+// following token is dropped. Anything else is query text, "-x" included —
+// !ask is a natural-language surface and refusing an unknown dash-word
+// would eat the question. For the same reason "-n" is a flag only when a
+// number follows it: "what does -n do in grep" keeps both words.
 static void
 ask_parse_flags(const char *args, ask_flags_t *f, char *query,
     size_t query_cap)
@@ -604,6 +634,23 @@ ask_parse_flags(const char *args, ask_flags_t *f, char *query,
       strlcpy(f->effort, e, sizeof(f->effort));
       f->have_effort = true;
       continue;
+    }
+
+    if(!f->have_n && strcmp(tok, "-n") == 0)
+    {
+      char *c = strtok_r(NULL, " \t", &save);
+
+      if(c == NULL)
+        continue;                    // trailing "-n" with no value: drop
+
+      if(ask_parse_count(c, &f->n) == SUCCESS)
+      {
+        f->have_n = true;
+        continue;
+      }
+
+      ask_query_append(query, query_cap, &qlen, tok);
+      tok = c;                       // not a count: both words are query
     }
 
     ask_query_append(query, query_cap, &qlen, tok);
@@ -741,6 +788,17 @@ ask_wrap_take(const char *s, size_t len, size_t cols)
 // never held across a cmd_reply, a KV read, or a submit.
 
 static pthread_mutex_t ask_lock       = PTHREAD_MUTEX_INITIALIZER;
+
+// Serialises one answer's lines against another's. A fan-out's answers
+// land on different curl workers, often within the same second, and
+// without this their lines interleave into nothing anyone can read.
+//
+// ⚠ This one IS held across cmd_reply, which ask_lock never is. That is
+// safe because nothing else takes it: the only holder is ask_done's
+// emission, which holds no other lock of ours while it waits, and a
+// delivery path cannot re-enter ask_done on the same thread — completions
+// run only on curl workers. Never take ask_lock under it.
+static pthread_mutex_t ask_emit_lock  = PTHREAD_MUTEX_INITIALIZER;
 static ask_req_t      *ask_queue_head = NULL;   // next to submit
 static ask_req_t      *ask_queue_tail = NULL;
 static ask_req_t      *ask_active     = NULL;   // in-flight set (unordered)
@@ -770,28 +828,60 @@ ask_owner_of(const cmd_ctx_t *ctx)
   return(ASK_ANON_OWNER);
 }
 
-// How many entries `owner` holds across both lists. Caller holds ask_lock.
+// Whether `g` already has a leg in the lists ahead of `stop`, so it was
+// counted there. Caller holds ask_lock.
+static bool
+ask_group_seen_locked(const ask_group_t *g, const ask_req_t *stop)
+{
+  for(const ask_req_t *r = ask_active; r != NULL; r = r->next)
+  {
+    if(r == stop)
+      return(false);
+
+    if(r->group == g)
+      return(true);
+  }
+
+  for(const ask_req_t *r = ask_queue_head; r != NULL && r != stop;
+      r = r->next)
+    if(r->group == g)
+      return(true);
+
+  return(false);
+}
+
+// How many requests `owner` holds across both lists: a fan-out's legs are
+// one request between them, so `-n` spends the quota once. The lists are a
+// few dozen entries at most, which is what makes the rescan affordable.
+// Caller holds ask_lock.
 static uint32_t
 ask_owner_count_locked(const char *owner)
 {
   uint32_t n = 0;
 
   for(const ask_req_t *r = ask_active; r != NULL; r = r->next)
-    if(strcasecmp(r->owner, owner) == 0)
+    if(strcasecmp(r->owner, owner) == 0
+        && !ask_group_seen_locked(r->group, r))
       n++;
 
   for(const ask_req_t *r = ask_queue_head; r != NULL; r = r->next)
-    if(strcasecmp(r->owner, owner) == 0)
+    if(strcasecmp(r->owner, owner) == 0
+        && !ask_group_seen_locked(r->group, r))
       n++;
 
   return(n);
 }
 
-// Unlink r from the in-flight set. Caller must NOT hold ask_lock.
+// Free one leg, and its group with the last of them. Caller must NOT hold
+// ask_lock. Taken from the in-flight set if it is there; a leg that never
+// reached it (refused at admission, or drained at deinit) is simply not
+// found, which is the same unlink done zero times.
 static void
-ask_active_drop(ask_req_t *r)
+ask_retire(ask_req_t *r)
 {
-  ask_req_t **link;
+  ask_req_t  **link;
+  ask_group_t *g = r->group;
+  bool         last;
 
   pthread_mutex_lock(&ask_lock);
 
@@ -804,7 +894,13 @@ ask_active_drop(ask_req_t *r)
       break;
     }
 
+  last = --g->refs == 0;
   pthread_mutex_unlock(&ask_lock);
+
+  mem_free(r);
+
+  if(last)
+    mem_free(g);
 }
 
 // Hand r to the inference engine. On SUCCESS the request owns r and
@@ -851,13 +947,27 @@ ask_submit_one(ask_req_t *r)
   return(SUCCESS);
 }
 
-// Move r on to its next candidate. The caller has checked there is one.
-static void
+// Move r on to the first candidate no leg of its group holds, and claim
+// it. FAIL: every model on the list is spoken for, and r stays where it was.
+// For an ordinary !ask that is simply the next one down the list.
+static bool
 ask_advance(ask_req_t *r)
 {
+  ask_group_t *g = r->group;
+
   pthread_mutex_lock(&ask_lock);
-  r->cur++;
+
+  for(uint32_t i = 0; i < r->models.n; i++)
+    if((g->claimed & (1U << i)) == 0)
+    {
+      g->claimed |= 1U << i;
+      r->cur      = i;
+      pthread_mutex_unlock(&ask_lock);
+      return(SUCCESS);
+    }
+
   pthread_mutex_unlock(&ask_lock);
+  return(FAIL);
 }
 
 // Record what the candidate on the wire came back with, for the line that
@@ -884,10 +994,8 @@ ask_submit_from(ask_req_t *r)
   {
     ask_tried_add(r, "unavailable");
 
-    if(r->cur + 1 >= r->models.n)
+    if(ask_advance(r) != SUCCESS)
       return(FAIL);
-
-    ask_advance(r);
   }
 
   return(SUCCESS);
@@ -971,8 +1079,7 @@ ask_pump(void)
     snprintf(line, sizeof(line), "ask: nothing would take the query — %s",
         r->tried);
     cmd_reply(&r->ctx, line);
-    ask_active_drop(r);
-    mem_free(r);
+    ask_retire(r);
   }
 }
 
@@ -997,9 +1104,11 @@ ask_done(const llm_chat_response_t *resp)
   ask_fmt_t   fmt          = { false, 0 };
   uint32_t    emitted      = 0;
   bool        flood_capped = false;
+  bool        fanout;
 
   ctx     = r->ctx;
   ctx.msg = &r->msg;
+  fanout  = r->group->legs > 1;
 
   if(!resp->ok || resp->content == NULL)
   {
@@ -1016,17 +1125,15 @@ ask_done(const llm_chat_response_t *resp)
     // On to the next candidate when the failure was the model's. On
     // SUCCESS the engine owns r again and this completion is over — r may
     // already be inside a second ask_done on another worker.
-    if(r->cur + 1 < r->models.n && ask_failure_moves_on(resp->http_status))
-    {
-      ask_advance(r);
+    if(ask_failure_moves_on(resp->http_status) && ask_advance(r) == SUCCESS
+        && ask_submit_from(r) == SUCCESS)
+      return;
 
-      if(ask_submit_from(r) == SUCCESS)
-        return;
-    }
-
-    // One model tried: its own error, as before lists existed. More: who
-    // said what, then the last error in full.
-    if(strstr(r->tried, " · ") == NULL)
+    // One model tried: its own error, as before lists existed — unless
+    // other answers are arriving beside it, when the line has to say whose
+    // error it is. More than one tried: who said what, then the last error
+    // in full.
+    if(strstr(r->tried, " · ") == NULL && !fanout)
       snprintf(line, sizeof(line), "ask: %s", err);
     else
       snprintf(line, sizeof(line), "ask: %s — %s", r->tried, err);
@@ -1035,9 +1142,25 @@ ask_done(const llm_chat_response_t *resp)
     goto cleanup;
   }
 
-  // A later candidate answered: say which, and what the ones before it
-  // said, ahead of the answer — a reader weighs an answer by who gave it.
-  if(r->cur > 0)
+  pthread_mutex_lock(&ask_emit_lock);
+
+  // A fan-out answer opens with the model that gave it, since the reader
+  // is comparing them. An ordinary one names its model only when a later
+  // candidate answered, with what the ones before it said — a reader
+  // weighs an answer by who gave it.
+  if(fanout)
+  {
+    if(r->tried[0] != '\0')
+      snprintf(line, sizeof(line), CLR_BOLD "▸ %s" CLR_RESET "  " CLR_GRAY
+          "after %s" CLR_RESET, r->models.name[r->cur], r->tried);
+    else
+      snprintf(line, sizeof(line), CLR_BOLD "▸ %s" CLR_RESET,
+          r->models.name[r->cur]);
+
+    cmd_reply(&ctx, line);
+  }
+
+  else if(r->tried[0] != '\0')
   {
     snprintf(line, sizeof(line), CLR_GRAY "ask: %s — answered by %s"
         CLR_RESET, r->tried, r->models.name[r->cur]);
@@ -1141,11 +1264,11 @@ ask_done(const llm_chat_response_t *resp)
         : "⋯ (answer cut off at the model's token limit — ask a"
           " narrower question)");
 
+  pthread_mutex_unlock(&ask_emit_lock);
   mem_free(text);
 
 cleanup:
-  ask_active_drop(r);
-  mem_free(r);
+  ask_retire(r);
   ask_pump();
 }
 
@@ -1217,10 +1340,72 @@ ask_pick_models(const ask_flags_t *f, const ask_scope_t *s, llm_effort_t e,
   return(out->n > 0 ? SUCCESS : FAIL);
 }
 
+// Whether `-n` may run here, and the most it may ask for: FAIL, with `why`
+// filled, when it is switched off, combined with -m, or out of range. The
+// bound is the plugin's max_parallel and the length of the list — the list
+// as configured, so a model that happens to be down does not change what a
+// caller may type; it changes how many answer.
+static bool
+ask_check_count(const ask_flags_t *f, const ask_scope_t *s, char *why,
+    size_t why_sz)
+{
+  uint32_t max_parallel = (uint32_t)kv_get_uint("plugin.ask.max_parallel");
+  uint32_t bound;
+
+  if(f->have_model)
+  {
+    strlcpy(why, "ask: -m names one model and -n asks several — use one"
+        " or the other", why_sz);
+    return(FAIL);
+  }
+
+  if(max_parallel <= 1)
+  {
+    strlcpy(why, "ask: -n is turned off here (plugin.ask.max_parallel)",
+        why_sz);
+    return(FAIL);
+  }
+
+  bound = max_parallel < s->list.n ? max_parallel : s->list.n;
+
+  if(bound < 2)
+  {
+    strlcpy(why, "ask: -n needs two models on the list, and it has one",
+        why_sz);
+    return(FAIL);
+  }
+
+  if(f->n < 2 || f->n > bound)
+  {
+    snprintf(why, why_sz, "ask: -n takes 2 to %u here", bound);
+    return(FAIL);
+  }
+
+  return(SUCCESS);
+}
+
+// "a · b · c" — the models a fan-out's legs start on, for the line that
+// acknowledges it.
+static void
+ask_leg_names(const ask_models_t *m, uint32_t legs, char *out, size_t cap)
+{
+  out[0] = '\0';
+
+  for(uint32_t i = 0; i < legs; i++)
+  {
+    if(i > 0)
+      strlcat(out, " · ", cap);
+
+    strlcat(out, m->name[i], cap);
+  }
+}
+
 static void
 ask_cmd_handler(const cmd_ctx_t *ctx)
 {
   ask_req_t         *r;
+  ask_req_t         *leg[ASK_MODELS_MAX];
+  ask_group_t       *g;
   const char        *bot_name;
   const char        *want_effort;
   ask_scope_t        scope;
@@ -1235,10 +1420,13 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   uint32_t           max_queue;
   uint32_t           max_inflight;
   uint32_t           ahead = 0;
+  uint32_t           legs  = 1;
+  uint32_t           id;
   bool               waiting;
+  char               names[ASK_MODELS_MAX * (ASK_MODEL_SZ + 4)];
 
   static const char usage[] =
-      "Usage: ask [-m <model>] [-e <effort>] <query>"
+      "Usage: ask [-m <model> | -n <count>] [-e <effort>] <query>"
       "  ·  !show ask reports the defaults";
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
@@ -1269,12 +1457,25 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
+  if(flags.have_n
+      && ask_check_count(&flags, &scope, reply, sizeof(reply)) != SUCCESS)
+  {
+    cmd_reply(ctx, reply);
+    return;
+  }
+
   if(ask_pick_models(&flags, &scope, effort, &models, reply, sizeof(reply))
       != SUCCESS)
   {
     cmd_reply(ctx, reply);
     return;
   }
+
+  // As many legs as were asked for and the list can still field: a model
+  // that is down or refuses the effort was dropped by the pick, and asking
+  // fewer beats refusing the question.
+  if(flags.have_n)
+    legs = flags.n < models.n ? flags.n : models.n;
 
   // Everything the request will need is snapshotted here, on the dispatch
   // thread. The submit that consumes it may run much later on a curl
@@ -1308,6 +1509,24 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   // nothing the buffer does not.
   (void)ask_read_prepend(bot_name, r->prepend, sizeof(r->prepend));
 
+  // The legs: one copy of the request per model asked, each starting on
+  // its own entry of the list. The group claims those entries up front, so
+  // a leg that has to move on can only take a model nobody is using.
+  g          = mem_alloc(ASK_CMD_CTX, "group", sizeof(*g));
+  g->legs    = legs;
+  g->refs    = legs;
+  g->claimed = (1U << legs) - 1;         // legs <= ASK_MODELS_MAX < 32
+  r->group   = g;
+  r->cur     = 0;
+  leg[0]     = r;
+
+  for(uint32_t i = 1; i < legs; i++)
+  {
+    leg[i]      = mem_alloc(ASK_CMD_CTX, "req", sizeof(*r));
+    *leg[i]     = *r;
+    leg[i]->cur = i;
+  }
+
   // Every knob the admission test needs is read before the lock is taken:
   // KV has a lock of its own, and ask_lock is never held across it.
   anon         = (strcasecmp(r->owner, ASK_ANON_OWNER) == 0);
@@ -1336,45 +1555,90 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
           quota, quota == 1 ? "y" : "ies", quota == 1 ? "it" : "them");
 
     cmd_reply(ctx, reply);
-    mem_free(r);
+
+    for(uint32_t i = 0; i < legs; i++)
+      ask_retire(leg[i]);
+
     return;
   }
 
-  if(max_queue > 0 && ask_depth >= max_queue)
+  // A fan-out is admitted whole or not at all: half a comparison is not
+  // what was asked for.
+  if(max_queue > 0 && ask_depth + legs > max_queue)
   {
     pthread_mutex_unlock(&ask_lock);
     cmd_reply(ctx, "ask: too many questions queued right now — "
         "try again shortly");
-    mem_free(r);
+
+    for(uint32_t i = 0; i < legs; i++)
+      ask_retire(leg[i]);
+
     return;
   }
 
-  r->id = ++ask_id_seq;
+  id = ++ask_id_seq;
 
-  if(ask_queue_tail != NULL)
-    ask_queue_tail->next = r;
-  else
-    ask_queue_head = r;
+  for(uint32_t i = 0; i < legs; i++)
+  {
+    leg[i]->id = id;
 
-  ask_queue_tail = r;
-  ask_depth++;
+    if(ask_queue_tail != NULL)
+      ask_queue_tail->next = leg[i];
+    else
+      ask_queue_head = leg[i];
+
+    ask_queue_tail = leg[i];
+    ask_depth++;
+  }
 
   // Everything already committed has to finish before this one starts.
   waiting = (ask_active_n + ask_depth) > max_inflight;
 
   if(waiting)
-    ahead = ask_active_n + ask_depth - 1;
+    ahead = ask_active_n + ask_depth - legs;
 
   pthread_mutex_unlock(&ask_lock);
 
-  if(waiting)
+  // Past the unlock no leg is ours to read — a pump on another thread may
+  // already have one in flight — so this says what it has from locals.
+  // A fan-out always says which models it asked: answers arrive one by
+  // one, and the reader should know how many to wait for — and a -n only
+  // one model could take says so, or the lone answer reads as the flag
+  // having been ignored.
+  if(legs > 1 || flags.have_n)
   {
-    snprintf(reply, sizeof(reply), "ask: queued as #%u (%u ahead)",
-        r->id, ahead);
+    char fewer[64] = "";
+
+    ask_leg_names(&models, legs, names, sizeof(names));
+
+    if(legs < flags.n)
+      snprintf(fewer, sizeof(fewer), " (%u of %u can take it)", legs,
+          flags.n);
+
+    // `ahead` is what was committed before this request. Fewer than the
+    // slots means some legs start now and the rest wait for a free one.
+    if(waiting && ahead < max_inflight)
+      snprintf(reply, sizeof(reply), CLR_GRAY "ask #%u: asking %s%s — %u"
+          " now, the rest as slots free (plugin.ask.max_inflight)" CLR_RESET,
+          id, names, fewer, max_inflight - ahead);
+    else if(waiting)
+      snprintf(reply, sizeof(reply), CLR_GRAY "ask: queued as #%u (%u ahead)"
+          " — asking %s%s" CLR_RESET, id, ahead, names, fewer);
+    else
+      snprintf(reply, sizeof(reply), CLR_GRAY "ask #%u: asking %s%s"
+          CLR_RESET, id, names, fewer);
+
     cmd_reply(ctx, reply);
   }
 
-  // r may complete and be freed inside this call — do not touch it after.
+  else if(waiting)
+  {
+    snprintf(reply, sizeof(reply), "ask: queued as #%u (%u ahead)", id,
+        ahead);
+    cmd_reply(ctx, reply);
+  }
+
+  // A leg may complete and be freed inside this call.
   ask_pump();
 }
 
@@ -1693,6 +1957,23 @@ show_ask_handler(const cmd_ctx_t *ctx)
 
   ask_card(ctx, "limits", value);
 
+  // -n's range here: the plugin's cap, bounded by the list it draws from.
+  {
+    uint32_t mp    = (uint32_t)kv_get_uint("plugin.ask.max_parallel");
+    uint32_t bound = mp < scope.list.n ? mp : scope.list.n;
+
+    if(bound >= 2)
+    {
+      snprintf(value, sizeof(value), "-n 2…%u" CLR_GRAY "  ·  that many"
+          " models at once, from the list" CLR_RESET, bound);
+      ask_card(ctx, "parallel", value);
+    }
+
+    else
+      ask_card(ctx, "parallel", CLR_GRAY "off  ·  plugin.ask.max_parallel"
+          CLR_RESET);
+  }
+
   // The constraint, not a catalogue. With every tier open there is nothing
   // here a caller does not already have from `!show llm models chat`, so
   // the line says nothing at all — which is the behaviour that makes it
@@ -1917,15 +2198,25 @@ static const char ask_cmd_help[] =
     "  a <query>            short alias\n"
     "  ask -m <model> ...   ask exactly that model, from the allowlist\n"
     "  ask -e <effort> ...  how hard that model thinks before answering\n"
+    "  ask -n <count> ...   the same question to that many models at once\n"
     "  show ask             the request !ask would make on this bot\n"
     "  show ask queue       what is running and what is waiting\n"
     "\n"
-    "Either flag may appear anywhere in the line; everything left over is\n"
-    "the query, so a question may safely begin with a dash.\n"
+    "A flag may appear anywhere in the line; everything left over is the\n"
+    "query, so a question may safely begin with a dash. -n counts as a\n"
+    "flag only when a number follows it.\n"
     "\n"
     "Without -m the question goes to the first model on the bot's list\n"
     "(show ask prints it). If that model is down or busy, the next one\n"
     "answers and the reply says so. With -m it is that model or nothing.\n"
+    "\n"
+    "With -n the question goes to the first <count> models on the list at\n"
+    "once, and each answer opens with the model that gave it. A model that\n"
+    "is down hands its place to the next one no other answer is using.\n"
+    "<count> is 2 or more, at most the length of the list and the\n"
+    "plugin.ask.max_parallel cap (show ask prints the range; 0 or 1 there\n"
+    "means -n is off). It cannot be combined with -m. The whole request\n"
+    "counts once against your queue entries.\n"
     "\n"
     "Effort is one of none, minimal, low, medium, high, xhigh, max — but each\n"
     "model declares which of those it accepts, and the set is NOT a range:\n"
@@ -1949,12 +2240,13 @@ static const char ask_cmd_help[] =
     "  !ask why is the sky blue\n"
     "  !a -m gfll summarize the CAP theorem\n"
     "  !ask -e high derive the CAP theorem from first principles\n"
+    "  !ask -n 3 is a hot dog a sandwich\n"
     "  !show ask";
 
 static const cmd_decl_t ask_decl = {
   .module      = ASK_CMD_CTX,
   .name        = "ask",
-  .usage       = "ask [-m <model>] [-e <effort>] <query>",
+  .usage       = "ask [-m <model> | -n <count>] [-e <effort>] <query>",
   .description = "One-shot LLM query (stateless, no memory)",
   .help_long   = ask_cmd_help,
   .group       = USERNS_GROUP_EVERYONE,
@@ -2045,9 +2337,16 @@ ask_cmd_deinit(void)
 
   while(r != NULL)
   {
-    ask_req_t *next = r->next;
+    ask_req_t   *next = r->next;
+    ask_group_t *g    = r->group;
 
+    // A fan-out may have legs in flight as well as queued: the group goes
+    // with its last leg, whichever list that leg was on.
     mem_free(r);
+
+    if(--g->refs == 0)
+      mem_free(g);
+
     r = next;
   }
 

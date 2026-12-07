@@ -7,7 +7,9 @@
 // the model returns, writes it into a KV-configured web-served directory,
 // and replies with a public URL. Without `-m` the prompt goes to the first
 // model on the bot's list that can draw it, and on to the next when one is
-// down; `-m <model>` names exactly one, from a per-bot allowlist.
+// down; `-m <model>` names exactly one, from a per-bot allowlist;
+// `-n <count>` draws the prompt on that many models at once
+// (plugin.imagine.max_parallel bounds it, and 0 or 1 turns it off).
 //
 // Nothing on this path blocks. The handler resolves policy, enqueues, and
 // returns; the engine's curl worker delivers the bytes to a completion
@@ -66,19 +68,36 @@ typedef struct
   uint32_t n;
 } img_models_t;
 
+// One !imagine invocation, which is one or more legs (`-n`). Every leg is a
+// queue entry of its own and points here; the group is what the per-caller
+// quota counts, what the legs share an id through, and which models are
+// spoken for — a leg whose model fails takes the next one NO leg holds, so
+// a fan-out keeps its count without drawing on any model twice.
+//
+// `claimed` is a bit per index into the legs' shared `models` list. It and
+// `refs` (legs not yet freed) are written under img_lock only; the last
+// leg to go frees the group.
+typedef struct
+{
+  uint32_t legs;       // as launched; 1 = an ordinary !imagine
+  uint32_t claimed;
+  uint32_t refs;
+} img_group_t;
+
 // Per-request closure, and a node in exactly one of the two lists below:
 // the pending FIFO, or the in-flight set. The command context and message
 // are copied in so the reply survives past the originating dispatch frame,
 // and every resolved policy value is snapshotted at enqueue so the curl
 // worker thread reads no live KV.
 //
-// `models` is every candidate, and `cur` the one on the wire. `cur` is
-// written under img_lock, because `!show imagine queue` reads it from
+// `models` is every candidate, and `cur` the one on the wire, an index
+// `group` has claimed for this leg. `cur` is written under img_lock, because `!show imagine queue` reads it from
 // another thread; `tried` is what each model before `cur` answered, read
 // and written only by the request's owner.
 typedef struct img_req
 {
   struct img_req *next;                    // FIFO / in-flight link
+  img_group_t    *group;                   // shared by every leg; never NULL
   cmd_ctx_t       ctx;
   method_msg_t    msg;
   char            owner      [USERNS_USER_SZ];  // caller, or IMG_ANON_OWNER

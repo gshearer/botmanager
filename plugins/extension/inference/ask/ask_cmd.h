@@ -8,7 +8,9 @@
 // personality bot). Without `-m` the query goes to the first model of
 // the resolved `ask.models` list and falls through to the next when one
 // cannot answer; `-m <model>` names exactly one, from a per-bot
-// allowlist. `!show ask` reports the list, tier, effort and ceilings a
+// allowlist; `-n <count>` asks that many models from the list at once
+// (plugin.ask.max_parallel bounds it, and 0 or 1 turns it off). `!show ask`
+// reports the list, tier, effort and ceilings a
 // call would resolve to, and `!show ask queue` what is running and
 // waiting.
 //
@@ -81,6 +83,22 @@ typedef struct
   uint32_t n;
 } ask_models_t;
 
+// One !ask invocation, which is one or more legs (`-n`). Every leg is a
+// queue entry of its own and points here; the group is what the per-caller
+// quota counts, what the legs share an id through, and which models are
+// spoken for — a leg whose model fails takes the next one NO leg holds, so
+// a fan-out keeps its count without asking any model twice.
+//
+// `claimed` is a bit per index into the legs' shared `models` list. It and
+// `refs` (legs not yet freed) are written under ask_lock only; the last
+// leg to go frees the group.
+typedef struct
+{
+  uint32_t legs;       // as launched; 1 = an ordinary !ask
+  uint32_t claimed;
+  uint32_t refs;
+} ask_group_t;
+
 // Per-request closure, and a node in exactly one of the two lists the
 // queue keeps: the pending FIFO, or the in-flight set. The command context
 // and message are copied in so the reply survives past the originating
@@ -91,12 +109,14 @@ typedef struct
 // (plugin ceiling narrowed by the bot tier).
 //
 // `models` holds the candidates still usable at enqueue — one for `-m` —
-// and `cur` the one on the wire. `cur` only moves forward, and only under
-// ask_lock, because `!show ask queue` reads it from another thread.
-// `tried` is what each model before `cur` answered, for the reply.
+// and `cur` the one on the wire, an index `group` has claimed for this leg.
+// `cur` moves only under ask_lock, because `!show ask queue` reads it from
+// another thread. `tried` is what each model before `cur` answered, for
+// the reply.
 typedef struct ask_req
 {
   struct ask_req *next;                     // FIFO / in-flight link
+  ask_group_t    *group;                    // shared by every leg; never NULL
   cmd_ctx_t       ctx;
   method_msg_t    msg;
   char            owner  [USERNS_USER_SZ];  // caller, or ASK_ANON_OWNER
@@ -129,16 +149,18 @@ typedef struct
   char     text  [ASK_PREVIEW_CHARS + 4];   // preview + "…" + NUL
 } ask_snap_t;
 
-// The flag prefix of one !ask invocation: `-m <model>`, `-e <effort>`.
-// Each flag is optional and the have_* bit is what separates "not given"
-// from "given empty" — an unset effort must fall through to the tier
-// resolver, which is not the same as asking for one explicitly.
+// The flags of one !ask invocation: `-m <model>`, `-e <effort>`,
+// `-n <count>`. Each flag is optional and the have_* bit is what separates
+// "not given" from "given empty" — an unset effort must fall through to the
+// tier resolver, which is not the same as asking for one explicitly.
 typedef struct
 {
-  char model[ASK_MODEL_SZ];
-  char effort[16];    // wire spelling; longest is "minimal"
-  bool have_model;
-  bool have_effort;
+  char     model[ASK_MODEL_SZ];
+  char     effort[16];    // wire spelling; longest is "minimal"
+  uint32_t n;             // -n; meaningful only when have_n
+  bool     have_model;
+  bool     have_effort;
+  bool     have_n;
 } ask_flags_t;
 
 // Column widths for the queue table. `who` fits an IRC nick, `age` a

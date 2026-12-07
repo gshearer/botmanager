@@ -5,6 +5,7 @@
 //                              models that can draw it
 //   !ig <prompt>               short alias
 //   !imagine -m <model> ...    exactly that model, from the per-bot allowlist
+//   !imagine -n <count> ...    the same prompt on that many models at once
 //   !show imagine              the request !imagine would make
 //   !show imagine queue        what is running and what is waiting
 //
@@ -17,7 +18,9 @@
 #define IMAGINE_CMD_INTERNAL
 #include "imagine_cmd.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>    // strtoul
 #include <string.h>
 #include <strings.h>   // strcasecmp
 
@@ -67,6 +70,13 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
   { "plugin.imagine.max_per_anonymous", KV_UINT32, "1",
     "Queue entries shared by ALL unauthenticated callers, on every method,"
     " in flight included" },
+  // Plugin tier only, like the rest of the queue shape: it is the cost
+  // lever — one -n spends that many renders, on whoever pays for each.
+  { "plugin.imagine.max_parallel", KV_UINT32, "0",
+    "Most models one !imagine -n may draw on at once; it can never exceed"
+    " the length of the imagine.models list. 0 or 1 turns -n off. Each"
+    " model is a render (billed, for a cloud one) and takes an in-flight"
+    " slot of its own" },
   { "plugin.imagine.prompt_prepend_file", KV_STR, "",
     "Path to a .txt file whose contents are prepended (as a style preamble)"
     " to every !imagine prompt; the bot tier may override" },
@@ -435,28 +445,59 @@ imagine_owner_of(const cmd_ctx_t *ctx)
   return(IMG_ANON_OWNER);
 }
 
-// How many entries `owner` holds across both lists. Caller holds img_lock.
+// Whether `g` already has a leg in the lists ahead of `stop`, so it was
+// counted there. Caller holds img_lock.
+static bool
+imagine_group_seen_locked(const img_group_t *g, const img_req_t *stop)
+{
+  for(const img_req_t *r = img_active; r != NULL; r = r->next)
+  {
+    if(r == stop)
+      return(false);
+
+    if(r->group == g)
+      return(true);
+  }
+
+  for(const img_req_t *r = img_queue_head; r != NULL && r != stop;
+      r = r->next)
+    if(r->group == g)
+      return(true);
+
+  return(false);
+}
+
+// How many requests `owner` holds across both lists: a fan-out's legs are
+// one request between them, so `-n` spends the quota once. The lists are a
+// handful of entries, which is what makes the rescan affordable. Caller
+// holds img_lock.
 static uint32_t
 imagine_owner_count_locked(const char *owner)
 {
   uint32_t n = 0;
 
   for(const img_req_t *r = img_active; r != NULL; r = r->next)
-    if(strcasecmp(r->owner, owner) == 0)
+    if(strcasecmp(r->owner, owner) == 0
+        && !imagine_group_seen_locked(r->group, r))
       n++;
 
   for(const img_req_t *r = img_queue_head; r != NULL; r = r->next)
-    if(strcasecmp(r->owner, owner) == 0)
+    if(strcasecmp(r->owner, owner) == 0
+        && !imagine_group_seen_locked(r->group, r))
       n++;
 
   return(n);
 }
 
-// Unlink r from the in-flight set. Caller must NOT hold img_lock.
+// Free one leg, and its group with the last of them. Caller must NOT hold
+// img_lock. Taken from the in-flight set if it is there; a leg that never
+// reached it (refused at admission) is simply not found.
 static void
-imagine_active_drop(img_req_t *r)
+imagine_retire(img_req_t *r)
 {
-  img_req_t **link;
+  img_req_t  **link;
+  img_group_t *g = r->group;
+  bool         last;
 
   pthread_mutex_lock(&img_lock);
 
@@ -469,7 +510,13 @@ imagine_active_drop(img_req_t *r)
       break;
     }
 
+  last = --g->refs == 0;
   pthread_mutex_unlock(&img_lock);
+
+  mem_free(r);
+
+  if(last)
+    mem_free(g);
 }
 
 // Hand r to the inference engine. On SUCCESS the request owns r and
@@ -499,13 +546,27 @@ imagine_submit_one(img_req_t *r)
   return(SUCCESS);
 }
 
-// Move r on to its next candidate. The caller has checked there is one.
-static void
+// Move r on to the first candidate no leg of its group holds, and claim
+// it. FAIL: every model on the list is spoken for, and r stays where it was.
+// For an ordinary !imagine that is simply the next one down the list.
+static bool
 imagine_advance(img_req_t *r)
 {
+  img_group_t *g = r->group;
+
   pthread_mutex_lock(&img_lock);
-  r->cur++;
+
+  for(uint32_t i = 0; i < r->models.n; i++)
+    if((g->claimed & (1U << i)) == 0)
+    {
+      g->claimed |= 1U << i;
+      r->cur      = i;
+      pthread_mutex_unlock(&img_lock);
+      return(SUCCESS);
+    }
+
   pthread_mutex_unlock(&img_lock);
+  return(FAIL);
 }
 
 // Record what the candidate on the wire came back with, for the line that
@@ -533,10 +594,8 @@ imagine_submit_from(img_req_t *r)
   {
     imagine_tried_add(r, "unavailable");
 
-    if(r->cur + 1 >= r->models.n)
+    if(imagine_advance(r) != SUCCESS)
       return(FAIL);
-
-    imagine_advance(r);
   }
 
   return(SUCCESS);
@@ -623,8 +682,7 @@ imagine_pump(void)
     snprintf(line, sizeof(line),
         "imagine #%u: nothing would take the prompt — %s", r->id, r->tried);
     imagine_reply(r, line);
-    imagine_active_drop(r);
-    mem_free(r);
+    imagine_retire(r);
   }
 }
 
@@ -729,17 +787,14 @@ imagine_done(const llm_image_response_t *resp)
     // On to the next candidate when the failure was the model's. On
     // SUCCESS the engine owns r again and this completion is over — r may
     // already be inside a second imagine_done on another worker.
-    if(r->cur + 1 < r->models.n && imagine_failure_moves_on(resp->http_status))
-    {
-      imagine_advance(r);
+    if(imagine_failure_moves_on(resp->http_status)
+        && imagine_advance(r) == SUCCESS && imagine_submit_from(r) == SUCCESS)
+      return;
 
-      if(imagine_submit_from(r) == SUCCESS)
-        return;
-    }
-
-    // One model tried: its own error, as before lists existed. More: who
-    // said what, then the last error in full.
-    if(strstr(r->tried, " · ") == NULL)
+    // One model tried: its own error, as before lists existed — unless
+    // other images are arriving beside it, when the line has to say whose
+    // error it is. More: who said what, then the last error in full.
+    if(strstr(r->tried, " · ") == NULL && r->group->legs == 1)
       snprintf(line, sizeof(line), "imagine #%u failed: %s", r->id, err);
     else
       snprintf(line, sizeof(line), "imagine #%u failed: %s — %s", r->id,
@@ -788,7 +843,7 @@ imagine_done(const llm_image_response_t *resp)
     // line keeps the link a single click.
     char url[IMG_URL_LINE_SZ];
 
-    if(r->cur > 0)
+    if(r->tried[0] != '\0')
       snprintf(url, sizeof(url), "[#%u %s %lds " CLR_GRAY "— %s" CLR_RESET
           "] %s/%s", r->id, r->models.name[r->cur], elapsed, r->tried,
           r->public_base, filename);
@@ -800,8 +855,7 @@ imagine_done(const llm_image_response_t *resp)
   }
 
 cleanup:
-  imagine_active_drop(r);
-  mem_free(r);
+  imagine_retire(r);
   imagine_pump();
 }
 
@@ -827,12 +881,35 @@ imagine_prompt_append(char *prompt, size_t cap, size_t *len, const char *tok)
     *len += (size_t)wrote < cap - *len ? (size_t)wrote : cap - *len - 1;
 }
 
-// Split the raw argument string into an optional "-m <model>" selection and
-// the residual prompt. "-m" is consumed on its first occurrence; a trailing
-// "-m" with no following token is dropped.
+// A whole decimal token, as -n takes it. Bounds are the caller's.
+static bool
+imagine_parse_count(const char *tok, uint32_t *out)
+{
+  char          *end;
+  unsigned long  v;
+
+  if(tok[0] < '0' || tok[0] > '9')
+    return(FAIL);
+
+  errno = 0;
+  v     = strtoul(tok, &end, 10);
+
+  if(errno != 0 || *end != '\0' || v > UINT32_MAX)
+    return(FAIL);
+
+  *out = (uint32_t)v;
+  return(SUCCESS);
+}
+
+// Split the raw argument string into the optional "-m <model>" and
+// "-n <count>" selections and the residual prompt. Each is consumed on its
+// first occurrence; a trailing flag with no following token is dropped.
+// "-n" is a flag only when a number follows it — otherwise both words are
+// prompt, as any other dash-word is.
 static void
 imagine_parse_flags(const char *args, char *model, size_t model_cap,
-    char *prompt, size_t prompt_cap, bool *have_model)
+    char *prompt, size_t prompt_cap, bool *have_model, uint32_t *n,
+    bool *have_n)
 {
   char   scratch[METHOD_TEXT_SZ];
   char  *save;
@@ -842,6 +919,7 @@ imagine_parse_flags(const char *args, char *model, size_t model_cap,
   model[0]    = '\0';
   prompt[0]   = '\0';
   *have_model = false;
+  *have_n     = false;
 
   for(char *tok = strtok_r(scratch, " \t", &save); tok != NULL;
       tok = strtok_r(NULL, " \t", &save))
@@ -856,6 +934,23 @@ imagine_parse_flags(const char *args, char *model, size_t model_cap,
       snprintf(model, model_cap, "%s", m);
       *have_model = true;
       continue;
+    }
+
+    if(!*have_n && strcmp(tok, "-n") == 0)
+    {
+      char *c = strtok_r(NULL, " \t", &save);
+
+      if(c == NULL)
+        continue;                    // trailing "-n" with no value: drop
+
+      if(imagine_parse_count(c, n) == SUCCESS)
+      {
+        *have_n = true;
+        continue;
+      }
+
+      imagine_prompt_append(prompt, prompt_cap, &plen, tok);
+      tok = c;                       // not a count: both words are prompt
     }
 
     imagine_prompt_append(prompt, prompt_cap, &plen, tok);
@@ -911,10 +1006,55 @@ imagine_pick_models(bool have_model, const char *picked,
   return(FAIL);
 }
 
+// Whether `-n` may run here: FAIL, with `why` filled, when it is switched
+// off, combined with -m, or out of range. The bound is the plugin's
+// max_parallel and the length of the list as configured — a model that is
+// down changes how many draw, not what a caller may type.
+static bool
+imagine_check_count(bool have_model, uint32_t n, const imagine_scope_t *s,
+    char *why, size_t why_sz)
+{
+  uint32_t max_parallel = (uint32_t)kv_get_uint("plugin.imagine.max_parallel");
+  uint32_t bound;
+
+  if(have_model)
+  {
+    strlcpy(why, "imagine: -m names one model and -n draws on several — use"
+        " one or the other", why_sz);
+    return(FAIL);
+  }
+
+  if(max_parallel <= 1)
+  {
+    strlcpy(why, "imagine: -n is turned off here"
+        " (plugin.imagine.max_parallel)", why_sz);
+    return(FAIL);
+  }
+
+  bound = max_parallel < s->list.n ? max_parallel : s->list.n;
+
+  if(bound < 2)
+  {
+    strlcpy(why, "imagine: -n needs two models on the list, and it has one",
+        why_sz);
+    return(FAIL);
+  }
+
+  if(n < 2 || n > bound)
+  {
+    snprintf(why, why_sz, "imagine: -n takes 2 to %u here", bound);
+    return(FAIL);
+  }
+
+  return(SUCCESS);
+}
+
 static void
 imagine_cmd_handler(const cmd_ctx_t *ctx)
 {
   img_req_t      *r;
+  img_req_t      *leg[IMG_MODELS_MAX];
+  img_group_t    *g;
   const char     *bot_name;
   const char     *output_dir;
   const char     *public_base;
@@ -931,10 +1071,16 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   uint32_t        max_queue;
   uint32_t        max_inflight;
   uint32_t        ahead = 0;
+  uint32_t        legs  = 1;
+  uint32_t        n     = 0;
+  uint32_t        id;
+  bool            have_n;
   bool            waiting;
+  char            names[IMG_MODELS_MAX * (IMG_MODEL_SZ + 4)];
 
   static const char usage[] =
-      "Usage: imagine [-m <model>] <prompt>  ·  !show imagine for the setup";
+      "Usage: imagine [-m <model> | -n <count>] <prompt>"
+      "  ·  !show imagine for the setup";
 
   if(ctx->args == NULL || ctx->args[0] == '\0')
   {
@@ -943,7 +1089,7 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   }
 
   imagine_parse_flags(ctx->args, picked, sizeof(picked),
-      prompt, sizeof(prompt), &have_model);
+      prompt, sizeof(prompt), &have_model, &n, &have_n);
 
   if(prompt[0] == '\0')
   {
@@ -954,12 +1100,24 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   bot_name = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
   imagine_scope_resolve(bot_name, &scope);
 
+  if(have_n && imagine_check_count(have_model, n, &scope, reply,
+      sizeof(reply)) != SUCCESS)
+  {
+    cmd_reply(ctx, reply);
+    return;
+  }
+
   if(imagine_pick_models(have_model, picked, &scope, &models, reply,
       sizeof(reply)) != SUCCESS)
   {
     cmd_reply(ctx, reply);
     return;
   }
+
+  // As many legs as were asked for and the list can still field: a model
+  // that is down was dropped by the pick, and fewer images beat none.
+  if(have_n)
+    legs = n < models.n ? n : models.n;
 
   // Hosting must be configured for a URL to be servable.
   output_dir  = kv_get_str("plugin.imagine.output_dir");
@@ -1011,6 +1169,24 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   if(scope.size.value != NULL)
     strlcpy(r->size, scope.size.value, sizeof r->size);
 
+  // The legs: one copy of the request per model, each starting on its own
+  // entry of the list. The group claims those entries up front, so a leg
+  // that has to move on can only take a model nobody is drawing on.
+  g          = mem_alloc(IMG_CMD_CTX, "group", sizeof(*g));
+  g->legs    = legs;
+  g->refs    = legs;
+  g->claimed = (1U << legs) - 1;         // legs <= IMG_MODELS_MAX < 32
+  r->group   = g;
+  r->cur     = 0;
+  leg[0]     = r;
+
+  for(uint32_t i = 1; i < legs; i++)
+  {
+    leg[i]      = mem_alloc(IMG_CMD_CTX, "req", sizeof(*r));
+    *leg[i]     = *r;
+    leg[i]->cur = i;
+  }
+
   // Every knob this request needs is read before the lock is taken: KV has
   // a lock of its own, and img_lock is never held across it.
   anon         = (strcasecmp(r->owner, IMG_ANON_OWNER) == 0);
@@ -1029,55 +1205,104 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
 
     if(anon)
       snprintf(reply, sizeof(reply),
-          "imagine: %u image%s already running for unidentified users — "
+          "imagine: %u request%s already running for unidentified users — "
           "identify yourself for your own slot, or try again shortly",
           quota, quota == 1 ? " is" : "s are");
     else
       snprintf(reply, sizeof(reply),
-          "imagine: you already have %u image%s in the queue — "
+          "imagine: you already have %u request%s in the queue — "
           "let %s finish first",
           quota, quota == 1 ? "" : "s", quota == 1 ? "it" : "them");
 
     cmd_reply(ctx, reply);
-    mem_free(r);
+
+    for(uint32_t i = 0; i < legs; i++)
+      imagine_retire(leg[i]);
+
     return;
   }
 
-  if(max_queue > 0 && img_depth >= max_queue)
+  // A fan-out is admitted whole or not at all.
+  if(max_queue > 0 && img_depth + legs > max_queue)
   {
     pthread_mutex_unlock(&img_lock);
     cmd_reply(ctx, "imagine: too many images queued right now — "
         "try again shortly");
-    mem_free(r);
+
+    for(uint32_t i = 0; i < legs; i++)
+      imagine_retire(leg[i]);
+
     return;
   }
 
-  r->id = ++img_id_seq;
+  id = ++img_id_seq;
 
-  if(img_queue_tail != NULL)
-    img_queue_tail->next = r;
-  else
-    img_queue_head = r;
+  for(uint32_t i = 0; i < legs; i++)
+  {
+    leg[i]->id = id;
 
-  img_queue_tail = r;
-  img_depth++;
+    if(img_queue_tail != NULL)
+      img_queue_tail->next = leg[i];
+    else
+      img_queue_head = leg[i];
+
+    img_queue_tail = leg[i];
+    img_depth++;
+  }
 
   // Everything already committed has to finish before this one starts.
   waiting = (img_active_n + img_depth) > max_inflight;
 
   if(waiting)
-    ahead = img_active_n + img_depth - 1;
+    ahead = img_active_n + img_depth - legs;
 
   pthread_mutex_unlock(&img_lock);
 
-  if(waiting)
+  // Past the unlock no leg is ours to read — a pump on another thread may
+  // already have one in flight — so this says what it has from locals. A
+  // fan-out always names the models it asked, so the reader knows how
+  // many links to wait for — and a -n only one model could take says so.
+  if(legs > 1 || have_n)
   {
-    snprintf(reply, sizeof(reply), "imagine: queued as #%u (%u ahead)",
-        r->id, ahead);
+    char fewer[64] = "";
+
+    names[0] = '\0';
+
+    for(uint32_t i = 0; i < legs; i++)
+    {
+      if(i > 0)
+        strlcat(names, " · ", sizeof names);
+
+      strlcat(names, models.name[i], sizeof names);
+    }
+
+    if(legs < n)
+      snprintf(fewer, sizeof(fewer), " (%u of %u can draw it)", legs, n);
+
+    // `ahead` is what was committed before this request. Fewer than the
+    // slots means some legs start now and the rest wait for a free one.
+    if(waiting && ahead < max_inflight)
+      snprintf(reply, sizeof(reply), CLR_GRAY "imagine #%u: drawing on %s%s"
+          " — %u now, the rest as slots free (plugin.imagine.max_inflight)"
+          CLR_RESET, id, names, fewer, max_inflight - ahead);
+    else if(waiting)
+      snprintf(reply, sizeof(reply), CLR_GRAY "imagine: queued as #%u"
+          " (%u ahead) — drawing on %s%s" CLR_RESET, id, ahead, names, fewer);
+    else
+      snprintf(reply, sizeof(reply), CLR_GRAY "imagine #%u: drawing on %s%s"
+          CLR_RESET, id, names, fewer);
+
     cmd_reply(ctx, reply);
   }
 
-  // r may complete and be freed inside this call — do not touch it after.
+  else if(waiting)
+  {
+    snprintf(reply, sizeof(reply), "imagine: queued as #%u (%u ahead)", id,
+        ahead);
+    cmd_reply(ctx, reply);
+  }
+
+  // A leg may complete and be freed inside this call.
   imagine_pump();
 }
 
@@ -1417,6 +1642,25 @@ show_imagine_handler(const cmd_ctx_t *ctx)
       scope.size.value != NULL ? scope.size.value : "provider default");
 
   imagine_card_style(ctx, bot_name);
+
+  // -n's range here: the plugin's cap, bounded by the list it draws from.
+  {
+    uint32_t mp    = (uint32_t)kv_get_uint("plugin.imagine.max_parallel");
+    uint32_t bound = mp < scope.list.n ? mp : scope.list.n;
+    char     value[IMG_CMD_REPLY_SZ];
+
+    if(bound >= 2)
+    {
+      snprintf(value, sizeof(value), "-n 2…%u" CLR_GRAY "  ·  that many"
+          " models at once, from the list" CLR_RESET, bound);
+      imagine_card(ctx, "parallel", value);
+    }
+
+    else
+      imagine_card(ctx, "parallel", CLR_GRAY "off  ·"
+          "  plugin.imagine.max_parallel" CLR_RESET);
+  }
+
   imagine_card_hosting(ctx);
   imagine_card_queue(ctx, running, max_inflight, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
@@ -1576,6 +1820,7 @@ static const char imagine_cmd_help[] =
     "  imagine <prompt>          generate with the bot's image models, in order\n"
     "  ig <prompt>               short alias\n"
     "  imagine -m <model> ...    exactly that model, from the allowlist\n"
+    "  imagine -n <count> ...    the same prompt on that many models at once\n"
     "  show imagine              the model, settings and hosting in force\n"
     "  show imagine queue        what is running and what is waiting\n"
     "\n"
@@ -1588,6 +1833,14 @@ static const char imagine_cmd_help[] =
     "it and the reply says so. A model that refuses the prompt is not\n"
     "skipped past. With -m it is that model or nothing.\n"
     "\n"
+    "With -n the prompt goes to the first <count> models on the list at\n"
+    "once, and each link names the model that drew it. A model that is\n"
+    "down hands its place to the next one no other render is using.\n"
+    "<count> is 2 or more, at most the length of the list and the\n"
+    "plugin.imagine.max_parallel cap (show imagine prints the range; 0 or\n"
+    "1 there means -n is off). It cannot be combined with -m, and the\n"
+    "whole request counts once against your queue entry.\n"
+    "\n"
     "Renders run a few at a time and the rest queue, each tagged with an\n"
     "id. You may hold one queue entry at a time; everyone who has not\n"
     "identified shares a single entry between them.\n"
@@ -1595,13 +1848,14 @@ static const char imagine_cmd_help[] =
     "Examples:\n"
     "  !imagine a red panda in a chef hat\n"
     "  !ig -m noctq4 a neon city skyline at dusk\n"
+    "  !ig -n 3 a lighthouse in a thunderstorm\n"
     "  !show imagine\n"
     "  !show imagine queue";
 
 static const cmd_decl_t imagine_decl = {
   .module      = IMG_CMD_CTX,
   .name        = "imagine",
-  .usage       = "imagine [-m <model>] <prompt>",
+  .usage       = "imagine [-m <model> | -n <count>] <prompt>",
   .description = "Text-to-image generation (stateless)",
   .help_long   = imagine_cmd_help,
   .group       = USERNS_GROUP_EVERYONE,
@@ -1695,9 +1949,16 @@ imagine_cmd_deinit(void)
 
   while(r != NULL)
   {
-    img_req_t *next = r->next;
+    img_req_t   *next = r->next;
+    img_group_t *g    = r->group;
 
+    // A fan-out may have legs in flight as well as queued: the group goes
+    // with its last leg, whichever list that leg was on.
     mem_free(r);
+
+    if(--g->refs == 0)
+      mem_free(g);
+
     r = next;
   }
 
