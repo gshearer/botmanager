@@ -1446,6 +1446,13 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name)
     cmd_reply(ctx, line);
   }
 
+  // The colours carry the table's main answer — which of these we use — so
+  // they are spelled out rather than left for the reader to infer.
+  snprintf(line, sizeof(line), "  " CLR_CYAN "cyan" CLR_RESET CLR_GRAY
+      " = defined here  ·  gray = offered, unused%s" CLR_RESET,
+      has_ret ? "  ·  retires = provider's shutdown date" : "");
+  cmd_reply(ctx, line);
+
   mem_free(rows);
 }
 
