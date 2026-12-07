@@ -1666,54 +1666,6 @@ imagine_card_style(const cmd_ctx_t *ctx, const char *bot_name)
   imagine_card(ctx, "style", value);
 }
 
-// `hosting` — the pair !imagine needs to answer at all. When either half
-// is empty every request is refused, and today it says so only at call
-// time; a misconfigured host is the likeliest reason this command is not
-// working, so the card shows it in red.
-static void
-imagine_card_hosting(const cmd_ctx_t *ctx)
-{
-  const char *dir  = kv_get_str("plugin.imagine.output_dir");
-  const char *base = kv_get_str("plugin.imagine.public_base");
-  char        a[IMG_CELL_SZ];
-  char        b[IMG_CELL_SZ];
-  char        value[IMG_CMD_REPLY_SZ];
-  int         room;
-  int         w_a;
-  int         w_b;
-
-  if(dir == NULL || dir[0] == '\0' || base == NULL || base[0] == '\0')
-  {
-    imagine_card(ctx, "hosting", CLR_RED "not configured — imagine refuses"
-        " every request" CLR_RESET);
-    return;
-  }
-
-  // Two elastic cells sharing what the line has left. Only a pair that
-  // will not fit is split, and then the shorter half keeps its full width
-  // so the long path is the one that pays.
-  room = IMG_CARD_VALUE_COLS - 5;   // "  →  "
-  w_a  = (int)display_vis_len(dir);
-  w_b  = (int)display_vis_len(base);
-
-  if(w_a + w_b > room)
-  {
-    if(w_a <= room / 2)
-      w_b = room - w_a;
-    else if(w_b <= room / 2)
-      w_a = room - w_b;
-    else
-      w_a = w_b = room / 2;
-  }
-
-  display_fit(dir,  w_a, a, sizeof(a), "…");
-  display_fit(base, w_b, b, sizeof(b), "…");
-
-  snprintf(value, sizeof(value), CLR_GRAY "%s" CLR_RESET "  →  " CLR_CYAN
-      "%s" CLR_RESET, a, b);
-  imagine_card(ctx, "hosting", value);
-}
-
 static void
 show_imagine_handler(const cmd_ctx_t *ctx)
 {
@@ -1778,7 +1730,6 @@ show_imagine_handler(const cmd_ctx_t *ctx)
           "  plugin.imagine.max_parallel" CLR_RESET);
   }
 
-  imagine_card_hosting(ctx);
   imagine_card_queue(ctx, running, max_running, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
       "show llm models image  ·  show imagine queue");
@@ -1950,7 +1901,7 @@ static const char imagine_cmd_help[] =
     "  ig <prompt>               short alias\n"
     "  imagine -m <model> ...    exactly that model, from the allowlist\n"
     "  imagine -n <count> ...    the same prompt on that many models at once\n"
-    "  show imagine              the model, settings and hosting in force\n"
+    "  show imagine              the model and settings in force\n"
     "  show imagine queue        what is running and what is waiting\n"
     "\n"
     "The bot hosts the result: the image is written to a web-served\n"
@@ -1998,8 +1949,7 @@ static const cmd_decl_t show_imagine_decl = {
   .module      = IMG_CMD_CTX,
   .name        = "imagine",
   .usage       = "show imagine",
-  .description = "Report the model, settings and hosting imagine would use"
-                 " here",
+  .description = "Report the model and settings imagine would use here",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
