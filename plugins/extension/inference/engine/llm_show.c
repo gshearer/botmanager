@@ -931,6 +931,24 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
     llm_show_kv(ctx, "vector", val);
   }
 
+  // The limit !imagine holds renders of this model to (llm.c registers
+  // the key for image models only).
+  else if(m->kind == LLM_KIND_IMAGE)
+  {
+    char key[LLM_KV_KEY_SZ];
+
+    snprintf(key, sizeof(key), "llm.model.%s.max_running", m->name);
+
+    if(kv_get_uint(key) > 0)
+      snprintf(val, sizeof(val), "%" PRIu64 " render%s at a time" CLR_GRAY
+          "  ·  the rest wait in !imagine's queue" CLR_RESET,
+          kv_get_uint(key), kv_get_uint(key) == 1 ? "" : "s");
+    else
+      strlcpy(val, CLR_GRAY "no limit of its own" CLR_RESET, sizeof val);
+
+    llm_show_kv(ctx, "at once", val);
+  }
+
   llm_show_model_dialect(ctx, m);
 
   if(!has_stats || s.requests == 0)

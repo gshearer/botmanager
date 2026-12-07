@@ -169,7 +169,7 @@ typedef struct
 #define ASK_Q_LEAD     2
 #define ASK_Q_ID       4     // "#128"
 #define ASK_Q_WHO     12
-#define ASK_Q_MODEL    8     // "gpt56luna" is wider and simply shifts the row
+#define ASK_Q_MODEL    8     // the floor; the queue view measures its rows
 #define ASK_Q_EFFORT   7     // "minimal"
 #define ASK_Q_AGE      5     // "132s"
 

@@ -1011,6 +1011,26 @@ llm_models_reload(void)
             " Thinking counts against it.");
     }
 
+    // How many renders this image model takes at once. A local server
+    // (the B70) draws one image at a time and queues the rest itself, where
+    // a waiting render's timeout is already running; a cloud model has no
+    // such limit. Declared per MODEL because that is where the limit lives,
+    // and !imagine — the only consumer of the image kind — holds a render
+    // in its own queue until the model has room.
+    if(m.kind == LLM_KIND_IMAGE)
+    {
+      char mkey[LLM_KV_KEY_SZ];
+
+      snprintf(mkey, sizeof(mkey), "llm.model.%s.max_running", m.name);
+
+      if(!kv_exists(mkey))
+        kv_register(mkey, KV_UINT32, "0", NULL, NULL,
+            "Most renders of this image model !imagine runs at once; the"
+            " rest wait in its queue while other models' renders go ahead."
+            " 0 = no limit of its own (plugin.imagine.max_running still"
+            " bounds the total).");
+    }
+
     llm_models_upsert(&m);
   }
 

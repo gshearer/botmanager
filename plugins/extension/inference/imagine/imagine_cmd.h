@@ -91,7 +91,10 @@ typedef struct
 // worker thread reads no live KV.
 //
 // `models` is every candidate, and `cur` the one on the wire, an index
-// `group` has claimed for this leg. `cur` is written under img_lock, because `!show imagine queue` reads it from
+// `group` has claimed for this leg. `limit` is each candidate's
+// llm.model.<name>.max_running, snapshotted at enqueue because the pump
+// reads it under img_lock, which is never held across a KV read. `cur` is
+// written under img_lock, because `!show imagine queue` reads it from
 // another thread; `tried` is what each model before `cur` answered, read
 // and written only by the request's owner.
 typedef struct img_req
@@ -102,6 +105,7 @@ typedef struct img_req
   method_msg_t    msg;
   char            owner      [USERNS_USER_SZ];  // caller, or IMG_ANON_OWNER
   img_models_t    models;
+  uint32_t        limit[IMG_MODELS_MAX];   // per models entry; 0 = none
   uint32_t        cur;
   char            tried      [IMG_TRIED_SZ];
   char            size       [IMG_SIZE_SZ];     // "" = provider default
@@ -111,6 +115,18 @@ typedef struct img_req
   uint32_t        id;                      // monotonic within a busy period
   time_t          begin;                   // first submit, for elapsed reporting
 } img_req_t;
+
+// What submitting a leg on its current model came to. SENT is 0 so a
+// two-state test reads "sent or not"; PARKED and NONE both leave the leg
+// with the caller, and the caller owes each something different: a parked
+// leg is back in the FIFO and only wants a pump, a NONE leg has run out of
+// models and must be reported and retired.
+typedef enum
+{
+  IMG_SUB_SENT = 0,   // in flight; the engine owns the leg
+  IMG_SUB_PARKED,     // its model is at its limit: back at the FIFO head
+  IMG_SUB_NONE        // every candidate refused on the spot
+} img_submit_t;
 
 // One cascading knob, resolved: the winning value together with the full
 // KV key that produced it, so `show imagine` can say which tier won.
@@ -178,7 +194,7 @@ typedef struct
 #define IMG_Q_LEAD    2
 #define IMG_Q_ID      4     // "#128"
 #define IMG_Q_WHO    12
-#define IMG_Q_MODEL   7     // "noctq4"; a longer name widens its own row
+#define IMG_Q_MODEL   7     // the floor; the queue view measures its rows
 #define IMG_Q_AGE     5     // "132s"
 
 // A fitted cell: display_fit bounds it by columns, this bounds it by

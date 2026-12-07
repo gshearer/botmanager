@@ -86,11 +86,11 @@ static const plugin_kv_entry_t ask_kv_schema[] = {
     " to every !ask query; the bot tier may override" },
   // The defaults are sized for a cloud endpoint, which is what
   // plugin.ask.models is expected to name. A bot pointed at the local
-  // cluster wants max_inflight lowered instead: vLLM never refuses, it
+  // cluster wants max_running lowered instead: vLLM never refuses, it
   // queues unbounded behind --max-num-seqs, so contention there makes
   // every concurrent request slower rather than queued — which is the
   // road to the llm.timeout_secs wall.
-  { "plugin.ask.max_inflight", KV_UINT32, "4",
+  { "plugin.ask.max_running", KV_UINT32, "4",
     "Queries running concurrently; the rest wait in the queue" },
   { "plugin.ask.max_queue",    KV_UINT32, "32",
     "Queries waiting behind the in-flight ones before !ask refuses"
@@ -1040,15 +1040,15 @@ ask_pump(void)
   for(;;)
   {
     ask_req_t *r;
-    uint32_t   max_inflight;
+    uint32_t   max_running;
 
     // Read the knob outside the lock: KV has a lock of its own and this
     // one is never held across another.
-    max_inflight = ask_kv_count("plugin.ask.max_inflight", 1);
+    max_running = ask_kv_count("plugin.ask.max_running", 1);
 
     pthread_mutex_lock(&ask_lock);
 
-    if(ask_queue_head == NULL || ask_active_n >= max_inflight)
+    if(ask_queue_head == NULL || ask_active_n >= max_running)
     {
       // Fully idle: restart numbering so a quiet channel sees #1 again
       // rather than #4711.
@@ -1418,7 +1418,7 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   uint32_t           quota;
   uint32_t           held;
   uint32_t           max_queue;
-  uint32_t           max_inflight;
+  uint32_t           max_running;
   uint32_t           ahead = 0;
   uint32_t           legs  = 1;
   uint32_t           id;
@@ -1533,7 +1533,7 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   quota        = ask_kv_count(anon ? "plugin.ask.max_per_anonymous"
                                    : "plugin.ask.max_per_user", 1);
   max_queue    = (uint32_t)kv_get_uint("plugin.ask.max_queue");
-  max_inflight = ask_kv_count("plugin.ask.max_inflight", 1);
+  max_running = ask_kv_count("plugin.ask.max_running", 1);
 
   pthread_mutex_lock(&ask_lock);
 
@@ -1592,7 +1592,7 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
   }
 
   // Everything already committed has to finish before this one starts.
-  waiting = (ask_active_n + ask_depth) > max_inflight;
+  waiting = (ask_active_n + ask_depth) > max_running;
 
   if(waiting)
     ahead = ask_active_n + ask_depth - legs;
@@ -1617,10 +1617,10 @@ ask_cmd_handler(const cmd_ctx_t *ctx)
 
     // `ahead` is what was committed before this request. Fewer than the
     // slots means some legs start now and the rest wait for a free one.
-    if(waiting && ahead < max_inflight)
+    if(waiting && ahead < max_running)
       snprintf(reply, sizeof(reply), CLR_GRAY "ask #%u: asking %s%s — %u"
-          " now, the rest as slots free (plugin.ask.max_inflight)" CLR_RESET,
-          id, names, fewer, max_inflight - ahead);
+          " now, the rest as slots free (plugin.ask.max_running)" CLR_RESET,
+          id, names, fewer, max_running - ahead);
     else if(waiting)
       snprintf(reply, sizeof(reply), CLR_GRAY "ask: queued as #%u (%u ahead)"
           " — asking %s%s" CLR_RESET, id, ahead, names, fewer);
@@ -1862,7 +1862,7 @@ ask_card_accepts(const cmd_ctx_t *ctx, const char *model)
 // and invisible. A caller refused with "queue full" has no way to learn the
 // number otherwise. The rows themselves are `!show ask queue`.
 static void
-ask_card_queue(const cmd_ctx_t *ctx, uint32_t running, uint32_t max_inflight,
+ask_card_queue(const cmd_ctx_t *ctx, uint32_t running, uint32_t max_running,
     uint32_t depth)
 {
   char     value[ASK_CMD_REPLY_SZ];
@@ -1880,7 +1880,7 @@ ask_card_queue(const cmd_ctx_t *ctx, uint32_t running, uint32_t max_inflight,
       "%s  (%u/%u running, %u waiting)   " CLR_GRAY
       "quotas %u/user · %u/anon · %s" CLR_RESET,
       running > 0 ? CLR_YELLOW "busy" CLR_RESET : "idle",
-      running, max_inflight, depth,
+      running, max_running, depth,
       ask_kv_count("plugin.ask.max_per_user", 1),
       ask_kv_count("plugin.ask.max_per_anonymous", 1),
       deep);
@@ -1897,10 +1897,10 @@ show_ask_handler(const cmd_ctx_t *ctx)
   char              value[ASK_CMD_REPLY_SZ];
   uint32_t          running;
   uint32_t          depth;
-  uint32_t          max_inflight;
+  uint32_t          max_running;
 
   bot_name     = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  max_inflight = ask_kv_count("plugin.ask.max_inflight", 1);
+  max_running = ask_kv_count("plugin.ask.max_running", 1);
   ask_scope_resolve(bot_name, &scope);
 
   pthread_mutex_lock(&ask_lock);
@@ -1987,7 +1987,7 @@ show_ask_handler(const cmd_ctx_t *ctx)
       ask_card_text(ctx, "allowed", CLR_WHITE, st.allowed);
   }
 
-  ask_card_queue(ctx, running, max_inflight, depth);
+  ask_card_queue(ctx, running, max_running, depth);
   ask_card_text(ctx, "others", CLR_CYAN,
       "!show llm models chat  ·  !show ask queue");
 }
@@ -2058,7 +2058,7 @@ ask_q_cell(char *line, size_t cap, const char *text, int width, bool right)
 }
 
 static void
-ask_q_head(const cmd_ctx_t *ctx)
+ask_q_head(const cmd_ctx_t *ctx, int w_model)
 {
   char line[ASK_CMD_REPLY_SZ];
 
@@ -2068,7 +2068,7 @@ ask_q_head(const cmd_ctx_t *ctx)
 
   ask_q_cell(line, sizeof(line), "id",     ASK_Q_ID,     false);
   ask_q_cell(line, sizeof(line), "who",    ASK_Q_WHO,    false);
-  ask_q_cell(line, sizeof(line), "model",  ASK_Q_MODEL,  false);
+  ask_q_cell(line, sizeof(line), "model",  w_model,  false);
   ask_q_cell(line, sizeof(line), "effort", ASK_Q_EFFORT, false);
   ask_q_cell(line, sizeof(line), "age",    ASK_Q_AGE,    true);
   display_cat(line, sizeof(line), "query" CLR_RESET);
@@ -2079,7 +2079,8 @@ ask_q_head(const cmd_ctx_t *ctx)
 // print at all — a queued request has never been submitted, so its `begin`
 // is 0 and the elapsed time it would imply is fifty-six years.
 static void
-ask_q_row(const cmd_ctx_t *ctx, const ask_snap_t *s, bool running, time_t now)
+ask_q_row(const cmd_ctx_t *ctx, const ask_snap_t *s, bool running, time_t now,
+    int w_model)
 {
   char line[ASK_CMD_REPLY_SZ];
   char cell[ASK_CELL_SZ];
@@ -2095,7 +2096,7 @@ ask_q_row(const cmd_ctx_t *ctx, const ask_snap_t *s, bool running, time_t now)
   ask_q_cell(line, sizeof(line), cell, ASK_Q_WHO, false);
 
   snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, s->model);
-  ask_q_cell(line, sizeof(line), cell, ASK_Q_MODEL, false);
+  ask_q_cell(line, sizeof(line), cell, w_model, false);
 
   // An unset effort is not a missing reading: it means the request omits
   // the field and the model's own reasoning_effort decides.
@@ -2135,11 +2136,12 @@ show_ask_queue_handler(const cmd_ctx_t *ctx)
   uint32_t   n_queued = 0;
   uint32_t   depth;
   uint32_t   running;
-  uint32_t   max_inflight;
+  uint32_t   max_running;
   time_t     now;
   char       line[ASK_CMD_REPLY_SZ];
+  int        w_model = ASK_Q_MODEL;
 
-  max_inflight = ask_kv_count("plugin.ask.max_inflight", 1);
+  max_running = ask_kv_count("plugin.ask.max_running", 1);
   now          = time(NULL);
 
   // Snapshot under the lock, emit after releasing it — cmd_reply re-enters
@@ -2161,7 +2163,7 @@ show_ask_queue_handler(const cmd_ctx_t *ctx)
 
   snprintf(line, sizeof(line), CLR_BOLD "ask" CLR_RESET "  ·  queue   "
       CLR_GRAY "%u/%u running, %u waiting" CLR_RESET,
-      running, max_inflight, depth);
+      running, max_running, depth);
   cmd_reply(ctx, line);
 
   if(n_active == 0 && n_queued == 0)
@@ -2170,13 +2172,24 @@ show_ask_queue_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  ask_q_head(ctx);
-
+  // The model column is as wide as its longest entry: a fan-out puts
+  // several long cloud names in the table at once, and a fixed width let
+  // each one shove its own row out of line.
   for(uint32_t i = 0; i < n_active; i++)
-    ask_q_row(ctx, &active[i], true, now);
+    if((int)strlen(active[i].model) > w_model)
+      w_model = (int)strlen(active[i].model);
 
   for(uint32_t i = 0; i < n_queued; i++)
-    ask_q_row(ctx, &queued[i], false, now);
+    if((int)strlen(queued[i].model) > w_model)
+      w_model = (int)strlen(queued[i].model);
+
+  ask_q_head(ctx, w_model);
+
+  for(uint32_t i = 0; i < n_active; i++)
+    ask_q_row(ctx, &active[i], true, now, w_model);
+
+  for(uint32_t i = 0; i < n_queued; i++)
+    ask_q_row(ctx, &queued[i], false, now, w_model);
 
   // ⛔ Never silently: a cut-off list reads as "that is all of them".
   if(depth > n_queued)

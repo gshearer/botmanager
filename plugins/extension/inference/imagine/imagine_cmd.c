@@ -59,8 +59,13 @@ static const plugin_kv_entry_t imagine_kv_schema[] = {
     " written to" },
   { "plugin.imagine.public_base", KV_STR,    "",
     "Public URL base that maps to output_dir (e.g. https://host/images/ig)" },
-  { "plugin.imagine.max_inflight", KV_UINT32, "1",
-    "Image generations running concurrently; the rest wait in the queue" },
+  // The total across every model. Each model's own limit is
+  // llm.model.<name>.max_running (a local GPU server's 1), so this can sit
+  // above it and let cloud renders run beside a local one.
+  { "plugin.imagine.max_running", KV_UINT32, "1",
+    "Image generations running concurrently across all models; the rest"
+    " wait in the queue. Each model's llm.model.<name>.max_running bounds"
+    " its own share" },
   { "plugin.imagine.max_queue",   KV_UINT32, "16",
     "Requests waiting behind the in-flight ones before !imagine refuses"
     " (0 = unbounded)" },
@@ -583,22 +588,82 @@ imagine_tried_add(img_req_t *r, const char *what)
   strlcat(r->tried, what, sizeof r->tried);
 }
 
-// Submit r on its current candidate, walking on past any the engine refuses
-// on the spot — one switched off since enqueue. SUCCESS: in flight, the
-// engine owns r and it must not be touched again. FAIL: nothing left to
-// try, and r is still ours.
+// Whether r's current model may take one more render: its
+// llm.model.<name>.max_running against the legs already rendering on it,
+// r itself not counted. Caller holds img_lock.
 static bool
+imagine_room_locked(const img_req_t *r)
+{
+  const char *model = r->models.name[r->cur];
+  uint32_t    limit = r->limit[r->cur];
+  uint32_t    busy  = 0;
+
+  if(limit == 0)
+    return(true);
+
+  for(const img_req_t *a = img_active; a != NULL; a = a->next)
+    if(a != r && strcmp(a->models.name[a->cur], model) == 0)
+      busy++;
+
+  return(busy < limit);
+}
+
+// Put in-flight leg r back at the head of the FIFO when its current model
+// is full, so the slot it held goes to someone whose model has room and r
+// goes first once its own frees. TRUE when it parked. Caller must NOT hold
+// img_lock.
+static bool
+imagine_park_if_full(img_req_t *r)
+{
+  img_req_t **link;
+
+  pthread_mutex_lock(&img_lock);
+
+  if(imagine_room_locked(r))
+  {
+    pthread_mutex_unlock(&img_lock);
+    return(false);
+  }
+
+  for(link = &img_active; *link != NULL; link = &(*link)->next)
+    if(*link == r)
+    {
+      *link = r->next;
+      img_active_n--;
+      break;
+    }
+
+  r->next        = img_queue_head;
+  img_queue_head = r;
+
+  if(img_queue_tail == NULL)
+    img_queue_tail = r;
+
+  img_depth++;
+  pthread_mutex_unlock(&img_lock);
+  return(true);
+}
+
+// Submit in-flight leg r on its current candidate, walking on past any the
+// engine refuses on the spot — one switched off since enqueue — and parking
+// it when the candidate it lands on is full. Only SENT hands r to the
+// engine; on either of the others r is still ours (img_submit_t).
+static img_submit_t
 imagine_submit_from(img_req_t *r)
 {
-  while(imagine_submit_one(r) != SUCCESS)
+  for(;;)
   {
+    if(imagine_park_if_full(r))
+      return(IMG_SUB_PARKED);
+
+    if(imagine_submit_one(r) == SUCCESS)
+      return(IMG_SUB_SENT);
+
     imagine_tried_add(r, "unavailable");
 
     if(imagine_advance(r) != SUCCESS)
-      return(FAIL);
+      return(IMG_SUB_NONE);
   }
-
-  return(SUCCESS);
 }
 
 // Whether a failure is the model's to own, so the next candidate may take
@@ -633,25 +698,36 @@ imagine_failure_moves_on(long status)
   }
 }
 
-// Fill every free in-flight slot from the FIFO. Safe to call from any
-// thread with img_lock unheld; a request that fails to submit synchronously
-// is reported, dropped, and the drain continues.
+// Fill every free slot from the FIFO: the first entry whose model has room,
+// in order, so a render waiting on a busy B70 does not hold up a cloud one
+// behind it. Safe to call from any thread with img_lock unheld; a request
+// that fails to submit synchronously is reported, dropped, and the drain
+// continues.
 static void
 imagine_pump(void)
 {
   for(;;)
   {
-    img_req_t *r;
-    uint32_t   max_inflight;
-    char       line[IMG_CMD_REPLY_SZ];
+    img_req_t  *r;
+    img_req_t  *prev = NULL;
+    uint32_t    max_running;
+    char        line[IMG_CMD_REPLY_SZ];
 
     // Read the knob outside the lock: KV has a lock of its own and this
     // one is never held across another.
-    max_inflight = imagine_kv_count("plugin.imagine.max_inflight", 1);
+    max_running = imagine_kv_count("plugin.imagine.max_running", 1);
 
     pthread_mutex_lock(&img_lock);
 
-    if(img_queue_head == NULL || img_active_n >= max_inflight)
+    r = img_active_n < max_running ? img_queue_head : NULL;
+
+    while(r != NULL && !imagine_room_locked(r))
+    {
+      prev = r;
+      r    = r->next;
+    }
+
+    if(r == NULL)
     {
       // Fully idle: restart numbering so a quiet channel sees #1 again
       // rather than #4711.
@@ -662,11 +738,13 @@ imagine_pump(void)
       return;
     }
 
-    r              = img_queue_head;
-    img_queue_head = r->next;
+    if(prev != NULL)
+      prev->next = r->next;
+    else
+      img_queue_head = r->next;
 
-    if(img_queue_head == NULL)
-      img_queue_tail = NULL;
+    if(img_queue_tail == r)
+      img_queue_tail = prev;
 
     img_depth--;
 
@@ -676,8 +754,10 @@ imagine_pump(void)
 
     pthread_mutex_unlock(&img_lock);
 
-    if(imagine_submit_from(r) == SUCCESS)
-      continue;                        // in flight; keep filling slots
+    // A leg that parked went back to the head; the scan above walks past
+    // it until its model frees, so the loop cannot spin on it.
+    if(imagine_submit_from(r) != IMG_SUB_NONE)
+      continue;
 
     snprintf(line, sizeof(line),
         "imagine #%u: nothing would take the prompt — %s", r->id, r->tried);
@@ -788,8 +868,22 @@ imagine_done(const llm_image_response_t *resp)
     // SUCCESS the engine owns r again and this completion is over — r may
     // already be inside a second imagine_done on another worker.
     if(imagine_failure_moves_on(resp->http_status)
-        && imagine_advance(r) == SUCCESS && imagine_submit_from(r) == SUCCESS)
-      return;
+        && imagine_advance(r) == SUCCESS)
+    {
+      img_submit_t sub = imagine_submit_from(r);
+
+      // SENT: the engine owns r again and this completion is over.
+      // PARKED: r waits in the FIFO for its model, and the slot it gave
+      // up goes to the next entry that can use it.
+      if(sub == IMG_SUB_SENT)
+        return;
+
+      if(sub == IMG_SUB_PARKED)
+      {
+        imagine_pump();
+        return;
+      }
+    }
 
     // One model tried: its own error, as before lists existed — unless
     // other images are arriving beside it, when the line has to say whose
@@ -1069,13 +1163,13 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   uint32_t        quota;
   uint32_t        held;
   uint32_t        max_queue;
-  uint32_t        max_inflight;
   uint32_t        ahead = 0;
+  uint32_t        waiting_n;
+  bool            last;
   uint32_t        legs  = 1;
   uint32_t        n     = 0;
   uint32_t        id;
   bool            have_n;
-  bool            waiting;
   char            names[IMG_MODELS_MAX * (IMG_MODEL_SZ + 4)];
 
   static const char usage[] =
@@ -1169,6 +1263,16 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   if(scope.size.value != NULL)
     strlcpy(r->size, scope.size.value, sizeof r->size);
 
+  // Each candidate's own at-once limit, read here because the pump reads it
+  // under img_lock. A model registered after enqueue simply has none.
+  for(uint32_t i = 0; i < models.n; i++)
+  {
+    char key[KV_KEY_SZ];
+
+    snprintf(key, sizeof(key), "llm.model.%s.max_running", models.name[i]);
+    r->limit[i] = (uint32_t)kv_get_uint(key);
+  }
+
   // The legs: one copy of the request per model, each starting on its own
   // entry of the list. The group claims those entries up front, so a leg
   // that has to move on can only take a model nobody is drawing on.
@@ -1193,7 +1297,6 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   quota        = imagine_kv_count(anon ? "plugin.imagine.max_per_anonymous"
                                        : "plugin.imagine.max_per_user", 1);
   max_queue    = (uint32_t)kv_get_uint("plugin.imagine.max_queue");
-  max_inflight = imagine_kv_count("plugin.imagine.max_inflight", 1);
 
   pthread_mutex_lock(&img_lock);
 
@@ -1235,7 +1338,8 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  id = ++img_id_seq;
+  id    = ++img_id_seq;
+  ahead = img_active_n + img_depth;
 
   for(uint32_t i = 0; i < legs; i++)
   {
@@ -1250,18 +1354,34 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     img_depth++;
   }
 
-  // Everything already committed has to finish before this one starts.
-  waiting = (img_active_n + img_depth) > max_inflight;
-
-  if(waiting)
-    ahead = img_active_n + img_depth - legs;
-
+  // The handler's own hold on the group, so it can ask after the pump how
+  // many legs are still waiting: a slot is no longer the only thing a leg
+  // waits for — its model may be at its own limit — and only the pump
+  // knows which started. The group outlives every leg finishing meanwhile.
+  g->refs++;
   pthread_mutex_unlock(&img_lock);
 
-  // Past the unlock no leg is ours to read — a pump on another thread may
-  // already have one in flight — so this says what it has from locals. A
-  // fan-out always names the models it asked, so the reader knows how
-  // many links to wait for — and a -n only one model could take says so.
+  // A leg may complete and be freed inside this call.
+  imagine_pump();
+
+  pthread_mutex_lock(&img_lock);
+
+  waiting_n = 0;
+
+  for(const img_req_t *q = img_queue_head; q != NULL; q = q->next)
+    if(q->group == g)
+      waiting_n++;
+
+  last = --g->refs == 0;
+  pthread_mutex_unlock(&img_lock);
+
+  if(last)
+    mem_free(g);
+
+  // No leg is ours to read any more, so this says what it has from
+  // locals. A fan-out always names the models it asked, so the reader
+  // knows how many links to wait for — and a -n only one model could take
+  // says so.
   if(legs > 1 || have_n)
   {
     char fewer[64] = "";
@@ -1279,13 +1399,13 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     if(legs < n)
       snprintf(fewer, sizeof(fewer), " (%u of %u can draw it)", legs, n);
 
-    // `ahead` is what was committed before this request. Fewer than the
-    // slots means some legs start now and the rest wait for a free one.
-    if(waiting && ahead < max_inflight)
+    // Some legs started and some wait — for a free slot, or for their
+    // model, whichever is shorter. All waiting is plain queued.
+    if(waiting_n > 0 && waiting_n < legs)
       snprintf(reply, sizeof(reply), CLR_GRAY "imagine #%u: drawing on %s%s"
-          " — %u now, the rest as slots free (plugin.imagine.max_inflight)"
-          CLR_RESET, id, names, fewer, max_inflight - ahead);
-    else if(waiting)
+          " — %u waiting for a slot or a busy model" CLR_RESET, id, names,
+          fewer, waiting_n);
+    else if(waiting_n > 0)
       snprintf(reply, sizeof(reply), CLR_GRAY "imagine: queued as #%u"
           " (%u ahead) — drawing on %s%s" CLR_RESET, id, ahead, names, fewer);
     else
@@ -1295,15 +1415,12 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     cmd_reply(ctx, reply);
   }
 
-  else if(waiting)
+  else if(waiting_n > 0)
   {
     snprintf(reply, sizeof(reply), "imagine: queued as #%u (%u ahead)", id,
         ahead);
     cmd_reply(ctx, reply);
   }
-
-  // A leg may complete and be freed inside this call.
-  imagine_pump();
 }
 
 // -----------------------------------------------------------------------
@@ -1426,7 +1543,7 @@ imagine_card_text(const cmd_ctx_t *ctx, const char *label, const char *color,
 // number otherwise. The rows themselves are `!show imagine queue`.
 static void
 imagine_card_queue(const cmd_ctx_t *ctx, uint32_t running,
-    uint32_t max_inflight, uint32_t depth)
+    uint32_t max_running, uint32_t depth)
 {
   char     value[IMG_CMD_REPLY_SZ];
   char     deep [32];
@@ -1443,7 +1560,7 @@ imagine_card_queue(const cmd_ctx_t *ctx, uint32_t running,
       "%s  (%u/%u running, %u waiting)   " CLR_GRAY
       "quotas %u/user · %u/anon · %s" CLR_RESET,
       running > 0 ? CLR_YELLOW "busy" CLR_RESET : "idle",
-      running, max_inflight, depth,
+      running, max_running, depth,
       imagine_kv_count("plugin.imagine.max_per_user", 1),
       imagine_kv_count("plugin.imagine.max_per_anonymous", 1),
       deep);
@@ -1606,10 +1723,10 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   const char        *first;
   uint32_t           depth;
   uint32_t           running;
-  uint32_t           max_inflight;
+  uint32_t           max_running;
 
   bot_name     = (ctx->bot != NULL) ? bot_inst_name(ctx->bot) : NULL;
-  max_inflight = imagine_kv_count("plugin.imagine.max_inflight", 1);
+  max_running = imagine_kv_count("plugin.imagine.max_running", 1);
   imagine_scope_resolve(bot_name, &scope);
 
   memset(&models, 0, sizeof(models));
@@ -1662,7 +1779,7 @@ show_imagine_handler(const cmd_ctx_t *ctx)
   }
 
   imagine_card_hosting(ctx);
-  imagine_card_queue(ctx, running, max_inflight, depth);
+  imagine_card_queue(ctx, running, max_running, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
       "!show llm models image  ·  !show imagine queue");
 }
@@ -1690,7 +1807,7 @@ imagine_q_cell(char *line, size_t cap, const char *text, int width, bool right)
 }
 
 static void
-imagine_q_head(const cmd_ctx_t *ctx)
+imagine_q_head(const cmd_ctx_t *ctx, int w_model)
 {
   char line[IMG_CMD_REPLY_SZ];
 
@@ -1700,7 +1817,7 @@ imagine_q_head(const cmd_ctx_t *ctx)
 
   imagine_q_cell(line, sizeof(line), "id",    IMG_Q_ID,    false);
   imagine_q_cell(line, sizeof(line), "who",   IMG_Q_WHO,   false);
-  imagine_q_cell(line, sizeof(line), "model", IMG_Q_MODEL, false);
+  imagine_q_cell(line, sizeof(line), "model", w_model, false);
   imagine_q_cell(line, sizeof(line), "age",   IMG_Q_AGE,   true);
   display_cat(line, sizeof(line), "prompt" CLR_RESET);
   cmd_reply_table_head(ctx, line);
@@ -1711,7 +1828,7 @@ imagine_q_head(const cmd_ctx_t *ctx)
 // is 0 and the elapsed time it would imply is fifty-six years.
 static void
 imagine_q_row(const cmd_ctx_t *ctx, const img_snap_t *s, bool running,
-    time_t now)
+    time_t now, int w_model)
 {
   char line[IMG_CMD_REPLY_SZ];
   char cell[IMG_CELL_SZ];
@@ -1727,7 +1844,7 @@ imagine_q_row(const cmd_ctx_t *ctx, const img_snap_t *s, bool running,
   imagine_q_cell(line, sizeof(line), cell, IMG_Q_WHO, false);
 
   snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, s->model);
-  imagine_q_cell(line, sizeof(line), cell, IMG_Q_MODEL, false);
+  imagine_q_cell(line, sizeof(line), cell, w_model, false);
 
   if(running && s->begin > 0 && now >= s->begin)
     snprintf(cell, sizeof(cell), "%lds", (long)(now - s->begin));
@@ -1758,11 +1875,12 @@ show_imagine_queue_handler(const cmd_ctx_t *ctx)
   uint32_t   n_queued = 0;
   uint32_t   depth;
   uint32_t   running;
-  uint32_t   max_inflight;
+  uint32_t   max_running;
   time_t     now;
   char       line[IMG_CMD_REPLY_SZ];
+  int        w_model = IMG_Q_MODEL;
 
-  max_inflight = imagine_kv_count("plugin.imagine.max_inflight", 1);
+  max_running = imagine_kv_count("plugin.imagine.max_running", 1);
   now          = time(NULL);
 
   // Snapshot under the lock, emit after releasing it — cmd_reply re-enters
@@ -1784,7 +1902,7 @@ show_imagine_queue_handler(const cmd_ctx_t *ctx)
 
   snprintf(line, sizeof(line), CLR_BOLD "imagine" CLR_RESET "  ·  queue   "
       CLR_GRAY "%u/%u running, %u waiting" CLR_RESET,
-      running, max_inflight, depth);
+      running, max_running, depth);
   cmd_reply(ctx, line);
 
   if(n_active == 0 && n_queued == 0)
@@ -1793,13 +1911,24 @@ show_imagine_queue_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  imagine_q_head(ctx);
-
+  // The model column is as wide as its longest entry: a fan-out puts
+  // several long cloud names in the table at once, and a fixed width let
+  // each one shove its own row out of line.
   for(uint32_t i = 0; i < n_active; i++)
-    imagine_q_row(ctx, &active[i], true, now);
+    if((int)strlen(active[i].model) > w_model)
+      w_model = (int)strlen(active[i].model);
 
   for(uint32_t i = 0; i < n_queued; i++)
-    imagine_q_row(ctx, &queued[i], false, now);
+    if((int)strlen(queued[i].model) > w_model)
+      w_model = (int)strlen(queued[i].model);
+
+  imagine_q_head(ctx, w_model);
+
+  for(uint32_t i = 0; i < n_active; i++)
+    imagine_q_row(ctx, &active[i], true, now, w_model);
+
+  for(uint32_t i = 0; i < n_queued; i++)
+    imagine_q_row(ctx, &queued[i], false, now, w_model);
 
   // ⛔ Never silently: a cut-off list reads as "that is all of them".
   if(depth > n_queued)
