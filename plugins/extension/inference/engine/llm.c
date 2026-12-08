@@ -164,6 +164,7 @@ llm_api_from_str(const char *s, llm_api_t *out)
 {
   if(strcmp(s, "openai") == 0)    { *out = LLM_API_OPENAI;    return(SUCCESS); }
   if(strcmp(s, "anthropic") == 0) { *out = LLM_API_ANTHROPIC; return(SUCCESS); }
+  if(strcmp(s, "google") == 0)    { *out = LLM_API_GOOGLE;    return(SUCCESS); }
   return(FAIL);
 }
 
@@ -174,6 +175,7 @@ llm_api_to_str(llm_api_t a)
   {
     case LLM_API_OPENAI:    return("openai");
     case LLM_API_ANTHROPIC: return("anthropic");
+    case LLM_API_GOOGLE:    return("google");
   }
 
   return("openai");
@@ -201,6 +203,16 @@ llm_auth_headers(curl_request_t *cr, llm_api_t api, const char *key)
         return;
 
       snprintf(hdr, sizeof(hdr), "x-api-key: %s", key);
+      curl_request_add_header(cr, hdr);
+      return;
+
+    case LLM_API_GOOGLE:
+      curl_request_add_header(cr, "Api-Revision: " LLM_GOOG_REVISION);
+
+      if(key == NULL || key[0] == '\0')
+        return;
+
+      snprintf(hdr, sizeof(hdr), "x-goog-api-key: %s", key);
       curl_request_add_header(cr, hdr);
       return;
   }
@@ -797,6 +809,47 @@ llm_build_url(const char *base, const char *op, char *out, size_t out_sz)
     return(FAIL);
 
   return(SUCCESS);
+}
+
+// Set a request's URL and the dialect it is written in. `op` is the
+// OpenAI path for the request's kind, and for an openai service that is
+// the whole answer.
+//
+// A google service is one address with two surfaces: Google's own
+// Interactions API, where an image is drawn, and an OpenAI-compatible one
+// under /openai, which every other kind still rides — so such a request is
+// an ordinary OpenAI request one path segment down, credential and all.
+static bool
+llm_route(const llm_model_t *m, const char *op, llm_request_t *req)
+{
+  char path[64];
+
+  req->api = m->api;
+
+  switch(m->api)
+  {
+    case LLM_API_OPENAI:
+      break;
+
+    case LLM_API_ANTHROPIC:   // chat, the only kind it serves
+      op = "messages";
+      break;
+
+    case LLM_API_GOOGLE:
+      if(m->kind == LLM_KIND_IMAGE)
+      {
+        op = "interactions";
+        break;
+      }
+
+      snprintf(path, sizeof(path), "openai/%s", op);
+      op       = path;
+      req->api = LLM_API_OPENAI;
+      break;
+  }
+
+  return(llm_build_url(m->base_url, op, req->endpoint_url,
+      sizeof(req->endpoint_url)));
 }
 
 // Reload the service cache from DB and (re)register each service's
@@ -2170,6 +2223,12 @@ llm_append_image_params(llm_buf_t *b, const llm_request_t *req)
 {
   const char *wf;
 
+  if(req->api == LLM_API_GOOGLE)
+  {
+    llm_goog_append_image_params(b, req);
+    return;
+  }
+
   wf = llm_wire_field(req, "n");
 
   if(wf != NULL)
@@ -3311,7 +3370,9 @@ llm_curl_done_cb(const curl_response_t *resp)
                 == SUCCESS);
           break;
         case LLM_REQ_IMAGE:
-          ok = (llm_parse_image_response(req, resp->body, resp->body_len)
+          ok = ((req->api == LLM_API_GOOGLE
+                ? llm_goog_parse_image_response(req, resp->body, resp->body_len)
+                : llm_parse_image_response(req, resp->body, resp->body_len))
                 == SUCCESS);
           break;
         case LLM_REQ_STT:
@@ -3640,11 +3701,7 @@ llm_chat_submit(const char *model_name,
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
-  req->api = m.api;
-
-  if(llm_build_url(m.base_url,
-      m.api == LLM_API_ANTHROPIC ? "messages" : "chat/completions",
-      req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
+  if(llm_route(&m, "chat/completions", req) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build chat URL for %s (service %s)",
         m.name, m.service_name);
@@ -3679,7 +3736,7 @@ llm_chat_submit(const char *model_name,
   llm_clam_prompt_chat(model_name, &req->params,
       llm_effort_in_force(req), messages, n_messages);
 
-  if((m.api == LLM_API_ANTHROPIC
+  if((req->api == LLM_API_ANTHROPIC
         ? llm_anth_build_chat_prefix(req, messages, n_messages)
         : llm_build_chat_prefix(req, messages, n_messages)) != SUCCESS
       || llm_compose_body(req) != SUCCESS)
@@ -3729,8 +3786,7 @@ llm_embed_submit_impl(const char *model_name,
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
-  if(llm_build_url(m.base_url, "embeddings",
-      req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
+  if(llm_route(&m, "embeddings", req) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build embed URL for %s (service %s)",
         m.name, m.service_name);
@@ -3811,8 +3867,7 @@ llm_image_submit(const char *model_name,
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
-  if(llm_build_url(m.base_url, "images/generations",
-      req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
+  if(llm_route(&m, "images/generations", req) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build image URL for %s (service %s)",
         m.name, m.service_name);
@@ -3843,7 +3898,9 @@ llm_image_submit(const char *model_name,
     req->params.timeout_secs = params->timeout_secs;
   }
 
-  if(llm_build_image_prefix(req, prompt) != SUCCESS
+  if((req->api == LLM_API_GOOGLE
+        ? llm_goog_build_image_prefix(req, prompt)
+        : llm_build_image_prefix(req, prompt)) != SUCCESS
       || llm_compose_body(req) != SUCCESS)
   {
     llm_req_release(req);
@@ -3900,8 +3957,7 @@ llm_stt_submit(const char *model_name, const void *wav, size_t wav_len,
 
   // whisper.cpp serves transcription at the server root, which is why
   // an stt service's base URL carries no /v1.
-  if(llm_build_url(m.base_url, "inference",
-      req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
+  if(llm_route(&m, "inference", req) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build stt URL for %s (service %s)",
         m.name, m.service_name);
@@ -3966,8 +4022,7 @@ llm_tts_submit(const char *model_name, const llm_tts_params_t *params,
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
-  if(llm_build_url(m.base_url, "audio/speech",
-      req->endpoint_url, sizeof(req->endpoint_url)) != SUCCESS)
+  if(llm_route(&m, "audio/speech", req) != SUCCESS)
   {
     clam(CLAM_WARN, "llm", "cannot build tts URL for %s (service %s)",
         m.name, m.service_name);

@@ -351,6 +351,7 @@ llm_service_refresh(const char *name)
   char url[LLM_ENDPOINT_SZ + 16];
   char kvkey[LLM_KV_KEY_SZ];
   const char *apikey;
+  const char *op = "models";
   llm_api_t   api;
   if(name == NULL || name[0] == '\0')
     return(FAIL);
@@ -362,8 +363,18 @@ llm_service_refresh(const char *name)
     return(FAIL);
 
   // Anthropic pages /models at 20 by default; one page of 1000 is all of it.
-  if(llm_build_url(base, api == LLM_API_ANTHROPIC ? "models?limit=1000"
-      : "models", url, sizeof(url)) != SUCCESS)
+  if(api == LLM_API_ANTHROPIC)
+    op = "models?limit=1000";
+
+  // A google service is listed through its OpenAI-compatible surface: the
+  // shape llm_listing_parse() reads, and the ids every kind is sent under.
+  else if(api == LLM_API_GOOGLE)
+  {
+    op  = "openai/models";
+    api = LLM_API_OPENAI;
+  }
+
+  if(llm_build_url(base, op, url, sizeof(url)) != SUCCESS)
     return(FAIL);
 
   rctx = mem_alloc("llm", "refresh_ctx", sizeof(*rctx));
@@ -724,7 +735,7 @@ cmd_llm_add_service(const cmd_ctx_t *ctx)
   char         msg[512];
   if(ctx->parsed == NULL || ctx->parsed->argc < 2)
   {
-    cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic]");
+    cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic|google]");
     return;
   }
 
@@ -734,7 +745,7 @@ cmd_llm_add_service(const cmd_ctx_t *ctx)
   if(ctx->parsed->argc >= 3
       && llm_api_from_str(ctx->parsed->argv[2], &api) != SUCCESS)
   {
-    cmd_reply(ctx, "error: api must be openai or anthropic");
+    cmd_reply(ctx, "error: api must be openai, anthropic or google");
     return;
   }
 
@@ -1285,7 +1296,7 @@ cmd_llm_set_service(const cmd_ctx_t *ctx)
   {
     if(llm_api_from_str(base_url, &api) != SUCCESS)
     {
-      cmd_reply(ctx, "error: api must be openai or anthropic");
+      cmd_reply(ctx, "error: api must be openai, anthropic or google");
       return;
     }
 
@@ -1750,7 +1761,7 @@ cmd_llm_root(const cmd_ctx_t *ctx)
 static void
 cmd_llm_add_usage(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic]");
+  cmd_reply(ctx, "usage: llm add service <name> <base_url> [openai|anthropic|google]");
   cmd_reply(ctx, "       llm add model <chat|embed|image|stt|tts> <name> <service> <model_id>");
 }
 
@@ -1766,7 +1777,7 @@ cmd_llm_set_usage(const cmd_ctx_t *ctx)
   cmd_reply(ctx, "usage: llm set model <name> max_context <tokens>");
   cmd_reply(ctx, "       llm set model <name> enabled <on|off>");
   cmd_reply(ctx, "       llm set service <name> url <base_url>");
-  cmd_reply(ctx, "       llm set service <name> api <openai|anthropic>");
+  cmd_reply(ctx, "       llm set service <name> api <openai|anthropic|google>");
 }
 
 static const cmd_decl_t llm_decl = {
@@ -1798,12 +1809,14 @@ static const cmd_decl_t llm_add_decl = {
 static const cmd_decl_t llm_add_service_decl = {
   .module      = "llm",
   .name        = "service",
-  .usage       = "llm add service <name> <base_url> [openai|anthropic]",
+  .usage       = "llm add service <name> <base_url> [openai|anthropic|google]",
   .description = "Register a provider: base URL and wire protocol (openai default)",
   .help_long   =
       "Register an LLM provider under <name>. <base_url> is stored exactly as\n"
       "given (include /v1 if the provider wants it). The protocol is openai\n"
-      "(any OpenAI-compatible server, the default) or anthropic.\n"
+      "(any OpenAI-compatible server, the default), anthropic, or google --\n"
+      "Gemini's own API for images, its OpenAI-compatible one for the rest,\n"
+      "so the base URL ends at /v1beta.\n"
       "\n"
       "Adding a service also starts a background fetch of the models it\n"
       "offers; show llm service <name> reports the result, and flags a\n"
@@ -1812,7 +1825,9 @@ static const cmd_decl_t llm_add_service_decl = {
       "\n"
       "Examples:\n"
       "  llm add service grok https://api.x.ai/v1\n"
-      "  llm add service claude https://api.anthropic.com/v1 anthropic",
+      "  llm add service claude https://api.anthropic.com/v1 anthropic\n"
+      "  llm add service gemini"
+      " https://generativelanguage.googleapis.com/v1beta google",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1925,7 +1940,8 @@ static const cmd_decl_t llm_set_service_decl = {
       "\n"
       "  url <base_url>          stored exactly as given; live traffic for\n"
       "                          every model on the service moves at once\n"
-      "  api <openai|anthropic>  the wire protocol; the model list is\n"
+      "  api <openai|anthropic|google>\n"
+      "                          the wire protocol; the model list is\n"
       "                          fetched again in the new one\n"
       "\n"
       "Examples:\n"

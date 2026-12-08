@@ -218,7 +218,8 @@ typedef struct
 typedef enum
 {
   LLM_API_OPENAI,      // /chat/completions, Authorization: Bearer
-  LLM_API_ANTHROPIC    // /messages, x-api-key + anthropic-version
+  LLM_API_ANTHROPIC,   // /messages, x-api-key + anthropic-version
+  LLM_API_GOOGLE       // /interactions, x-goog-api-key + Api-Revision
 } llm_api_t;
 
 // The anthropic-version header this engine's Messages body is written
@@ -232,6 +233,11 @@ typedef enum
 // thinks before every answer. Generous, not the model's 128K maximum —
 // llm.timeout_secs ends a non-streamed request long before that.
 #define LLM_ANTH_MAX_TOKENS     32768
+
+// The Api-Revision header Google's image examples send on every
+// Interactions request. Its docs explain it nowhere, so it is pinned to
+// the value the reply shape in llm_google.c was read against.
+#define LLM_GOOG_REVISION       "2026-05-20"
 
 // Growable string builder for request bodies (llm.c). Shared with
 // llm_anthropic.c, which writes the Messages dialect into the same buffer.
@@ -462,7 +468,7 @@ const char *llm_model_id_canon(const char *model_id);
 
 // Attach the credential headers `api` expects. A NULL or empty key sends
 // no credential; an Anthropic request still gets its version header,
-// without which even /models answers 400.
+// without which even /models answers 400, and a Google one its revision.
 void        llm_auth_headers(curl_request_t *cr, llm_api_t api,
                 const char *key);
 
@@ -492,6 +498,16 @@ bool        llm_anth_parse_chat_response(llm_request_t *req,
 // req.
 size_t      llm_anth_sse_text(llm_request_t *req, const char *data,
                 size_t len, char *out, size_t cap);
+
+// Google's Interactions dialect (llm_google.c), spoken for images only.
+// The prefix carries model and prompt, the tail the output format and the
+// closing brace.
+bool        llm_goog_build_image_prefix(llm_request_t *req,
+                const char *prompt);
+void        llm_goog_append_image_params(llm_buf_t *b,
+                const llm_request_t *req);
+bool        llm_goog_parse_image_response(llm_request_t *req,
+                const char *body, size_t len);
 void        llm_models_reload(void);
 void        llm_services_reload(void);
 
