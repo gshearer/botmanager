@@ -1170,6 +1170,7 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   uint32_t        n     = 0;
   uint32_t        id;
   bool            have_n;
+  bool            captured;
   char            names[IMG_MODELS_MAX * (IMG_MODEL_SZ + 4)];
 
   static const char usage[] =
@@ -1247,6 +1248,17 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
 
   if(ctx->msg != NULL)
     r->msg = *ctx->msg;
+
+  // A captured dispatch (the chat bridge running /imagine for a persona)
+  // has its output retold in the persona's own words, and a retelling
+  // cannot carry a link: the persona is told never to quote a tool. So
+  // only what is said NOW goes to the capture — the acknowledgement
+  // below — and everything the render says later, link or failure,
+  // goes to the room verbatim. Clearing the id here rather than relying
+  // on the capture having closed is what makes that independent of how
+  // long the render takes.
+  captured            = ctx->msg != NULL && ctx->msg->reply_sink_id != 0;
+  r->msg.reply_sink_id = 0;
 
   r->ctx.msg      = &r->msg;
   r->ctx.args     = NULL;
@@ -1419,6 +1431,16 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   {
     snprintf(reply, sizeof(reply), "imagine: queued as #%u (%u ahead)", id,
         ahead);
+    cmd_reply(ctx, reply);
+  }
+
+  // A capture with nothing in it reads as a command that produced no
+  // output, and nothing else closes it before the render returns — so a
+  // captured caller is always told the work is under way.
+  else if(captured)
+  {
+    snprintf(reply, sizeof(reply), "imagine #%u: drawing now — the link"
+        " will be posted in the channel when it is done", id);
     cmd_reply(ctx, reply);
   }
 }
@@ -1932,6 +1954,41 @@ static const char imagine_cmd_help[] =
     "  show imagine\n"
     "  show imagine queue";
 
+// NL hint. The model writes the prompt itself, so the one thing worth
+// teaching is that a request about the bot ("a selfie") is not a prompt:
+// an image model handed "me" draws a stranger. ⚠ That lesson lives in
+// `when` and NOT in an example: a selfie example with a concrete look was
+// copied verbatim on the first live probe, so every bot would have worn
+// the same face.
+static const cmd_nl_slot_t imagine_nl_slots[] = {
+  { .name = "description", .type = CMD_NL_ARG_FREE,
+      .flags = CMD_NL_SLOT_REQUIRED | CMD_NL_SLOT_REMAINDER },
+};
+
+static const cmd_nl_example_t imagine_nl_examples[] = {
+  { .utterance  = "draw a red panda in a chef hat",
+    .invocation = "/imagine a red panda in a chef hat, cartoon style" },
+  { .utterance  = "paint me a lighthouse in a storm",
+    .invocation = "/imagine a lighthouse on a cliff in a thunderstorm, "
+                  "crashing waves, oil painting" },
+};
+
+static const cmd_nl_t imagine_nl = {
+  .when          = "Someone asks you to draw, paint, render or picture "
+                   "something — a scene, a person, or yourself (a selfie or "
+                   "portrait). Write the prompt as a full visual "
+                   "description: subject, look, setting, style. Never pass "
+                   "along a bare \"selfie\" or \"me\"; describe how you "
+                   "picture yourself. The picture arrives later as a link.",
+  .syntax        = "/imagine <description>",
+  .slots         = imagine_nl_slots,
+  .slot_count    = (uint8_t)(sizeof(imagine_nl_slots)
+                   / sizeof(imagine_nl_slots[0])),
+  .examples      = imagine_nl_examples,
+  .example_count = (uint8_t)(sizeof(imagine_nl_examples)
+                   / sizeof(imagine_nl_examples[0])),
+};
+
 static const cmd_decl_t imagine_decl = {
   .module      = IMG_CMD_CTX,
   .name        = "imagine",
@@ -1942,6 +1999,7 @@ static const cmd_decl_t imagine_decl = {
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = imagine_cmd_handler,
+  .nl          = &imagine_nl,
   .abbrev      = "ig",
 };
 
