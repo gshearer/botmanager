@@ -301,6 +301,16 @@ util_is_url_char(unsigned char c)
   return(true);
 }
 
+static int
+util_url_hexval(char c)
+{
+  if(c >= '0' && c <= '9') return(c - '0');
+  if(c >= 'a' && c <= 'f') return(c - 'a' + 10);
+  if(c >= 'A' && c <= 'F') return(c - 'A' + 10);
+
+  return(-1);
+}
+
 // Lowercase ASCII compare of n bytes. Returns 0 on match.
 static int
 util_strncasecmp_ascii(const char *a, const char *b, size_t n)
@@ -363,6 +373,92 @@ util_url_has_image_ext(const char *start, const char *end)
   return(false);
 }
 
+// Percent-decode a query value [v, v+len) into out as a query string
+// encodes it ('+' is a space). Answers true only for an http(s) URL of
+// URL-body characters that fits out_cap; a malformed triplet refuses
+// rather than passing through as text it might not be. out is
+// unspecified on false.
+static bool
+util_url_decode_target(const char *v, size_t len, char *out, size_t out_cap)
+{
+  size_t n = 0;
+
+  for(size_t i = 0; i < len; i++)
+  {
+    unsigned char c = (unsigned char)v[i];
+
+    if(c == '%')
+    {
+      int hi;
+      int lo;
+
+      if(i + 2 >= len) return(false);
+
+      hi = util_url_hexval(v[i + 1]);
+      lo = util_url_hexval(v[i + 2]);
+
+      if(hi < 0 || lo < 0) return(false);
+
+      c  = (unsigned char)((hi << 4) | lo);
+      i += 2;
+    }
+
+    else if(c == '+')
+      c = ' ';
+
+    if(!util_is_url_char(c) || n + 1 >= out_cap) return(false);
+
+    out[n++] = (char)c;
+  }
+
+  out[n] = '\0';
+
+  return(util_strncasecmp_ascii(out, "https://", 8) == 0
+      || util_strncasecmp_ascii(out, "http://", 7) == 0);
+}
+
+// The image a viewer link [url, url+len) wraps in its `url=` query
+// parameter — reddit's www.reddit.com/media?url=https%3A%2F%2Fi.redd.it
+// %2F….jpeg is the page that names it, and fetching that page gets an
+// 8 KiB script shell (featreq #121). True, with the decoded image URL in
+// out, when the first `url=` parameter decodes to an image URL. One
+// level only, and nothing here gates the host: a fetch still owes
+// util_url_is_safe_https(). out is unspecified on false.
+static bool
+util_url_wrapped_image(const char *url, size_t len, char *out, size_t out_cap)
+{
+  const char *end = url + len;
+  const char *q   = memchr(url, '?', len);
+  const char *hash;
+  const char *body;
+
+  if(q == NULL) return(false);
+
+  hash = memchr(q, '#', (size_t)(end - q));
+
+  if(hash != NULL) end = hash;
+
+  for(const char *p = q + 1; p < end; )
+  {
+    const char *amp  = memchr(p, '&', (size_t)(end - p));
+    const char *pend = (amp != NULL) ? amp : end;
+
+    if(pend - p > 4 && util_strncasecmp_ascii(p, "url=", 4) == 0)
+    {
+      if(!util_url_decode_target(p + 4, (size_t)(pend - p - 4), out,
+          out_cap))
+        return(false);
+
+      body = out + ((out[4] == ':') ? 7 : 8);
+      return(util_url_has_image_ext(body, body + strlen(body)));
+    }
+
+    p = pend + 1;
+  }
+
+  return(false);
+}
+
 bool
 util_find_image_url(const char *text, char *out, size_t out_cap)
 {
@@ -390,7 +486,13 @@ util_find_image_url(const char *text, char *out, size_t out_cap)
 
     if(end == u) continue;
 
-    if(!util_url_has_image_ext(u, end)) continue;
+    if(!util_url_has_image_ext(u, end))
+    {
+      if(util_url_wrapped_image(p, (size_t)(end - p), out, out_cap))
+        return(true);
+
+      continue;
+    }
 
     ulen = (size_t)(end - p);
 
@@ -578,16 +680,6 @@ util_url_is_safe_https(const char *url)
 }
 
 // URL canonicalization
-
-static int
-util_url_hexval(char c)
-{
-  if(c >= '0' && c <= '9') return(c - '0');
-  if(c >= 'a' && c <= 'f') return(c - 'a' + 10);
-  if(c >= 'A' && c <= 'F') return(c - 'A' + 10);
-
-  return(-1);
-}
 
 // Octets that carry no structural meaning wherever they appear, so
 // encoding one changes its spelling and nothing else. The gen-delims

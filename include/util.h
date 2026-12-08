@@ -76,6 +76,13 @@ bool util_b64_decode(const char *in, size_t in_len, void *out,
 // Scan text for the first image URL (case-insensitive match on
 // https?://[^\s<>"']+\.(jpe?g|png|gif|webp)(\?[^\s<>"']*)?). Copies
 // the URL into out (NUL-terminated). Returns true on hit.
+//
+// A link that wraps an image in a percent-encoded `url=` query parameter
+// — reddit's https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2F
+// x.jpeg — answers with the decoded image URL, not the wrapper: the
+// wrapper is a page, and fetching it gets the page. One level, and the
+// result is chat text like any other — a fetch still owes
+// util_url_is_safe_https(). out is unspecified on false.
 bool util_find_image_url(const char *text, char *out, size_t out_cap);
 
 // Copy `url` into `out`, replacing the value of every credential-bearing

@@ -1,6 +1,6 @@
 // botmanager — MIT
 // Cases for util.h's silent-wrongness surfaces: URL redaction, the
-// SSRF gate, URL canonicalization, and base64.
+// SSRF gate, URL canonicalization, image-URL detection, and base64.
 #include "test.h"
 #include "util.h"
 #include "common.h"
@@ -218,6 +218,39 @@ static const struct
   { "url refusal propagates", true, "foobar", 6, 8, 0, UNTOUCHED },
 };
 
+// util_find_image_url: what chat vision looks at, and what urlgrabber
+// declines to title. The wrapper rows are featreq #121; `want` is NULL
+// where the text holds no image the caller may act on.
+#define REDDIT_WRAP "https://www.reddit.com/media?url="
+
+static const struct
+{
+  const char *name;
+  const char *text;
+  size_t      cap;
+  const char *want;
+} image_url_cases[] = {
+  { "direct image in a line", "look https://i.imgur.com/a.PNG?x=1 lol",
+    OUT_SZ, "https://i.imgur.com/a.PNG?x=1" },
+  { "page is not an image", "https://example.com/a/b", OUT_SZ, NULL },
+  { "wrapped image decodes",
+    "hm " REDDIT_WRAP "https%3A%2F%2Fi.redd.it%2Fgjp1idse9s0i1.jpeg ok",
+    OUT_SZ, "https://i.redd.it/gjp1idse9s0i1.jpeg" },
+  { "wrapped after another parameter, fragment ignored",
+    "https://x.example/view?a=1&URL=https%3a%2f%2fcdn.example%2fp.webp#top",
+    OUT_SZ, "https://cdn.example/p.webp" },
+  { "wrapped page is not an image",
+    REDDIT_WRAP "https%3A%2F%2Fexample.com%2Fpost", OUT_SZ, NULL },
+  { "wrapped non-http scheme refused",
+    REDDIT_WRAP "javascript%3Aalert(1)%2F%2Fa.jpg", OUT_SZ, NULL },
+  { "malformed triplet refused",
+    REDDIT_WRAP "https%3A%2F%2Fi.redd.it%2Fa%G1.jpg", OUT_SZ, NULL },
+  { "decoded space refused",
+    REDDIT_WRAP "https%3A%2F%2Fi.redd.it%2Fa+b.jpg", OUT_SZ, NULL },
+  { "decoded image too long for out refused",
+    REDDIT_WRAP "https%3A%2F%2Fi.redd.it%2Fgjp1idse9s0i1.jpeg", 20, NULL },
+};
+
 // util_b64_decode. Returns SUCCESS (which is false — common.h) or FAIL.
 static const struct
 {
@@ -271,6 +304,22 @@ main(void)
     got = util_url_canon(canon_cases[i].url, out, canon_cases[i].cap);
     test_check_str("url_canon", canon_cases[i].name,
         canon_cases[i].want, got);
+  }
+
+  for(size_t i = 0;
+      i < sizeof(image_url_cases) / sizeof(image_url_cases[0]); i++)
+  {
+    bool hit;
+
+    memset(out, 0, sizeof(out));
+    hit = util_find_image_url(image_url_cases[i].text, out,
+        image_url_cases[i].cap);
+    test_check_bool("find_image_url", image_url_cases[i].name,
+        image_url_cases[i].want != NULL, hit);
+
+    if(hit && image_url_cases[i].want != NULL)
+      test_check_str("find_image_url", image_url_cases[i].name,
+          image_url_cases[i].want, out);
   }
 
   for(size_t i = 0;

@@ -16,6 +16,7 @@
 #include "colors.h"
 #include "curl.h"
 #include "kv.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -258,6 +259,7 @@ ug_find_url(const char *text, char *out, size_t cap)
   const char *h2;
   const char *start;
   char        host[UG_HOST_SZ];
+  char        image[UG_URL_SZ];
   size_t      n = 0;
 
   if(text == NULL || out == NULL || cap == 0)
@@ -282,7 +284,10 @@ ug_find_url(const char *text, char *out, size_t cap)
 
   ug_trim_url(out);
 
-  if(out[0] == '\0' || ug_is_media(out))
+  // A viewer link wrapping an image (reddit's /media?url=…) is an image
+  // too: its page is a script shell titled "Reddit", featreq #121.
+  if(out[0] == '\0' || ug_is_media(out)
+      || util_find_image_url(out, image, sizeof(image)))
     return(false);
 
   if(!ug_host_of(out, host, sizeof(host)) || !ug_host_is_safe(host))
