@@ -63,6 +63,8 @@ typedef struct
                                 // (shutdown drain) — distinct from a
                                 // generic transport error so callers
                                 // don't re-enter the retry path
+  bool            refused_address; // curl_request_set_public_only refused
+                                   // a connection; never also cancelled
 } curl_response_t;
 
 // Invoked on the curl multi worker thread. Callbacks must be fast and
@@ -144,8 +146,10 @@ bool curl_request_set_follow_redirects(curl_request_t *req, bool follow);
 // connection it makes — each redirect hop included — is checked against
 // the address it actually connected to (util_ip_is_public), so a name
 // that resolves to loopback or RFC 1918, or a redirect into one, is
-// refused before a byte of the request is sent. A refusal completes as
-// a transport error with curl_code CURLE_ABORTED_BY_CALLBACK.
+// refused before a byte of the request is sent. A refusal completes
+// with resp.refused_address set and resp.cancelled clear: libcurl reports
+// it as CURLE_ABORTED_BY_CALLBACK, the code a cancellation wears, and a
+// caller reading the code alone would take it for a shutdown.
 //
 // For a fetch whose URL came from a stranger, which is the only case
 // that needs it. ⚠ Behind a proxy every connection is to the proxy, so
@@ -415,6 +419,7 @@ struct curl_request
   bool                accumulate;   // default true
   bool                follow_redirects; // default true
   bool                public_only;      // curl_request_set_public_only
+  bool                refused_address;  // ...and it refused a connection
 
   // Created at submit, owned by multi.
   CURL               *easy;

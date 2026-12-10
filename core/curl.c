@@ -615,6 +615,8 @@ curl_prereq_public_cb(void *clientp, char *conn_primary_ip,
   if(util_ip_is_public(conn_primary_ip))
     return(CURL_PREREQFUNC_OK);
 
+  req->refused_address = true;
+
   clam(CLAM_WARN, "curl",
       "request %" PRIu64 " refused: connected to non-public %s:%d",
       req->id, conn_primary_ip != NULL ? conn_primary_ip : "(none)",
@@ -919,7 +921,11 @@ curl_finish_request(curl_request_t *req, CURLcode result)
   memset(&resp, 0, sizeof(resp));
   resp.request   = req;
   resp.curl_code = (int)result;
-  resp.cancelled = (result == CURLE_ABORTED_BY_CALLBACK);
+  // The public-only guard aborts through a callback too, and it is a
+  // refusal, not a cancellation: nobody is waiting to throw it away.
+  resp.refused_address = req->refused_address;
+  resp.cancelled = (result == CURLE_ABORTED_BY_CALLBACK
+      && !req->refused_address);
   resp.user_data = req->cb_data;
 
   if(result == CURLE_OK)
