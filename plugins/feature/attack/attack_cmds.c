@@ -490,13 +490,15 @@ atk_speak_turn(const cmd_ctx_t *ctx, bool voiced, const char *line,
 }
 
 // A bot is standing in a pit if either of these names one, and a
-// combatant that cannot ask for its turn needs something to take it.
+// combatant that cannot ask for its turn needs something to take it. A
+// quick round needs the same task for everybody in it: its turn clock is
+// enforced there (featreq #120).
 // Call it with the turn lock RELEASED: waking takes a lock of its own,
 // and this file nests neither inside the other.
 static void
-atk_bot_wake_if(const char *src_bot, const char *tgt_bot)
+atk_bot_wake_if(const char *src_bot, const char *tgt_bot, bool quick)
 {
-  if(src_bot[0] != '\0' || tgt_bot[0] != '\0')
+  if(quick || src_bot[0] != '\0' || tgt_bot[0] != '\0')
     atk_bot_wake();
 }
 
@@ -555,6 +557,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   bool            crit  = false;
   bool            fatal = false;
   bool            src_fresh = false;  // this turn enrolled the attacker
+  bool            quick     = false;  // `--quick`: open a quick round
   bool            tgt_fresh = false;  // ... and/or the target
 
   ns = userns_session_resolve(ctx);
@@ -573,9 +576,22 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   nick = (ctx->parsed != NULL && ctx->parsed->argc > 0)
       ? ctx->parsed->argv[0] : NULL;
 
+  // `--quick <nick>` opens a quick round (featreq #120). A flag rather
+  // than a child command for the reason --end is one: a child named
+  // `quick` would make a user nicknamed quick unattackable, and no IRC
+  // nickname can begin with '-'. The nick moves to the second slot.
+  if(nick != NULL && strcmp(nick, "--quick") == 0)
+  {
+    quick = true;
+    nick  = (ctx->parsed->argc > 1) ? ctx->parsed->argv[1] : NULL;
+  }
+
+  else if(ctx->parsed != NULL && ctx->parsed->argc > 1)
+    nick = NULL;
+
   if(nick == NULL || nick[0] == '\0')
   {
-    cmd_reply(ctx, "usage: attack <nick>|--end");
+    cmd_reply(ctx, "usage: attack [--quick] <nick>|--end");
     return;
   }
 
@@ -583,6 +599,12 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   // a child command, precisely so that it cannot shadow a nickname.
   if(strcmp(nick, "--end") == 0)
   {
+    if(quick)
+    {
+      cmd_reply(ctx, "usage: attack [--quick] <nick>|--end");
+      return;
+    }
+
     atk_cmd_end(ctx, ns);
     return;
   }
@@ -647,17 +669,42 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
     memset(&round, 0, sizeof(round));
   }
 
+  // --quick chooses how a fight is fought, so it can only be said by the
+  // blow that starts one. Refused before anything is spent or enrolled.
+  if(quick && round.id > 0)
+  {
+    pthread_mutex_unlock(&atk_turn_lock);
+    cmd_reply(ctx, "⚔ A fight is already running here, and --quick only "
+                   "starts one. Attack without it, or end this one first.");
+    return;
+  }
+
   if(round.id <= 0)
   {
-    round.id   = atk_db_round_open(ns->id, method, channel, ctx->username,
-        bot_inst_name(ctx->bot));
-    round.wave = 1;
+    round.id    = atk_db_round_open(ns->id, method, channel, ctx->username,
+        bot_inst_name(ctx->bot), quick);
+    round.wave  = 1;
+    round.quick = quick;
 
     if(round.id <= 0)
     {
       pthread_mutex_unlock(&atk_turn_lock);
       cmd_reply(ctx, "☠ The pit will not answer — no round could be opened.");
       return;
+    }
+
+    // The rules of a quick round are not the rules anyone is used to, so
+    // the room is told them once, as the fight opens.
+    if(quick)
+    {
+      snprintf(line, sizeof(line),
+          "⚔ A quick fight: everyone enters on " CLR_BOLD "%" PRIu32
+          CLR_RESET " health, and anyone who sits on a turn for "
+          CLR_BOLD "%" PRIu32 "s" CLR_RESET " has it taken — the pit "
+          "swings for them, or the gods strike them.",
+          t.quick_start_hp, t.quick_turn_secs);
+      atk_chatter_note(round.id, line);
+      cmd_reply(ctx, line);
     }
   }
 
@@ -671,7 +718,8 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   // carries no unique index, because uniqueness has to be able to yield
   // when the registry runs dry (attack_class.c, atk_class_deal()).
 
-  if(!atk_enrol_pair(round.id, ns->id, (int32_t)t.start_hp,
+  if(!atk_enrol_pair(round.id, ns->id,
+        (int32_t)(round.quick ? t.quick_start_hp : t.start_hp),
         ctx->username, src_nick, src_bot, &src, &src_fresh,
         tgt_user,      nick,     tgt_bot, &tgt, &tgt_fresh))
   {
@@ -726,7 +774,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
     // is going to take for it. Both refusals below need this for the
     // same reason. (Attack a person, then attack a bot in the same
     // wave: the second enrols the bot and stops at this gate.)
-    atk_bot_wake_if(src_bot, tgt_bot);
+    atk_bot_wake_if(src_bot, tgt_bot, round.quick);
     return;
   }
 
@@ -734,7 +782,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   {
     pthread_mutex_unlock(&atk_turn_lock);
     cmd_reply(ctx, "☠ That one is already cooling. Find a living quarrel.");
-    atk_bot_wake_if(src_bot, tgt_bot);
+    atk_bot_wake_if(src_bot, tgt_bot, round.quick);
     return;
   }
 
@@ -898,7 +946,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
     if(landed == ATK_INFLICT_LANDED)
       atk_dot_wake();
 
-    atk_bot_wake_if(src_bot, tgt_bot);
+    atk_bot_wake_if(src_bot, tgt_bot, round.quick);
     return;
   }
 
@@ -953,7 +1001,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
     // asked to retell several at once either drops some or invents an
     // order the ledger did not write. The sheet's words are the honest
     // rendering of a turn that landed on more than one person.
-    atk_bot_wake_if(src_bot, tgt_bot);
+    atk_bot_wake_if(src_bot, tgt_bot, round.quick);
     return;
   }
 
@@ -979,7 +1027,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   {
     pthread_mutex_unlock(&atk_turn_lock);
     cmd_reply(ctx, "☠ The blow landed nowhere — the pit's ledger refused it.");
-    atk_bot_wake_if(src_bot, tgt_bot);
+    atk_bot_wake_if(src_bot, tgt_bot, round.quick);
     return;
   }
 
@@ -1075,7 +1123,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   // the line is ours again.
   atk_speak_turn(ctx, voiced, voice_line, tally, src_nick, nick);
 
-  atk_bot_wake_if(src_bot, tgt_bot);
+  atk_bot_wake_if(src_bot, tgt_bot, round.quick);
 }
 
 // ------------------------------------------------------------------ //
@@ -1520,8 +1568,11 @@ atk_cmd_reload(const cmd_ctx_t *ctx)
 
 // CMD_ARG_NONE, not CMD_ARG_ALNUM: an IRC nickname legally contains
 // [ ] \ ` _ ^ { | } and '-'.
+// The second slot exists for `attack --quick <nick>` alone; any other
+// two-word attack is refused as a usage error.
 static const cmd_arg_desc_t atk_attack_args[] = {
   { "nick", CMD_ARG_NONE, CMD_ARG_REQUIRED, ATK_NICK_SZ - 1, NULL },
+  { "target", CMD_ARG_NONE, CMD_ARG_OPTIONAL, ATK_NICK_SZ - 1, NULL },
 };
 
 // Optional, and CMD_ARG_NONE for the same reason as the blade's: with no
@@ -1533,7 +1584,7 @@ static const cmd_arg_desc_t atk_heal_args[] = {
 static const cmd_decl_t attack_decl = {
   .module      = "attack",
   .name        = "attack",
-  .usage       = "attack <nick>|--end",
+  .usage       = "attack [--quick] <nick>|--end",
   .description = "Attack another combatant in the pit",
   .help_long   =
       "A brawl game for group chat. Attacking someone pulls you both into\n"
@@ -1542,6 +1593,10 @@ static const cmd_decl_t attack_decl = {
       "changes only the words, and the damage roll is the same for all.\n"
       "\n"
       "  attack <nick>    strike another combatant\n"
+      "  attack --quick <nick>\n"
+      "                   start a quick fight: everyone has less health,\n"
+      "                   and a turn not taken in time is taken for you —\n"
+      "                   the pit swings for you, or the gods strike you\n"
       "  attack --end     stop this room's fight early; anyone who can\n"
       "                   attack may, and nobody wins it\n"
       "  heal [nick]      mend instead of striking (some classes only)\n"
@@ -1560,6 +1615,7 @@ static const cmd_decl_t attack_decl = {
       "\n"
       "Examples:\n"
       "  attack pops\n"
+      "  attack --quick pops\n"
       "  attack --end",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,

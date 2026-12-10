@@ -101,6 +101,13 @@ static const plugin_kv_entry_t atk_kv_schema[] = {
   { ATK_KV_DEFER_CAP,   KV_UINT32, "100",
     "Hard ceiling on the bonus deferrals may accumulate; 100 means a "
     "deferred turn can at most double its damage" },
+
+  { ATK_KV_QUICK_HP,    KV_UINT32, "50",
+    "Hit points each combatant enters a quick round with (attack "
+    "--quick); start_hp is the ordinary round's" },
+  { ATK_KV_QUICK_SECS,  KV_UINT32, "60",
+    "Seconds a combatant in a quick round may sit on a turn before the "
+    "pit takes it: it swings for them, or the gods strike them" },
 };
 
 // ------------------------------------------------------------------ //
@@ -184,6 +191,12 @@ atk_tunables_load(atk_tunables_t *out)
   out->defer_step_lo = atk_clamp(kv_get_uint(ATK_KV_DEFER_LO),   0, 200);
   out->defer_step_hi = atk_clamp(kv_get_uint(ATK_KV_DEFER_HI),   0, 200);
   out->defer_cap_pct = atk_clamp(kv_get_uint(ATK_KV_DEFER_CAP),  0, 1000);
+
+  // Ten seconds is the floor on the turn clock: the turn task notices a
+  // lapse only once per bot.tick_secs, and a shorter clock would be a
+  // race against the room rather than a turn.
+  out->quick_start_hp  = atk_clamp(kv_get_uint(ATK_KV_QUICK_HP),   1, 100000);
+  out->quick_turn_secs = atk_clamp(kv_get_uint(ATK_KV_QUICK_SECS), 10, 3600);
 
   // Three bands, one correction, one reason: a random width of
   // max - min + 1 must never be computed from an inverted band.

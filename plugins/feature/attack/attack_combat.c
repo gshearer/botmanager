@@ -447,6 +447,95 @@ atk_render_defer(char *out, size_t cap, const char *nick, uint32_t bonus_pct)
   snprintf(out, cap, "⏳ %s", body);
 }
 
+// A quick round's lapsed turn (featreq #120). The pit's own words, like
+// the deferral's: the clock is a rule of the game and no sheet speaks for
+// it. The lapse line only says the pit is swinging on somebody's behalf —
+// the blow itself follows as an ordinary turn, in the idler's own class.
+static const char *const atk_lapse_line[] = {
+  "%s lets the clock run out. The pit swings for them.",
+  "%s hesitates too long, and the pit will not wait.",
+  "%s is still deciding. The pit has decided for them.",
+};
+
+void
+atk_render_lapse(char *out, size_t cap, const char *nick)
+{
+  const int n = (int)(sizeof(atk_lapse_line) / sizeof(atk_lapse_line[0]));
+  char      who [ATK_NICK_SZ + 8];
+  char      body[ATK_LINE_SZ];
+
+  if(out == NULL || cap == 0)
+    return;
+
+  snprintf(who, sizeof(who), CLR_CYAN "%s" CLR_RESET, nick);
+  snprintf(body, sizeof(body), atk_lapse_line[util_rand(n)], who);
+  snprintf(out, cap, "⏳ %s", body);
+}
+
+// The other face of the coin: the gods, tired of waiting, strike the
+// idler themselves. Two slots each — the victim, then the damage — and
+// the number arrives pre-coloured in the roll's own tier colour, so a
+// heavy smite looks heavy.
+static const char *const atk_smite_line[] = {
+  "The gods grow tired of waiting and strike %s for %s damage.",
+  "Lightning finds %s, who was taking too long — %s damage.",
+  "The heavens lose patience with %s: %s damage.",
+};
+
+// One slot: the fallen.
+static const char *const atk_smite_death_line[] = {
+  "%s waited on the gods' time and the gods took it back. They are dead.",
+  "%s is struck down from above for keeping the pit waiting.",
+  "The gods end %s's hesitation permanently.",
+};
+
+void
+atk_render_smite(char *out, size_t cap, const char *nick,
+    atk_flavour_t tier, int32_t dmg, int32_t hp, int32_t hp_max)
+{
+  const int n = (int)(sizeof(atk_smite_line) / sizeof(atk_smite_line[0]));
+  char      who  [ATK_NICK_SZ + 8];
+  char      dmgs [32];
+  char      body [ATK_LINE_SZ];
+  char      tally[ATK_TALLY_SZ];
+
+  if(out == NULL || cap == 0)
+    return;
+
+  tier = atk_tier_clamp(tier);
+
+  snprintf(who,  sizeof(who),  CLR_PURPLE "%s" CLR_RESET, nick);
+  snprintf(dmgs, sizeof(dmgs), "%s%d" CLR_RESET, atk_tier_color[tier], dmg);
+  snprintf(body, sizeof(body), atk_smite_line[util_rand(n)], who, dmgs);
+
+  // A fatal smite carries no tally: the death line that follows says it,
+  // exactly as on the blow path.
+  if(hp > 0)
+  {
+    atk_render_tally(tally, sizeof(tally), nick, hp, hp_max);
+    snprintf(out, cap, "🌩 %s %s", body, tally);
+  }
+
+  else
+    snprintf(out, cap, "🌩 %s", body);
+}
+
+void
+atk_render_smite_death(char *out, size_t cap, const char *nick)
+{
+  const int n = (int)(sizeof(atk_smite_death_line)
+      / sizeof(atk_smite_death_line[0]));
+  char      who [ATK_NICK_SZ + 8];
+  char      body[ATK_LINE_SZ];
+
+  if(out == NULL || cap == 0)
+    return;
+
+  snprintf(who, sizeof(who), CLR_GRAY "%s" CLR_RESET, nick);
+  snprintf(body, sizeof(body), atk_smite_death_line[util_rand(n)], who);
+  snprintf(out, cap, "☠ %s", body);
+}
+
 // The deal, said out loud (featreq #131). One line for the whole turn,
 // naming only whoever was newly dealt — the attacker, the target, or
 // both — so the room learns each combatant's sheet the moment it is

@@ -543,8 +543,17 @@ atk_bot_pick_target(const cmd_ctx_t *ctx, const atk_bot_due_t *d,
 // `reply_route` and `reply_sink_id` stay empty: no session asked for
 // this and nobody is capturing it, so the line goes to the room, which
 // is where a brawl belongs.
-static void
-atk_bot_take_turn(const atk_bot_due_t *d)
+//
+// It swings for a PERSON too, when a quick round's turn clock runs out
+// on them (featreq #120, attack_quick.c) — `lapse` then puts the line
+// saying so ahead of the blow. The context is a person's in every field
+// the turn reads; only `ctx.bot` differs, and for a person it is the bot
+// whose pit it is, which is what cmd_reply needs and all it needs.
+//
+// False when no turn was attempted at all — the room is gone, or nobody
+// is present to swing at — so a lapse can answer some other way.
+bool
+atk_bot_take_turn(const atk_bot_due_t *d, bool lapse)
 {
   method_inst_t *inst;
   method_msg_t   msg;
@@ -562,7 +571,7 @@ atk_bot_take_turn(const atk_bot_due_t *d)
   {
     clam(CLAM_DEBUG, ATK_CTX, "round %" PRId64 ": method '%s' is gone",
         d->round_id, d->method);
-    return;
+    return(false);
   }
 
   memset(&msg,  0, sizeof(msg));
@@ -575,7 +584,7 @@ atk_bot_take_turn(const atk_bot_due_t *d)
   strlcpy(msg.nickname,  d->nick,    sizeof msg.nickname);
   msg.inst = inst;
 
-  ctx.bot      = bot_find(d->bot);
+  ctx.bot      = bot_find((d->bot[0] != '\0') ? d->bot : d->host);
   ctx.msg      = &msg;
   ctx.username = d->user;
   ctx.parsed   = &args;
@@ -589,11 +598,20 @@ atk_bot_take_turn(const atk_bot_due_t *d)
         "round %" PRId64 ": %s has nobody present to swing at",
         d->round_id, d->nick);
     method_release(inst);
-    return;
+    return(false);
   }
 
   args.argv[0] = target;
   args.argc    = 1;
+
+  if(lapse)
+  {
+    char line[ATK_LINE_SZ];
+
+    atk_render_lapse(line, sizeof(line), d->nick);
+    atk_chatter_note(d->round_id, line);
+    cmd_reply(&ctx, line);
+  }
 
   clam(CLAM_DEBUG, ATK_CTX, "round %" PRId64 ": %s swings at %s",
       d->round_id, d->nick, target);
@@ -620,6 +638,7 @@ atk_bot_take_turn(const atk_bot_due_t *d)
   }
 
   method_release(inst);
+  return(true);
 }
 
 // ------------------------------------------------------------------ //
@@ -657,6 +676,19 @@ atk_bot_task_cb(task_t *t)
     if(rows[i].idle > (int64_t)tun.round_max_idle_secs)
       continue;
 
+    // A person, which the query returns only from a quick round: their
+    // turn clock is the round's, and when it runs out the pit answers
+    // for them (featreq #120, attack_quick.c).
+    if(rows[i].bot[0] == '\0')
+    {
+      if(rows[i].idle < (int64_t)tun.quick_turn_secs)
+        continue;
+
+      atk_quick_lapse(&rows[i], &tun);
+      taken++;
+      continue;
+    }
+
     // Not yet. The pause is measured from the last thing that happened
     // in the pit, so a bot answers a beat after the blow rather than in
     // the same second as it — which is the difference between a
@@ -664,7 +696,7 @@ atk_bot_task_cb(task_t *t)
     if(rows[i].idle < (int64_t)delay)
       continue;
 
-    atk_bot_take_turn(&rows[i]);
+    atk_bot_take_turn(&rows[i], false);
     taken++;
   }
 
@@ -695,7 +727,8 @@ atk_bot_task_cb(task_t *t)
 
   if(retire)
     clam(CLAM_INFO, ATK_CTX,
-        "no bot has stood in the pit for %" PRIu32 "s — the turn task "
+        "no bot and no quick round has stood in the pit for %" PRIu32
+        "s — the turn task "
         "leaves the queue", tun.bot_linger_secs);
 }
 
@@ -737,7 +770,8 @@ atk_bot_resume(void)
     return;
 
   clam(CLAM_INFO, ATK_CTX,
-      "%" PRIu32 " bot(s) still standing in the pit — the turn task "
+      "%" PRIu32 " combatant(s) the pit takes turns for are still "
+      "standing — the turn task "
       "resumes", live);
 
   atk_bot_wake();

@@ -86,6 +86,14 @@
 #define ATK_KV_BOT_TICK    "plugin.attack.bot.tick_secs"
 #define ATK_KV_BOT_LINGER  "plugin.attack.bot.linger_secs"
 
+// The quick round (featreq #120), chosen by `attack --quick <nick>` on
+// the blow that opens a fight. Everyone in it enters on quick.start_hp
+// instead of start_hp, and a combatant who owes a turn for longer than
+// quick.turn_secs has it taken from them by the turn task: a coin flip
+// between the pit swinging for them and the gods striking them.
+#define ATK_KV_QUICK_HP    "plugin.attack.quick.start_hp"
+#define ATK_KV_QUICK_SECS  "plugin.attack.quick.turn_secs"
+
 // ---- Per-bot keys (attack_bot.c) ---------------------------------- //
 //
 // These are the BARE SUFFIXES of `bot.<botname>.attack.*`, laid over
@@ -293,6 +301,8 @@ typedef struct
   uint32_t defer_cap_pct;    // hard ceiling on accumulated bonus
   uint32_t bot_tick_secs;    // how often the turn task looks for a due bot
   uint32_t bot_linger_secs;  // how long it stays queued with nothing to do
+  uint32_t quick_start_hp;   // hit points in a quick round
+  uint32_t quick_turn_secs;  // a quick round's turn clock
 } atk_tunables_t;
 
 // The four table names for the configured prefix, resolved together so
@@ -325,6 +335,9 @@ typedef struct
   char    method [ATK_METHOD_SZ];
   char    channel[ATK_CHAN_SZ];
   char    bot    [ATK_BOT_SZ];
+  // Opened with `attack --quick`: lower health for everyone, and a turn
+  // clock the turn task enforces (featreq #120). Fixed at open.
+  bool    quick;
 } atk_round_t;
 
 // One combatant's standing within a round. `class` is the sheet stem
@@ -469,7 +482,8 @@ typedef struct
   char    top_by[ATK_USER_SZ];
   char    top_on[ATK_USER_SZ];
   char    slayer[ATK_USER_SZ]; // set once the round has been won
-  char    fallen[ATK_USER_SZ];
+  char    fallen[ATK_USER_SZ];   // set by any death; alone = the gods
+  bool    quick;                 // opened with attack --quick
 } atk_card_t;
 
 // One combatant's row on the round card. `user` is the identity the
@@ -565,9 +579,10 @@ typedef struct
   bool           stale;
 } atk_dot_due_t;
 
-// One bot combatant owed a swing, as its turn task sees it. Everything
-// here is off the two rows: the task holds no cmd_ctx_t and builds a
-// synthetic one from exactly these fields.
+// One combatant owed a swing who is not going to ask for it, as the
+// turn task sees it: a bot, or — in a quick round — anybody at all
+// (featreq #120). Everything here is off the two rows: the task holds no
+// cmd_ctx_t and builds a synthetic one from exactly these fields.
 typedef struct
 {
   int64_t  round_id;
@@ -575,11 +590,29 @@ typedef struct
   int32_t  wave;
   char     method [ATK_METHOD_SZ];
   char     channel[ATK_CHAN_SZ];
-  char     bot    [ATK_BOT_SZ];    // the instance whose turn this is
+  char     bot    [ATK_BOT_SZ];    // the bot whose turn this is; '' = a person
+  char     host   [ATK_BOT_SZ];    // the bot whose pit it is (<p>_rounds.bot)
   char     user   [ATK_USER_SZ];   // the account it fights under
   char     nick   [ATK_NICK_SZ];   // what the room calls it
   int64_t  idle;                   // seconds since the round last moved
+  bool     quick;                  // the round runs on a turn clock
 } atk_bot_due_t;
+
+// A quick round's lapsed turn, answered by the gods (featreq #120): the
+// combatant who would not swing is struck instead, by the engine's own
+// roll. Nobody is credited with it — no dmg_given, no blow, no kill — so
+// the ledger reads as a wound from nowhere, which is what it was.
+typedef struct
+{
+  int64_t     round_id;
+  uint32_t    ns_id;
+  int32_t     wave;          // the wave the lapse spends
+  const char *user;
+  const char *nick;
+  int32_t     dmg;           // the roll
+  int32_t     dealt;         // what landed: min(dmg, hp)
+  bool        fatal;         // closes the round, no slayer
+} atk_smite_t;
 
 // One decay tick, resolved and ready to be written. `dmg` is this tick's
 // share of the plan and `dealt` what the victim actually lost — the same
@@ -868,8 +901,11 @@ bool atk_db_round_abandon(int64_t round_id);
 // Open a round. Returns the new id (>0) or -1. `bot` names the mind
 // whose room this is; it is written once here and read back by a caller
 // that has no cmd_ctx_t to ask.
+//
+// `quick` marks the round as opened with `attack --quick` (featreq #120);
+// like `bot`, it is written here and never changed.
 int64_t atk_db_round_open(uint32_t ns_id, const char *method,
-    const char *channel, const char *opener, const char *bot);
+    const char *channel, const char *opener, const char *bot, bool quick);
 
 // Enrol a combatant at full health, bumping <p>_scores.rounds iff they
 // were not already in this round. Returns true when newly enrolled.
@@ -899,14 +935,17 @@ bool atk_db_player_get(int64_t round_id, const char *username,
 // return value was.
 uint32_t atk_db_classes_dealt(int64_t round_id, atk_dealt_t *out);
 
-// Bot combatants owed a swing in a round that is still active. Writes at
-// most `cap` rows and returns how many. The idle clock is NOT applied
-// here — the caller owns that test, because it owns the tunable that
-// answers it.
+// Combatants owed a swing in a round that is still active who will not
+// ask for it themselves: every bot, and in a quick round every person
+// too (featreq #120), whose lapse the turn task answers. Writes at most
+// `cap` rows and returns how many. Neither clock is applied here — the
+// caller owns those tests, because it owns the tunables that answer
+// them.
 uint32_t atk_db_bot_due(atk_bot_due_t *out, uint32_t cap);
 
-// Is any bot standing in any live round? The cheap question start()
-// asks before it queues a periodic for an hour to find out.
+// Is anybody standing anywhere the turn task has work: a bot in any live
+// round, or anyone alive in a live quick round? The cheap question
+// start() asks before it queues a periodic for an hour to find out.
 uint32_t atk_db_bot_live(void);
 
 // The living in `round_id` other than `except_user`, as display nicks,
@@ -968,6 +1007,12 @@ bool atk_db_turn_spend(int64_t round_id, uint32_t ns_id,
 // not turn_spend with the tallies left out, and for the one thing it
 // must never touch.
 bool atk_db_turn_pass(int64_t round_id, const char *username, int32_t wave);
+
+// The gods strike a combatant whose quick-round turn lapsed (featreq
+// #120). One transaction: the victim's health, both damage-taken tallies,
+// the spent wave, the round's clock and the wave turn — and, when it is
+// fatal, the close with NO slayer and one death. Nobody is credited.
+bool atk_db_smite_apply(const atk_smite_t *s);
 
 // Surrender a turn for a bonus on the next one. One transaction: the
 // deferral is counted, the accumulated bonus is written, and the wave is
@@ -1128,6 +1173,20 @@ void atk_render_defer(char *out, size_t cap, const char *nick,
 void atk_render_enrol(char *out, size_t cap, const char *src_nick,
     const char *src_class, const char *tgt_nick, const char *tgt_class);
 
+// A quick round's lapsed turn (featreq #120). `atk_render_lapse` is the
+// line that says the clock ran out and the pit swung on the idler's
+// behalf; the blow that follows is an ordinary turn and renders itself.
+// `atk_render_smite` is the other face of the coin: the gods strike the
+// idler, with the tally when they survive it and the death line in place
+// of one when they do not. Engine-owned words, like the deferral line's
+// and the trout's — no sheet answers for the gods.
+void atk_render_lapse(char *out, size_t cap, const char *nick);
+
+void atk_render_smite(char *out, size_t cap, const char *nick,
+    atk_flavour_t tier, int32_t dmg, int32_t hp, int32_t hp_max);
+
+void atk_render_smite_death(char *out, size_t cap, const char *nick);
+
 // The trout: a critical blow that kills speaks one fixed sentence in
 // place of the tier line. A static easter egg, and the one piece of
 // flavour that is neither themed nor overridable.
@@ -1268,6 +1327,22 @@ void atk_bot_resume(void);
 // From deinit(), before anything else: a periodic left pointing into an
 // unloaded mapping is a jump into freed memory.
 void atk_bot_stop(void);
+
+// Take one due combatant's turn through the ordinary `!attack` path, on a
+// synthetic context (attack_bot.c). `lapse` says it is a quick round's
+// lapsed turn being taken for a person, and puts the line saying so ahead
+// of the blow. False when no turn was attempted: the room is gone, or
+// nobody is present to swing at.
+bool atk_bot_take_turn(const atk_bot_due_t *d, bool lapse);
+
+// ---- The quick round (attack_quick.c, featreq #120) --------------- //
+
+// A person in a quick round sat on their turn past quick.turn_secs. A
+// coin decides how the pit answers: it swings for them, in their own
+// class's words, or the gods strike them. With nobody present to swing
+// at, it is always the gods. Called from the turn task, with no lock
+// held.
+void atk_quick_lapse(const atk_bot_due_t *d, const atk_tunables_t *t);
 
 // The namespace account a bot fights under, created on demand and
 // without a password: a combatant that never authenticates has no use

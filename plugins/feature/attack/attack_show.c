@@ -422,8 +422,9 @@ atk_show_round(const cmd_ctx_t *ctx)
   snprintf(line, sizeof(line),
       "⚔ " CLR_BOLD "ATTACK" CLR_RESET CLR_GRAY " — " CLR_RESET
       CLR_CYAN "%s" CLR_RESET
-      CLR_GRAY " · wave %d · %d %s · %s%s" CLR_RESET,
+      CLR_GRAY "%s · wave %d · %d %s · %s%s" CLR_RESET,
       (card.channel[0] != '\0') ? card.channel : "the pit",
+      card.quick ? " · quick" : "",
       card.wave, card.blows, (card.blows == 1) ? "blow" : "blows",
       dur, state);
   cmd_reply(ctx, line);
@@ -455,6 +456,16 @@ atk_show_round(const cmd_ctx_t *ctx)
     snprintf(line, sizeof(line),
         "☠ " CLR_CYAN "%s" CLR_RESET " left " CLR_PURPLE "%s" CLR_RESET
         " on the stone.", card.slayer, card.fallen);
+    cmd_reply(ctx, line);
+  }
+
+  // A death with nobody to credit is the gods' work: a quick round's
+  // lapsed turn, struck rather than swung (featreq #120).
+  else if(card.state == ATK_ROUND_ENDED && card.fallen[0] != '\0')
+  {
+    snprintf(line, sizeof(line),
+        "☠ The gods struck " CLR_PURPLE "%s" CLR_RESET
+        " down for keeping the pit waiting.", card.fallen);
     cmd_reply(ctx, line);
   }
 
@@ -1099,6 +1110,19 @@ atk_show_rules(const cmd_ctx_t *ctx)
     strlcpy(body, "No blow goes wide here: every swing lands on the one "
                   "it was aimed at.", sizeof(body));
 
+  atk_rules_body(ctx, body);
+
+  // ---- the clock (featreq #120) ------------------------------------ //
+
+  atk_rules_head(ctx, "🌩", "THE QUICK FIGHT", "attack --quick <nick>");
+  snprintf(body, sizeof(body),
+      "The blow that opens a fight may make it a quick one. Everyone "
+      "opens on " CLR_GREEN "%" PRIu32 CLR_RESET " hit points instead, "
+      "and a turn not taken within " CLR_YELLOW "%" PRIu32 "s" CLR_RESET
+      " is taken for you: a coin decides whether the pit swings for you, "
+      "in your own class's words, or the gods strike you for the pit's "
+      "own roll, credited to nobody. Only the opening blow can ask for "
+      "it.", t.quick_start_hp, t.quick_turn_secs);
   atk_rules_body(ctx, body);
 
   // ---- the end ----------------------------------------------------- //

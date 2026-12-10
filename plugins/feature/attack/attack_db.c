@@ -143,7 +143,11 @@ atk_schema_ensure(void)
       " top_crit_on VARCHAR(31)  NOT NULL DEFAULT '',"
       " started_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
       " last_action TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
-      " ended_at    TIMESTAMPTZ"
+      " ended_at    TIMESTAMPTZ,"
+      // `attack --quick` (featreq #120): written at open, never changed.
+      // Last, because the live table gained it by hand on 2026-12-10
+      // (ALTER ... ADD COLUMN) and a column added that way lands last.
+      " quick       BOOLEAN      NOT NULL DEFAULT false"
       ")", t.rounds);
 
   if(atk_run_ddl(sql) != SUCCESS)
@@ -331,6 +335,15 @@ atk_col_i64(const db_result_t *res, uint32_t row, uint32_t col)
   return((s != NULL) ? (int64_t)strtoll(s, NULL, 10) : 0);
 }
 
+// PostgreSQL's text form of a BOOLEAN is 't' or 'f'.
+static bool
+atk_col_bool(const db_result_t *res, uint32_t row, uint32_t col)
+{
+  const char *s = db_result_get(res, row, col);
+
+  return(s != NULL && s[0] == 't');
+}
+
 static void
 atk_col_str(char *dst, size_t cap, const db_result_t *res, uint32_t row,
     uint32_t col)
@@ -396,7 +409,7 @@ atk_db_round_find(uint32_t ns_id, const char *method, const char *channel,
       // and the silence from last_action, which is what ends the game.
       " EXTRACT(EPOCH FROM (NOW() - started_at))::bigint,"
       " EXTRACT(EPOCH FROM (NOW() - last_action))::bigint,"
-      " method, channel, bot"
+      " method, channel, bot, quick"
       " FROM %s WHERE ns_id = %" PRIu32 " AND method = '%s'"
       " AND channel = '%s' AND state = %d",
       t.rounds, ns_id, e_meth, e_chan, ATK_ROUND_ACTIVE);
@@ -414,6 +427,7 @@ atk_db_round_find(uint32_t ns_id, const char *method, const char *channel,
     atk_col_str(out->method,  sizeof(out->method),  res, 0, 6);
     atk_col_str(out->channel, sizeof(out->channel), res, 0, 7);
     atk_col_str(out->bot,     sizeof(out->bot),     res, 0, 8);
+    out->quick = atk_col_bool(res, 0, 9);
     hit = true;
   }
 
@@ -443,7 +457,7 @@ atk_db_round_abandon(int64_t round_id)
 
 int64_t
 atk_db_round_open(uint32_t ns_id, const char *method, const char *channel,
-    const char *opener, const char *bot)
+    const char *opener, const char *bot, bool quick)
 {
   atk_tables_t t;
   db_result_t *res      = NULL;
@@ -466,9 +480,10 @@ atk_db_round_open(uint32_t ns_id, const char *method, const char *channel,
     goto out;
 
   snprintf(sql, sizeof(sql),
-      "INSERT INTO %s (ns_id, method, channel, opener, bot)"
-      " VALUES (%" PRIu32 ", '%s', '%s', '%s', '%s') RETURNING id",
-      t.rounds, ns_id, e_meth, e_chan, e_opener, e_bot);
+      "INSERT INTO %s (ns_id, method, channel, opener, bot, quick)"
+      " VALUES (%" PRIu32 ", '%s', '%s', '%s', '%s', %s) RETURNING id",
+      t.rounds, ns_id, e_meth, e_chan, e_opener, e_bot,
+      quick ? "true" : "false");
 
   res = db_result_alloc();
 
@@ -687,12 +702,15 @@ atk_db_bot_due(atk_bot_due_t *out, uint32_t cap)
   if(out == NULL || cap == 0 || atk_tables_resolve(&t) != SUCCESS)
     return(0);
 
+  // A person is due only in a quick round, where the turn clock is the
+  // rule they agreed to by joining it (featreq #120).
   snprintf(sql, sizeof(sql),
       "SELECT r.id, r.ns_id, r.wave, r.method, r.channel, p.bot,"
       " p.username, p.nickname,"
-      " EXTRACT(EPOCH FROM (NOW() - r.last_action))::bigint"
+      " EXTRACT(EPOCH FROM (NOW() - r.last_action))::bigint,"
+      " r.bot, r.quick"
       " FROM %s p JOIN %s r ON r.id = p.round_id"
-      " WHERE r.state = %d AND p.bot <> '' AND p.hp > 0"
+      " WHERE r.state = %d AND (p.bot <> '' OR r.quick) AND p.hp > 0"
       " AND p.last_wave < r.wave"
       " ORDER BY r.last_action LIMIT %" PRIu32,
       t.players, t.rounds, ATK_ROUND_ACTIVE, cap);
@@ -714,6 +732,9 @@ atk_db_bot_due(atk_bot_due_t *out, uint32_t cap)
       atk_col_str(out[n].nick,    sizeof(out[n].nick),    res, n, 7);
 
       out[n].idle = atk_col_i64(res, n, 8);
+
+      atk_col_str(out[n].host,    sizeof(out[n].host),    res, n, 9);
+      out[n].quick = atk_col_bool(res, n, 10);
     }
   }
 
@@ -737,7 +758,7 @@ atk_db_bot_live(void)
 
   snprintf(sql, sizeof(sql),
       "SELECT COUNT(*) FROM %s p JOIN %s r ON r.id = p.round_id"
-      " WHERE r.state = %d AND p.bot <> '' AND p.hp > 0",
+      " WHERE r.state = %d AND (p.bot <> '' OR r.quick) AND p.hp > 0",
       t.players, t.rounds, ATK_ROUND_ACTIVE);
 
   res = db_result_alloc();
@@ -847,6 +868,99 @@ atk_db_turn_pass(int64_t round_id, const char *username, int32_t wave)
   return(ok);
 }
 
+// The gods' answer to a quick-round turn nobody took (featreq #120).
+//
+// It is a wound with no author, and the ledger says exactly that: the
+// victim loses health and both damage-taken tallies grow by what landed,
+// and nobody's dmg_given, blows or kills move — there is no attacker to
+// credit. The victim's wave is spent, because the lapse WAS their turn;
+// their deferral bonus is not, because they never swung it.
+//
+// Unlike a pass it DOES move last_action. A pass is a combatant who could
+// not act; this is the pit acting, and the next combatant in the queue is
+// owed a full turn clock from it. It cannot become an immortality spell:
+// every smite costs somebody health, so a quick round nobody plays in
+// still ends, on a death.
+//
+// A fatal smite closes the round in the same transaction, as every other
+// killing path does, with the victim fallen and NO slayer.
+bool
+atk_db_smite_apply(const atk_smite_t *s)
+{
+  atk_tables_t t;
+  char        *e_user = NULL;
+  char        *e_nick = NULL;
+  char        *sql    = NULL;
+  char         death[1024] = "";
+  size_t       need;
+  bool         ok = FAIL;
+
+  if(s == NULL || s->round_id <= 0 || s->user == NULL
+      || atk_tables_resolve(&t) != SUCCESS)
+    return(FAIL);
+
+  e_user = db_escape(s->user);
+  e_nick = db_escape(s->nick != NULL ? s->nick : "");
+
+  if(e_user == NULL || e_nick == NULL)
+    goto out;
+
+  if(s->fatal)
+    snprintf(death, sizeof(death),
+        "UPDATE %s SET state = %d, ended_at = NOW(), slayer = '',"
+        " fallen = '%s' WHERE id = %" PRId64 ";"
+        "UPDATE %s SET deaths = deaths + 1, last_seen = NOW()"
+        " WHERE ns_id = %" PRIu32 " AND username = '%s';",
+        t.rounds, ATK_ROUND_ENDED, e_user, s->round_id,
+        t.scores, s->ns_id, e_user);
+
+  need = 2048 + strlen(death)
+      + 6 * (strlen(e_user) + strlen(e_nick) + strlen(t.rounds)
+             + strlen(t.players) + strlen(t.scores));
+
+  sql = mem_alloc(ATK_CTX, "smite_sql", need);
+
+  snprintf(sql, need,
+      "BEGIN;"
+
+      // Health on the roll, floored by GREATEST, tally on what landed —
+      // the blow path's split, for the blow path's reason.
+      "UPDATE %s SET nickname = '%s', hp = GREATEST(hp - %d, 0),"
+      " dmg_taken = dmg_taken + %d, last_wave = %d,"
+      " died_at = CASE WHEN hp - %d <= 0 AND died_at IS NULL"
+      " THEN NOW() ELSE died_at END"
+      " WHERE round_id = %" PRId64 " AND username = '%s';"
+
+      "UPDATE %s SET last_action = NOW() WHERE id = %" PRId64 ";"
+
+      // Enrolment already created the lifetime row.
+      "UPDATE %s SET dmg_taken = dmg_taken + %d, last_seen = NOW()"
+      " WHERE ns_id = %" PRIu32 " AND username = '%s';"
+
+      "UPDATE %s r SET wave = r.wave + 1 WHERE r.id = %" PRId64
+      " AND NOT EXISTS (SELECT 1 FROM %s p WHERE p.round_id = r.id"
+      " AND p.hp > 0 AND p.last_wave < r.wave);"
+
+      "%s"
+      "COMMIT;",
+
+      t.players, e_nick, s->dmg, s->dealt, s->wave, s->dmg, s->round_id,
+      e_user,
+      t.rounds, s->round_id,
+      t.scores, s->dealt, s->ns_id, e_user,
+      t.rounds, s->round_id, t.players,
+      death);
+
+  ok = atk_exec(sql, "smite apply", NULL);
+
+out:
+  if(e_user != NULL) mem_free(e_user);
+  if(e_nick != NULL) mem_free(e_nick);
+  if(sql    != NULL) mem_free(sql);
+
+  return(ok);
+}
+
 bool
 atk_db_pending(int64_t round_id, int32_t wave, char *out, size_t cap)
 {
@@ -930,7 +1044,7 @@ atk_db_card_find(uint32_t ns_id, const char *method, const char *channel,
       // round_max_idle_secs to know it timed out at all.
       " EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))::bigint,"
       " EXTRACT(EPOCH FROM (NOW() - last_action))::bigint,"
-      " top_crit, top_crit_by, top_crit_on, slayer, fallen"
+      " top_crit, top_crit_by, top_crit_on, slayer, fallen, quick"
       " FROM %s WHERE ns_id = %" PRIu32 "%s"
       " ORDER BY (state = %d) DESC, last_action DESC LIMIT 1",
       t.rounds, ns_id, room, ATK_ROUND_ACTIVE);
@@ -951,6 +1065,7 @@ atk_db_card_find(uint32_t ns_id, const char *method, const char *channel,
     atk_col_str(out->top_on,  sizeof(out->top_on),  res, 0, 9);
     atk_col_str(out->slayer,  sizeof(out->slayer),  res, 0, 10);
     atk_col_str(out->fallen,  sizeof(out->fallen),  res, 0, 11);
+    out->quick = atk_col_bool(res, 0, 12);
     hit = true;
   }
 
