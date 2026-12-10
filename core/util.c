@@ -3,6 +3,7 @@
 #include "util.h"
 
 #include <arpa/inet.h>
+#include <netinet/in.h>
 #include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
@@ -675,6 +676,87 @@ util_url_is_safe_https(const char *url)
   // public literal is refused with them: this gate's URLs come out of
   // chat, where a bare address is not a real image host.
   if(inet_aton(host, &addr) == 1) return(false);
+
+  return(true);
+}
+
+// IPv4 blocks no fetch from here may reach, as (network, prefix length).
+// Host order; the caller converts once.
+static const struct
+{
+  uint32_t net;
+  uint8_t  len;
+} util_ip4_private[] = {
+  { 0x00000000u,  8 },   // 0.0.0.0/8        "this network"
+  { 0x0a000000u,  8 },   // 10.0.0.0/8       RFC 1918
+  { 0x64400000u, 10 },   // 100.64.0.0/10    CGNAT
+  { 0x7f000000u,  8 },   // 127.0.0.0/8      loopback
+  { 0xa9fe0000u, 16 },   // 169.254.0.0/16   link-local
+  { 0xac100000u, 12 },   // 172.16.0.0/12    RFC 1918
+  { 0xc0000000u, 24 },   // 192.0.0.0/24     IETF protocol assignments
+  { 0xc0a80000u, 16 },   // 192.168.0.0/16   RFC 1918
+  { 0xc6120000u, 15 },   // 198.18.0.0/15    benchmarking
+  { 0xe0000000u,  4 },   // 224.0.0.0/4      multicast
+  { 0xf0000000u,  4 },   // 240.0.0.0/4      reserved + broadcast
+};
+
+static bool
+util_ip4_is_public(uint32_t a)
+{
+  for(size_t i = 0;
+      i < sizeof(util_ip4_private) / sizeof(util_ip4_private[0]); i++)
+  {
+    uint32_t mask = 0xffffffffu << (32 - util_ip4_private[i].len);
+
+    if((a & mask) == util_ip4_private[i].net)
+      return(false);
+  }
+
+  return(true);
+}
+
+bool
+util_ip_is_public(const char *ip)
+{
+  struct in_addr  a4;
+  struct in6_addr a6;
+  const uint8_t  *b;
+
+  if(ip == NULL)
+    return(false);
+
+  if(inet_pton(AF_INET, ip, &a4) == 1)
+    return(util_ip4_is_public(ntohl(a4.s_addr)));
+
+  if(inet_pton(AF_INET6, ip, &a6) != 1)
+    return(false);
+
+  b = a6.s6_addr;
+
+  // ::ffff:a.b.c.d and 64:ff9b::a.b.c.d carry an IPv4 address in the
+  // low four bytes, and it is that address the packets reach.
+  {
+    static const uint8_t mapped[12] =
+        { 0,0,0,0, 0,0,0,0, 0,0,0xff,0xff };
+    static const uint8_t nat64[12] =
+        { 0x00,0x64,0xff,0x9b, 0,0,0,0, 0,0,0,0 };
+
+    if(memcmp(b, mapped, 12) == 0 || memcmp(b, nat64, 12) == 0)
+      return(util_ip4_is_public(((uint32_t)b[12] << 24)
+          | ((uint32_t)b[13] << 16) | ((uint32_t)b[14] << 8) | b[15]));
+  }
+
+  if(IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6))
+    return(false);
+
+  if((b[0] & 0xfe) == 0xfc)                    // fc00::/7  unique local
+    return(false);
+
+  if(b[0] == 0xfe && (b[1] & 0xc0) == 0x80)    // fe80::/10 link-local
+    return(false);
+
+  if(b[0] == 0xff)                             // ff00::/8  multicast
+    return(false);
 
   return(true);
 }

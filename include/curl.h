@@ -140,6 +140,19 @@ bool curl_request_set_accumulate(curl_request_t *req, bool accumulate);
 // origin. Safe to call before submit only.
 bool curl_request_set_follow_redirects(curl_request_t *req, bool follow);
 
+// Let this request reach the public internet and nothing else. Every
+// connection it makes — each redirect hop included — is checked against
+// the address it actually connected to (util_ip_is_public), so a name
+// that resolves to loopback or RFC 1918, or a redirect into one, is
+// refused before a byte of the request is sent. A refusal completes as
+// a transport error with curl_code CURLE_ABORTED_BY_CALLBACK.
+//
+// For a fetch whose URL came from a stranger, which is the only case
+// that needs it. ⚠ Behind a proxy every connection is to the proxy, so
+// this would refuse them all; nothing here configures one. Safe to call
+// before submit only.
+bool curl_request_set_public_only(curl_request_t *req);
+
 // Set the request's priority. CREATED-state only. Default after
 // curl_request_create is CURL_PRIO_NORMAL. Returns FAIL if state is
 // not CREATED, or prio is not one of the named enum values.
@@ -401,6 +414,7 @@ struct curl_request
   void               *chunk_user;
   bool                accumulate;   // default true
   bool                follow_redirects; // default true
+  bool                public_only;      // curl_request_set_public_only
 
   // Created at submit, owned by multi.
   CURL               *easy;

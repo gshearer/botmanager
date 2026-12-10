@@ -3,6 +3,8 @@
 #define CURL_INTERNAL
 #include "curl.h"
 
+#include <inttypes.h>
+
 // Submit-queue priority helpers
 
 // Map a curl_prio_t value to its sub-queue index. Index 0 drains
@@ -584,6 +586,43 @@ curl_request_set_follow_redirects(curl_request_t *req, bool follow)
   return(SUCCESS);
 }
 
+// Refuse every connection that is not to a public address.
+// req: request handle (must be in CREATED state)
+bool
+curl_request_set_public_only(curl_request_t *req)
+{
+  if(req == NULL || req->state != CURL_REQ_CREATED)
+    return(FAIL);
+
+  req->public_only = true;
+
+  return(SUCCESS);
+}
+
+// CURLOPT_PREREQFUNCTION: runs once a connection is up and before the
+// request goes out on it — for every hop, and for a reused connection
+// too — with the address it reached. That is after DNS, which is the
+// point: a URL-shaped gate cannot see where a name points.
+static int
+curl_prereq_public_cb(void *clientp, char *conn_primary_ip,
+    char *conn_local_ip, int conn_primary_port, int conn_local_port)
+{
+  curl_request_t *req = clientp;
+
+  (void)conn_local_ip;
+  (void)conn_local_port;
+
+  if(util_ip_is_public(conn_primary_ip))
+    return(CURL_PREREQFUNC_OK);
+
+  clam(CLAM_WARN, "curl",
+      "request %" PRIu64 " refused: connected to non-public %s:%d",
+      req->id, conn_primary_ip != NULL ? conn_primary_ip : "(none)",
+      conn_primary_port);
+
+  return(CURL_PREREQFUNC_ABORT);
+}
+
 // Set the request's submit-queue priority. CREATED-state only; rejects
 // any value not one of the named curl_prio_t constants so the drain
 // loop never has to handle stray bytes.
@@ -1133,6 +1172,12 @@ curl_drain_queue(void)
     }
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION,
         req->follow_redirects ? 1L : 0L);
+
+    if(req->public_only)
+    {
+      curl_easy_setopt(easy, CURLOPT_PREREQFUNCTION, curl_prereq_public_cb);
+      curl_easy_setopt(easy, CURLOPT_PREREQDATA, req);
+    }
 
     // Write callback.
     curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, curl_write_cb);

@@ -124,6 +124,21 @@ const char *util_redact_url(const char *url, char *out, size_t out_cap);
 // deny RFC 1918.
 bool util_url_is_safe_https(const char *url);
 
+// True when `ip` — a numeric address as a resolver or libcurl prints it,
+// IPv4 dotted-quad or IPv6 text — is on the public internet. False for
+// anything a fetch from this host must never reach: unspecified,
+// loopback, RFC 1918, CGNAT (100.64/10), link-local, the benchmarking
+// and IETF-protocol blocks, multicast, reserved and broadcast, the IPv6
+// unique-local and link-local ranges — and an IPv4 address in any of
+// those wearing IPv6 clothes (::ffff:a.b.c.d, the NAT64 prefix
+// 64:ff9b::/96). False too for anything that does not parse, so the
+// unknown is refused rather than trusted.
+//
+// The other half of util_url_is_safe_https: that gate reads a URL and
+// cannot see what a name resolves to; this reads the address a
+// connection actually made, after DNS (curl_request_set_public_only).
+bool util_ip_is_public(const char *ip);
+
 // Rewrite `url` into `out` as the form that names the page rather than
 // the link, so that two URLs which fetch one page come back as one
 // string. Returns `out` and always NUL-terminates, so it reads inline

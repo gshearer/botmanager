@@ -275,6 +275,45 @@ static const struct
   { "output too small", "Zm9vYmFy", 8, 3, FAIL, 0, "" },
 };
 
+// util_ip_is_public: the connect-time half of the SSRF gate, fed the
+// address libcurl actually reached. A false true lets a stranger's URL
+// read a service on this network into a channel.
+static const struct
+{
+  const char *name;
+  const char *ip;
+  bool        want;
+} ip_public_cases[] = {
+  { "public v4",                  "93.184.216.34",        true  },
+  { "public v6",                  "2606:2800:220:1::1",   true  },
+  { "loopback v4",                "127.0.0.1",            false },
+  { "loopback v4 anywhere in /8", "127.42.0.9",           false },
+  { "this network",               "0.0.0.0",              false },
+  { "RFC 1918 10/8",              "10.68.100.53",         false },
+  { "RFC 1918 172.16/12 low",     "172.16.0.1",           false },
+  { "RFC 1918 172.16/12 high",    "172.31.255.254",       false },
+  { "just past 172.16/12",        "172.32.0.1",           true  },
+  { "RFC 1918 192.168/16",        "192.168.1.1",          false },
+  { "CGNAT",                      "100.64.0.1",           false },
+  { "just past CGNAT",            "100.128.0.1",          true  },
+  { "link-local / metadata",      "169.254.169.254",      false },
+  { "benchmarking",               "198.19.0.1",           false },
+  { "multicast",                  "224.0.0.1",            false },
+  { "broadcast",                  "255.255.255.255",      false },
+  { "v6 loopback",                "::1",                  false },
+  { "v6 unspecified",             "::",                   false },
+  { "v6 unique local",            "fd00::1",              false },
+  { "v6 link-local",              "fe80::1",              false },
+  { "v6 multicast",               "ff02::1",              false },
+  { "v4-mapped private",          "::ffff:10.0.0.1",      false },
+  { "v4-mapped public",           "::ffff:93.184.216.34", true  },
+  { "NAT64 to loopback",          "64:ff9b::7f00:1",      false },
+  { "a name is not an address",   "localhost",            false },
+  { "legacy spelling refused",    "2130706433",           false },
+  { "empty",                      "",                     false },
+  { "null",                       NULL,                   false },
+};
+
 int
 main(void)
 {
@@ -295,6 +334,11 @@ main(void)
     test_check_bool("url_is_safe_https", safe_https_cases[i].name,
         safe_https_cases[i].want,
         util_url_is_safe_https(safe_https_cases[i].url));
+
+  for(size_t i = 0;
+      i < sizeof(ip_public_cases) / sizeof(ip_public_cases[0]); i++)
+    test_check_bool("ip_is_public", ip_public_cases[i].name,
+        ip_public_cases[i].want, util_ip_is_public(ip_public_cases[i].ip));
 
   for(size_t i = 0; i < sizeof(canon_cases) / sizeof(canon_cases[0]); i++)
   {
