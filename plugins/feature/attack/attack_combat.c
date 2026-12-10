@@ -447,6 +447,39 @@ atk_render_defer(char *out, size_t cap, const char *nick, uint32_t bonus_pct)
   snprintf(out, cap, "⏳ %s", body);
 }
 
+// The deal, said out loud (featreq #131). One line for the whole turn,
+// naming only whoever was newly dealt — the attacker, the target, or
+// both — so the room learns each combatant's sheet the moment it is
+// dealt rather than by asking `show attack`. The nicks keep the blow
+// line's colours, so the line names the same people the same way the
+// swing under it does.
+void
+atk_render_enrol(char *out, size_t cap, const char *src_nick,
+    const char *src_class, const char *tgt_nick, const char *tgt_class)
+{
+  char src[ATK_NICK_SZ + ATK_CLASS_NAME_SZ + 32] = "";
+  char tgt[ATK_NICK_SZ + ATK_CLASS_NAME_SZ + 32] = "";
+
+  if(out == NULL || cap == 0)
+    return;
+
+  out[0] = '\0';
+
+  if(src_class != NULL && src_class[0] != '\0')
+    snprintf(src, sizeof(src), CLR_CYAN "%s" CLR_RESET " the "
+        CLR_BOLD "%s" CLR_RESET, src_nick, src_class);
+
+  if(tgt_class != NULL && tgt_class[0] != '\0')
+    snprintf(tgt, sizeof(tgt), CLR_PURPLE "%s" CLR_RESET " the "
+        CLR_BOLD "%s" CLR_RESET, tgt_nick, tgt_class);
+
+  if(src[0] == '\0' && tgt[0] == '\0')
+    return;
+
+  snprintf(out, cap, "⚔ Into the pit: %s%s%s.", src,
+      (src[0] != '\0' && tgt[0] != '\0') ? ", " : "", tgt);
+}
+
 // The oldest joke on IRC, kept for the one blow that earns it: a
 // critical that kills. It stands where the tier line would have stood —
 // it is the line that carries the number — and the ordinary death line

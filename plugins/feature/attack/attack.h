@@ -1120,6 +1120,14 @@ void atk_render_death(char *out, size_t cap, const char *slayer_nick,
 void atk_render_defer(char *out, size_t cap, const char *nick,
     uint32_t bonus_pct);
 
+// The class each NEWLY enrolled combatant was just dealt (featreq #131):
+// `⚔ Into the pit: <src> the <class>, <tgt> the <class>.` A NULL or empty
+// class leaves that side out; both empty writes an empty string, which
+// the caller treats as nothing to say. Class-agnostic like the deferral
+// line — it names a sheet and never speaks in one.
+void atk_render_enrol(char *out, size_t cap, const char *src_nick,
+    const char *src_class, const char *tgt_nick, const char *tgt_class);
+
 // The trout: a critical blow that kills speaks one fixed sentence in
 // place of the tier line. A static easter egg, and the one piece of
 // flavour that is neither themed nor overridable.

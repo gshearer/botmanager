@@ -345,14 +345,21 @@ atk_sweep_turn(const cmd_ctx_t *ctx, const atk_round_t *round,
 //
 // `dealt` carries the round's taken classes in and any newly dealt one
 // back out, so two enrolments in one turn cannot draw the same sheet.
+// `*fresh` answers whether THIS call put them on the roster — the
+// enrolment INSERT itself landed a row — which is what the turn
+// announces the deal on (featreq #131). It is never true for somebody
+// already standing there, so a class is announced once per round.
+//
 // The caller must hold atk_turn_lock: it is the only thing serialising
 // the read of the pool against the write that grows it.
 static bool
 atk_enrol(int64_t round_id, uint32_t ns_id, const char *username,
     const char *nickname, int32_t hp, const char *bot, atk_dealt_t *dealt,
-    atk_player_t *out)
+    atk_player_t *out, bool *fresh)
 {
   char class[ATK_CLASS_NAME_SZ];
+
+  *fresh = false;
 
   // Already fighting — and their stem is already in `dealt`, off the very
   // roster the caller read the pool from.
@@ -363,8 +370,8 @@ atk_enrol(int64_t round_id, uint32_t ns_id, const char *username,
   // it draws decides its mechanics and, for a bot, nothing else: its
   // words come from its own persona (ATK-BOT-3).
   atk_class_deal(dealt, class, sizeof(class));
-  atk_db_player_enrol(round_id, ns_id, username, nickname, class, hp,
-      bot != NULL ? bot : "");
+  *fresh = atk_db_player_enrol(round_id, ns_id, username, nickname, class,
+      hp, bot != NULL ? bot : "");
 
   return(atk_db_player_get(round_id, username, out));
 }
@@ -381,19 +388,21 @@ atk_enrol(int64_t round_id, uint32_t ns_id, const char *username,
 static bool
 atk_enrol_pair(int64_t round_id, uint32_t ns_id, int32_t hp,
     const char *src_user, const char *src_nick, const char *src_bot,
-    atk_player_t *src,
+    atk_player_t *src, bool *src_fresh,
     const char *tgt_user, const char *tgt_nick, const char *tgt_bot,
-    atk_player_t *tgt)
+    atk_player_t *tgt, bool *tgt_fresh)
 {
   atk_dealt_t dealt;
   bool        ok;
 
+  *tgt_fresh = false;
+
   atk_db_classes_dealt(round_id, &dealt);
 
   ok = atk_enrol(round_id, ns_id, src_user, src_nick, hp, src_bot,
-            &dealt, src) &&
+            &dealt, src, src_fresh) &&
        atk_enrol(round_id, ns_id, tgt_user, tgt_nick, hp, tgt_bot,
-            &dealt, tgt);
+            &dealt, tgt, tgt_fresh);
 
   atk_dealt_free(&dealt);
 
@@ -545,6 +554,8 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   bool            dot   = false;      // this turn is an affliction
   bool            crit  = false;
   bool            fatal = false;
+  bool            src_fresh = false;  // this turn enrolled the attacker
+  bool            tgt_fresh = false;  // ... and/or the target
 
   ns = userns_session_resolve(ctx);
 
@@ -661,12 +672,36 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   // when the registry runs dry (attack_class.c, atk_class_deal()).
 
   if(!atk_enrol_pair(round.id, ns->id, (int32_t)t.start_hp,
-        ctx->username, src_nick, src_bot, &src,
-        tgt_user,      nick,     tgt_bot, &tgt))
+        ctx->username, src_nick, src_bot, &src, &src_fresh,
+        tgt_user,      nick,     tgt_bot, &tgt, &tgt_fresh))
   {
     pthread_mutex_unlock(&atk_turn_lock);
     cmd_reply(ctx, "☠ The pit will not answer — the roster is unreadable.");
     return;
+  }
+
+  // ---- 6a. the deal, said out loud ---------------------------------- //
+  //
+  // Whoever this turn just put on the roster hears which sheet they were
+  // dealt, before anything else is said about the turn (featreq #131) —
+  // otherwise the room learns a combatant's class only by asking `show
+  // attack`. It goes out here, ahead of the wave gate and the dead-target
+  // refusal, because both of those can stop a turn that has already
+  // enrolled somebody, and a deal made is a deal the room is owed. The
+  // stem is read back off the roster row, so what is announced is what
+  // was written. The pit's own line, never a persona's: a voiced turn
+  // retells its blow, not the deal.
+  if(src_fresh || tgt_fresh)
+  {
+    atk_render_enrol(line, sizeof(line),
+        src_nick, src_fresh ? src.class : NULL,
+        nick,     tgt_fresh ? tgt.class : NULL);
+
+    if(line[0] != '\0')
+    {
+      atk_chatter_note(round.id, line);
+      cmd_reply(ctx, line);
+    }
   }
 
   // ---- 7. the wave gate -------------------------------------------- //
