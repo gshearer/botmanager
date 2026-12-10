@@ -11,7 +11,7 @@ chat_plugin = shared_library('chat',
    'hold.c', 'reply.c', 'persona_reply.c',
    'show_verbs.c', 'interests.c', 'memory.c', 'memory_rag.c',
    'memory_cmd.c', 'memory_backfill.c',
-   'volunteer.c', 'vision.c', 'extract.c', 'extract_prompt.c',
+   'volunteer.c', 'vision.c', 'link.c', 'extract.c', 'extract_prompt.c',
    'fact_vocab.c', 'remember.c', 'look.c', 'optout.c', 'when.c'],
   # '.' first so plugin-local headers (memory.h, dossier.h, dispatch.h)
   # win over any older include/ copy during transitional builds. The

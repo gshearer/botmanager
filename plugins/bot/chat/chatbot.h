@@ -647,6 +647,10 @@ typedef struct
   // path off st->flight_mutex (which covers reply in-flight counts).
   uint32_t        vision_in_flight;
   pthread_mutex_t vision_flight_mutex;
+
+  // Pages the link reader has on the wire for this bot (link.c). A
+  // counter and nothing else, so an atomic rather than a fourth mutex.
+  _Atomic uint32_t link_in_flight;
 } chatbot_state_t;
 
 // ---- personality.c ----
@@ -896,6 +900,23 @@ bool chatbot_label_is_zip(const char *label);
 
 // ---- reply.c ----
 
+#define CHATBOT_LINK_URL_SZ     1024
+#define CHATBOT_LINK_FAILURE_SZ 256
+
+// A page somebody linked, as the link reader found it (link.c). Exactly
+// one of two shapes: `failure` empty and the page's words below it, or
+// `failure` saying in plain words why the page could not be read — a
+// captcha, a refusal, a PDF — for the model to make what it will of.
+typedef struct
+{
+  char   url        [CHATBOT_LINK_URL_SZ];
+  char   failure    [CHATBOT_LINK_FAILURE_SZ];
+  char   title      [KNOWLEDGE_SECTION_SZ];
+  char   description[ACQUIRE_PAGE_DESC_SZ];
+  char  *text;        // mem_alloc'd visible text, or NULL
+  bool   truncated;   // the text stops where the budget did, not the page
+} chatbot_link_t;
+
 // Entry point for the reply pipeline. Called from chatbot_observe
 // when speak_policy returns REPLY or INTERJECT. Ownership of st/msg is
 // *not* transferred; the function copies what it needs.
@@ -921,10 +942,13 @@ bool chatbot_label_is_zip(const char *label);
 // text, when non-NULL, is the turn's text in place of msg->text — up to
 // CHATBOT_REQ_TEXT_SZ, which a method message cannot carry. NULL on
 // every submit but interpret's, whose cue holds a captured output.
+// link, when non-NULL, is the page the turn's link opened to, or why it
+// would not open (link.c). Ownership transfers in on every path, early
+// returns included. NULL on every submit but the link reader's.
 void chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
     bool is_heard, bool was_addressed, bool is_direct_address,
     bool nl_bridge_off, const char *fallback, const knowledge_chunk_t *pin,
-    const char *text);
+    const char *text, chatbot_link_t *link);
 
 // Image-vision sibling of chatbot_reply_submit. Seeds the vision
 // fields (image_b64 ownership transfers in from the caller; mime is
@@ -1245,6 +1269,10 @@ typedef struct
   // page — the fresh row is mid-embed and older rows on the same topic
   // outrank it — so it rides in here rather than through the ranker.
   knowledge_chunk_t *pin;
+
+  // The page this turn's link opened to (chatbot_reply_submit's `link`),
+  // or NULL. Owned here; chatbot_link_free in req_free.
+  chatbot_link_t    *link;
 
   // Byte budget for the RECALLED block, snapshot from
   // `memory.rag_max_context_chars` at submit time for the same reason

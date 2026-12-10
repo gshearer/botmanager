@@ -521,6 +521,120 @@ acq_find_title(const char *html, size_t html_len,
   return(out[0] != '\0');
 }
 
+// The page's own one-paragraph summary: <meta name="description">, or
+// failing that og:description. Raw bytes, entities and all, like
+// acq_find_title's — run it through acq_strip_html to decode. It is the
+// one sentence a script-rendered page (x.com, YouTube) still serves
+// to a client that runs no script.
+bool
+acq_find_description(const char *html, size_t html_len,
+    char *out, size_t out_cap)
+{
+  const char *end = html + html_len;
+  char        og[ACQ_DESCRIPTION_SZ] = "";
+
+  if(out_cap == 0)
+    return(false);
+
+  out[0] = '\0';
+
+  for(const char *p = html; p < end; )
+  {
+    const char *tag_end;
+
+    if(*p != '<')
+    {
+      p++;
+      continue;
+    }
+
+    // The metas live in <head>; a body tag means there are no more.
+    if(acq_tag_starts(p, end, "<body"))
+      break;
+
+    tag_end = acq_find_tag_end(p, end);
+
+    if(tag_end == NULL)
+      break;
+
+    if(acq_tag_starts(p, end, "<meta"))
+    {
+      char prop [64] = "";
+      char nameb[64] = "";
+
+      acq_extract_attr(p, tag_end, "property", prop,  sizeof(prop));
+      acq_extract_attr(p, tag_end, "name",     nameb, sizeof(nameb));
+
+      if(strcasecmp(nameb, "description") == 0)
+      {
+        acq_extract_attr(p, tag_end, "content", out, out_cap);
+
+        if(out[0] != '\0')
+          return(true);
+      }
+
+      else if(strcasecmp(prop, "og:description") == 0 && og[0] == '\0')
+        acq_extract_attr(p, tag_end, "content", og, sizeof(og));
+    }
+
+    p = tag_end + 1;
+  }
+
+  strlcpy(out, og, out_cap);
+  return(out[0] != '\0');
+}
+
+acquire_page_verdict_t
+acquire_page_extract(const char *html, size_t len, acquire_page_t *out,
+    char *text, size_t text_cap)
+{
+  const char *start;
+  const char *vendor;
+  char        raw[ACQ_DESCRIPTION_SZ];
+
+  memset(out, 0, sizeof(*out));
+
+  if(text_cap > 0)
+    text[0] = '\0';
+
+  if(html == NULL || len == 0)
+    return(out->verdict = ACQUIRE_PAGE_EMPTY);
+
+  vendor = acq_challenge_vendor(html, len);
+
+  if(vendor != NULL)
+  {
+    strlcpy(out->challenger, vendor, sizeof(out->challenger));
+    return(out->verdict = ACQUIRE_PAGE_CHALLENGE);
+  }
+
+  // Title and description come back raw, so each goes back through the
+  // stripper to be decoded and collapsed.
+  if(acq_find_title(html, len, raw, sizeof(raw)))
+    acq_strip_html(raw, strlen(raw), out->title, sizeof(out->title));
+
+  if(acq_find_description(html, len, raw, sizeof(raw)))
+    acq_strip_html(raw, strlen(raw), out->description,
+        sizeof(out->description));
+
+  start = acq_strcasestr_n(html, len, "<article");
+
+  if(start == NULL)
+    start = acq_strcasestr_n(html, len, "<main");
+
+  if(start == NULL)
+    start = html;
+
+  if(text_cap > 0)
+    out->text_len = acq_strip_html(start, len - (size_t)(start - html),
+        text, text_cap);
+
+  out->verdict = out->title[0] == '\0' && out->description[0] == '\0'
+      && out->text_len == 0 ? ACQUIRE_PAGE_EMPTY : ACQUIRE_PAGE_READABLE;
+
+  return(out->verdict);
+}
+
 // Snapshot just the image-filter bits of acquire_cfg while holding the
 // cfg mutex once. Keeps the hot-path scan out of the lock.
 typedef struct

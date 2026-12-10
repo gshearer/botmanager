@@ -18,6 +18,7 @@
 
 #include "common.h"  // SUCCESS / FAIL (llm_effort_from_str)
 #include "clam.h"
+#include "curl.h"   // curl_request_t (knowledge_fetch_nav_headers)
 #include "plugin.h"
 
 #include <stdbool.h>
@@ -551,6 +552,28 @@ typedef void (*acquire_ingest_cb_t)(
     const char *bot_name, const char *topic_name,
     const char *subject, const knowledge_chunk_t *chunk,
     uint32_t relevance, acquire_ingest_mode_t mode, void *user);
+
+// What a fetched HTML body turned out to be (acquire_page_extract). The
+// fetch is the caller's — its status, its transport error, its content
+// type — and this answers only the question the body itself can.
+typedef enum
+{
+  ACQUIRE_PAGE_READABLE = 0,  // a title, a description or text came out
+  ACQUIRE_PAGE_CHALLENGE,     // a bot check stood where the page should be
+  ACQUIRE_PAGE_EMPTY          // markup with nothing in it to read
+} acquire_page_verdict_t;
+
+#define ACQUIRE_PAGE_DESC_SZ    512
+#define ACQUIRE_PAGE_VENDOR_SZ  32
+
+typedef struct
+{
+  acquire_page_verdict_t verdict;
+  char   title      [KNOWLEDGE_SECTION_SZ];    // entities decoded
+  char   description[ACQUIRE_PAGE_DESC_SZ];    // the page's own summary
+  char   challenger [ACQUIRE_PAGE_VENDOR_SZ];  // who, on CHALLENGE
+  size_t text_len;                             // bytes in the caller's text
+} acquire_page_t;
 
 // Width sentinel for knowledge_retrieve's two channels.
 //
@@ -1180,6 +1203,65 @@ acquire_get_topic_snapshot(const char *bot_name,
     __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
   }
   return(fn(bot_name, out, cap));
+}
+
+// Dress `req` as a browser's top-level navigation: the Accept and Fetch
+// Metadata headers that a browser User-Agent (core.curl.user_agent)
+// contradicts itself without. A WAF that sees the contradiction resets
+// the stream before any status line, so the refusal reads as a flaky
+// network. Every page fetch owes it; call before submit.
+static inline void
+knowledge_fetch_nav_headers(curl_request_t *req)
+{
+  typedef void (*fn_t)(curl_request_t *);
+  static fn_t cached = NULL;
+  fn_t        fn     = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+
+  if(fn == NULL)
+  {
+    union { void *obj; fn_t fn; } u;
+
+    u.obj = plugin_dlsym_cached("inference", "knowledge_fetch_nav_headers", (void **)&cached);
+    if(u.obj == NULL)
+    {
+      clam(CLAM_FATAL, "inference", "dlsym failed: knowledge_fetch_nav_headers");
+      abort();
+    }
+    fn = u.fn;
+    __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+  }
+  fn(req);
+}
+
+// Read an HTML body the way a person would: its title, its own summary
+// and its visible text — script, style and markup gone, entities
+// decoded, whitespace collapsed — into `text`, cut at text_cap - 1
+// bytes. The text starts at the first <article>, else <main>, else the
+// top: front pages open with kilobytes of navigation, and the window a
+// caller can afford is small. Pure, and safe from any thread.
+static inline acquire_page_verdict_t
+acquire_page_extract(const char *html, size_t len, acquire_page_t *out,
+    char *text, size_t text_cap)
+{
+  typedef acquire_page_verdict_t (*fn_t)(const char *, size_t,
+      acquire_page_t *, char *, size_t);
+  static fn_t cached = NULL;
+  fn_t        fn     = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+
+  if(fn == NULL)
+  {
+    union { void *obj; fn_t fn; } u;
+
+    u.obj = plugin_dlsym_cached("inference", "acquire_page_extract", (void **)&cached);
+    if(u.obj == NULL)
+    {
+      clam(CLAM_FATAL, "inference", "dlsym failed: acquire_page_extract");
+      abort();
+    }
+    fn = u.fn;
+    __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+  }
+  return(fn(html, len, out, text, text_cap));
 }
 
 #endif // INFERENCE_INTERNAL

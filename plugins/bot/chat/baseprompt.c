@@ -43,6 +43,8 @@ static const struct
   { "line-budget",       "$LINES"          },
   { "image-voiced",      NULL              },
   { "image-plain",       "$CHARS"          },
+  { "link-page",         "$SENDER"         },
+  { "link-failed",       "$SENDER $REASON" },
   { "tool-answer",       "$SENDER $ROOM"   },
   { "tool-empty",        "$SENDER"         },
   { "tool-refused",      "$SENDER"         },

@@ -4,6 +4,7 @@
 #define CHATBOT_INTERNAL
 #include "chatbot.h"
 #include "dispatch.h"
+#include "link.h"
 #include "vision.h"
 
 #include "clam.h"
@@ -556,6 +557,19 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " chunk is treated as a duplicate of a recently-volunteered"
     " chunk. 0 disables the semantic gate; 100 requires exact"
     " vector identity.", NULL },
+
+  // --- behavior.link_read.* (featreq #123) ----------------------------
+  { "behavior.link_read.enabled", KV_BOOL, "false",
+    "Open a web link in a line addressed to this bot before answering,"
+    " and answer with what the page says — or, when it will not open (a"
+    " captcha, a refusal, a PDF), knowing why. Image links stay"
+    " image_vision's.", NULL },
+  { "behavior.link_read.max_chars", KV_UINT32, "6000",
+    "Bytes of a linked page's visible text put in the prompt, read from"
+    " its first <article> or <main>. The title and the page's own"
+    " summary ride along outside this budget.", NULL },
+  { "behavior.link_read.timeout_secs", KV_UINT32, "10",
+    "Seconds to wait for a linked page. The reply waits with it.", NULL },
 
   // --- behavior.image_vision.* (IV3) -----------------------------------
   { "behavior.image_vision.enabled", KV_BOOL, "false",
@@ -2052,9 +2066,15 @@ chatbot_consider_speaking(chatbot_state_t *st, const method_msg_t *msg,
   // just answered a question out loud is owed a noise rather than
   // silence. Reverse it if the canned fallback proves worse than
   // nothing on a voice method.
-  chatbot_reply_submit(st, msg, true, decision == CHATBOT_SPEAK_REPLY,
-      reason == CHATBOT_CLASSIFY_DIRECT || reason == CHATBOT_CLASSIFY_FLOOR,
-      false, NULL, NULL, NULL);
+  //
+  // A link in a line that named the bot is opened first, and the reply
+  // waits for it (link.c). Only a literal address: a sticky or floor
+  // promotion did not hand the bot the page, it handed the room one.
+  if(reason != CHATBOT_CLASSIFY_DIRECT
+      || !chatbot_link_maybe_submit(st, msg))
+    chatbot_reply_submit(st, msg, true, decision == CHATBOT_SPEAK_REPLY,
+        reason == CHATBOT_CLASSIFY_DIRECT || reason == CHATBOT_CLASSIFY_FLOOR,
+        false, NULL, NULL, NULL, NULL);
 
   // VF-3: stamp the per-target witness-interject ring ONLY after a
   // successful interject submit. Direct-address replies (REPLY) do

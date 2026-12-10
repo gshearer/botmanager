@@ -112,3 +112,43 @@ acq_fetch_verdict(long curl_code, long status, size_t strip_len,
 
   return(ACQ_FETCH_USABLE);
 }
+
+// Each marker is a name the challenge machinery itself emits, never a
+// word a page might use about itself: "captcha" alone is in Wikipedia's,
+// GitHub's and YouTube's real pages (their own login widgets), and a
+// Cloudflare-fronted site carries `challenge-platform` on every ordinary
+// page it serves. Measured 2026-12-10 over twelve sites: these four hit
+// the four walls and none of the eight real pages.
+static const struct
+{
+  const char *marker;
+  const char *vendor;
+} acq_challenge_markers[] = {
+  { "name=\"js_challenge\"",  "reddit"      },   // a 200 shell, 8 KiB
+  { "_cf_chl_opt",            "Cloudflare"  },   // "Just a moment..."
+  { "captcha-delivery.com",   "DataDome"    },
+  { "px-captcha",             "PerimeterX"  },
+};
+
+const char *
+acq_challenge_vendor(const char *body, size_t len)
+{
+  size_t scan;
+
+  if(body == NULL)
+    return(NULL);
+
+  scan = len < ACQ_CHALLENGE_SCAN_SZ ? len : ACQ_CHALLENGE_SCAN_SZ;
+
+  for(size_t i = 0;
+      i < sizeof(acq_challenge_markers) / sizeof(acq_challenge_markers[0]);
+      i++)
+  {
+    const char *m = acq_challenge_markers[i].marker;
+
+    if(memmem(body, scan, m, strlen(m)) != NULL)
+      return(acq_challenge_markers[i].vendor);
+  }
+
+  return(NULL);
+}

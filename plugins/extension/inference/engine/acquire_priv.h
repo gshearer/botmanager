@@ -489,6 +489,15 @@ size_t acq_extract_images(const char *html, size_t html_len,
 bool acq_find_title(const char *html, size_t html_len,
     char *out, size_t out_cap);
 
+// <meta name="description">, else og:description, raw (acquire_html.c).
+#define ACQ_DESCRIPTION_SZ 1024
+bool acq_find_description(const char *html, size_t html_len,
+    char *out, size_t out_cap);
+
+// Exported through inference.h; see the shim there for the contract.
+acquire_page_verdict_t acquire_page_extract(const char *html, size_t len,
+    acquire_page_t *out, char *text, size_t text_cap);
+
 // Page skip (acquire_skip_rule.c — pure, so the tests link it alone).
 
 // Copy the lowercased host of an http(s) URL into `out`, dropping any
@@ -510,6 +519,17 @@ typedef enum
 
 acq_fetch_verdict_t acq_fetch_verdict(long curl_code, long status,
     size_t strip_len, uint32_t min_usable);
+
+// How far into a body the challenge markers are looked for. A challenge
+// page is a stub by construction (the largest measured, Bloomberg's, is
+// 14 KiB), so a marker deep in a real document is a false positive.
+#define ACQ_CHALLENGE_SCAN_SZ 32768
+
+// The vendor whose bot check — a captcha, a JavaScript challenge — was
+// served where the page should have been, or NULL when the body is not
+// one. Status-blind on purpose: reddit's shell arrives as a 200 and
+// Cloudflare's as a 403, and either way the page was not what came back.
+const char *acq_challenge_vendor(const char *body, size_t len);
 
 // Page skip (acquire_skip.c).
 

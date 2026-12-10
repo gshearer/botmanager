@@ -222,6 +222,65 @@ rule_rows(void)
   regfree(&rx);
 }
 
+// acq_challenge_vendor: a miss reads a captcha page aloud as if it were
+// the article; a false hit tells the room a readable page was walled.
+// The two false-hit rows are lifted from real pages (Wikipedia's and
+// GitHub's own login widgets, a Cloudflare site's injected script).
+static const struct
+{
+  const char *name;
+  const char *body;
+  const char *want;      // NULL: not a challenge
+} challenge_cases[] = {
+  { "reddit's 200 shell",
+    "<html><form><input type=\"hidden\" name=\"js_challenge\" value=\"1\">",
+    "reddit" },
+  { "Cloudflare interstitial",
+    "<title>Just a moment...</title><script>window._cf_chl_opt={cvId:'3'}",
+    "Cloudflare" },
+  { "DataDome",
+    "<script>var dd={'host':'geo.captcha-delivery.com'}</script>",
+    "DataDome" },
+  { "PerimeterX",
+    "<title>Are you a robot?</title><div id=\"px-captcha\"></div>",
+    "PerimeterX" },
+  { "the word captcha is not a wall",
+    "\"wgConfirmEditHCaptchaSiteKey\":\"5d0c\",\"octocaptcha_origin\"",
+    NULL },
+  { "Cloudflare's script on a real page is not a wall",
+    "<script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\">",
+    NULL },
+  { "an ordinary page",
+    "<html><title>Hedgehog - Wikipedia</title><p>A hedgehog is", NULL },
+  { "empty", "", NULL },
+};
+
+static void
+challenge_rows(void)
+{
+  for(size_t i = 0;
+      i < sizeof(challenge_cases) / sizeof(challenge_cases[0]); i++)
+  {
+    const char *got = acq_challenge_vendor(challenge_cases[i].body,
+        strlen(challenge_cases[i].body));
+
+    test_check_str("challenge", challenge_cases[i].name,
+        challenge_cases[i].want != NULL ? challenge_cases[i].want : "(none)",
+        got != NULL ? got : "(none)");
+  }
+
+  // Past the scan window a marker is a real page's, not a stub's.
+  {
+    static char deep[ACQ_CHALLENGE_SCAN_SZ + 64];
+
+    memset(deep, 'x', sizeof(deep));
+    memcpy(deep + ACQ_CHALLENGE_SCAN_SZ, "_cf_chl_opt", 11);
+
+    test_check_bool("challenge", "a marker past the scan window", false,
+        acq_challenge_vendor(deep, sizeof(deep)) != NULL);
+  }
+}
+
 int
 main(void)
 {
@@ -229,6 +288,7 @@ main(void)
   host_bound_rows();
   verdict_rows();
   rule_rows();
+  challenge_rows();
 
   return(test_report(SUITE));
 }
