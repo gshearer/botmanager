@@ -550,6 +550,7 @@ when_try_iso_date(when_cur_t *c, const when_word_t *w)
       || mday > when_month_days[month - 1])
     return(false);
 
+  c->out->days  = 0;
   c->out->year  = (uint16_t)(2000 + (s[2] - '0') * 10 + (s[3] - '0'));
   c->out->month = (uint8_t)month;
   c->out->mday  = (uint8_t)mday;
@@ -557,54 +558,116 @@ when_try_iso_date(when_cur_t *c, const when_word_t *w)
   return(true);
 }
 
-// What may follow a day that names no month: nothing, "of the month",
-// "of every month". Sets `*end` past it. An "of" that is none of those
-// makes the day somebody's words ("the 1st of many"), and a day of the
-// week or a longer span makes it a count ("the 1st monday").
+// "second thursday", "last friday": which one, the weekday into `*days`
+// and `*end` past both words. 0 when it is not that.
+static uint8_t
+when_nth_weekday(const when_word_t *w, const char **end, uint8_t *days)
+{
+  when_word_t day;
+  int         dow;
+
+  for(uint8_t i = 0; i < WHEN_NTH_LAST; i++)
+  {
+    if(!when_is(w, when_nths[i].word) && !when_is(w, when_nths[i].number))
+      continue;
+
+    if(!when_next_word(w->end, &day) || (dow = when_weekday(day.norm)) < 0)
+      return(0);
+
+    *days = (uint8_t)(1u << dow);
+    *end  = day.end;
+    return((uint8_t)(i + 1));
+  }
+
+  return(0);
+}
+
+// The month after a day: "of december", "in december", "of the month",
+// "of every month", "of every december" — or nothing at all, which is
+// FOUND with `*month` untouched. An "of" that is none of those makes the
+// day somebody's words ("the 1st of many"), where an "in" only begins
+// the message ("the first monday in the office").
 static when_part_t
-when_lone_day_tail(when_cur_t *c, const char **end)
+when_month_tail(when_cur_t *c, const char **end, uint8_t *month)
 {
   when_word_t w;
+  when_word_t nx;
+  bool        of;
+  bool        each;
+  uint8_t     named;
 
   if(!when_next_word(*end, &w))
     return(WHEN_PART_FOUND);
 
-  if(when_is(&w, "of"))
-  {
-    if(!when_next_word(w.end, &w) || !(when_is(&w, "the")
-        || when_is(&w, "every") || when_is(&w, "each"))
-        || !when_next_word(w.end, &w) || !when_is(&w, "month"))
-      return(WHEN_PART_NONE);
+  of = when_is(&w, "of");
 
-    *end = w.end;
+  if(!of && !when_is(&w, "in"))
     return(WHEN_PART_FOUND);
-  }
 
-  if(when_weekday(w.norm) < 0 && !when_is(&w, "day") && !when_is(&w, "week")
-      && !when_is(&w, "weekday") && !when_is(&w, "weekend")
-      && !when_is(&w, "month"))
-    return(WHEN_PART_FOUND);
+  if(!when_next_word(w.end, &nx))
+    return(of ? WHEN_PART_NONE : WHEN_PART_FOUND);
+
+  each = when_is(&nx, "every") || when_is(&nx, "each");
+
+  if((each || when_is(&nx, "the")) && !when_next_word(nx.end, &nx))
+    return(of ? WHEN_PART_NONE : WHEN_PART_FOUND);
+
+  if((named = when_month(nx.norm)) == 0 && !when_is(&nx, "month"))
+    return(of ? WHEN_PART_NONE : WHEN_PART_FOUND);
+
+  *month      = named;
+  *end        = nx.end;
+  c->of_month = true;
+  c->each     = each;
+  return(WHEN_PART_FOUND);
+}
+
+// Whether the day just read is a count of something else — "the 5th
+// monday", "every 2nd week" — which no rule here can keep.
+static bool
+when_day_is_count(when_cur_t *c, const char *end)
+{
+  when_word_t w;
+
+  if(!when_next_word(end, &w))
+    return(false);
+
+  if(when_weekday(w.norm) >= 0)
+    c->why = "I can only count a weekday from the first to the fourth of a"
+        " month, or the last";
+
+  else if(when_is(&w, "day") || when_is(&w, "week") || when_is(&w, "month")
+      || when_is(&w, "weekday") || when_is(&w, "weekend"))
+    c->why = "I can't count off days, weeks or months that way — give me a"
+        " date, or a day of the week";
+
+  else
+    return(false);
 
   c->unsupported = true;
-  c->why = "I can't count off days like the first Monday of a month —"
-      " give me a date, or a plain day of the week";
-  return(WHEN_PART_ERROR);
+  return(true);
 }
 
 // A calendar day: "december 1", "dec 1st 2027", "the 1st of december",
-// "2026-12-25", and where `lone` allows a day without its month, "the
-// 1st". NONE consumes nothing. A month with no day in it is NONE too:
-// "may" and "april" begin messages, and name people.
+// "2026-12-25", "the second thursday of december", and where `lone`
+// allows a day without its month, "the 1st" and "the last friday". NONE
+// consumes nothing. A month with no day in it is NONE too: "may" and
+// "april" begin messages, and name people.
 static when_part_t
 when_try_date(when_cur_t *c, bool lone)
 {
   when_word_t w;
   when_word_t nx;
-  const char *end;
+  const char *end     = NULL;
   bool        repeats = (c->out->kind == WHEN_DATES);
-  bool        ordinal;
+  bool        ordinal = false;
   uint8_t     month;
-  uint8_t     mday;
+  uint8_t     mday    = 0;
+  uint8_t     days    = 0;
+  uint8_t     nth;
+
+  c->of_month = false;
+  c->each     = false;
 
   if(!when_next_word(c->p, &w))
     return(WHEN_PART_NONE);
@@ -617,37 +680,48 @@ when_try_date(when_cur_t *c, bool lone)
 
   if((month = when_month(w.norm)) != 0)
   {
+    // "december 1", "december the 1st", "december on the second thursday".
     if(!when_next_word(w.end, &w)
+        || (when_is(&w, "on") && !when_next_word(w.end, &w))
         || (when_is(&w, "the") && !when_next_word(w.end, &w)))
       return(WHEN_PART_NONE);
 
-    mday = when_mday(w.norm, &ordinal);
-    end  = w.end;
-  }
-
-  else if((mday = when_mday(w.norm, &ordinal)) != 0)
-  {
-    bool more = when_next_word(w.end, &nx);
-
-    end = w.end;
-
-    if(more && when_is(&nx, "of"))
-      more = when_next_word(nx.end, &nx);
-
-    if(more && (month = when_month(nx.norm)) != 0)
-      end = nx.end;
-
-    else
+    if((nth = when_nth_weekday(&w, &end, &days)) == 0)
     {
-      when_part_t tail = lone && ordinal ? when_lone_day_tail(c, &end)
-          : WHEN_PART_NONE;
-
-      if(tail != WHEN_PART_FOUND)
-        return(tail);
+      mday = when_mday(w.norm, &ordinal);
+      end  = w.end;
     }
   }
 
-  if(mday == 0)
+  else
+  {
+    if((nth = when_nth_weekday(&w, &end, &days)) == 0)
+    {
+      mday = when_mday(w.norm, &ordinal);
+      end  = w.end;
+    }
+
+    if(nth == 0 && mday == 0)
+      return(WHEN_PART_NONE);
+
+    if(mday != 0 && when_next_word(end, &nx)
+        && (month = when_month(nx.norm)) != 0)
+      end = nx.end;
+
+    else if(when_month_tail(c, &end, &month) != WHEN_PART_FOUND)
+      return(WHEN_PART_NONE);
+
+    if(month == 0)
+    {
+      if(!lone || (mday != 0 && !ordinal))
+        return(WHEN_PART_NONE);
+
+      if(mday != 0 && !c->of_month && when_day_is_count(c, end))
+        return(WHEN_PART_ERROR);
+    }
+  }
+
+  if(nth == 0 && mday == 0)
     return(WHEN_PART_NONE);
 
   if(month != 0 && mday > when_month_days[month - 1])
@@ -656,7 +730,7 @@ when_try_date(when_cur_t *c, bool lone)
     return(WHEN_PART_ERROR);
   }
 
-  if(!repeats && month != 0 && when_next_word(end, &nx)
+  if(!repeats && !c->each && month != 0 && when_next_word(end, &nx)
       && strlen(nx.norm) == 4 && when_all_digits(nx.norm)
       && nx.norm[0] == '2' && nx.norm[1] == '0')
   {
@@ -667,6 +741,8 @@ when_try_date(when_cur_t *c, bool lone)
 
   c->out->month = month;
   c->out->mday  = mday;
+  c->out->nth   = nth;
+  c->out->days  = days;
   c->p          = end;
   return(WHEN_PART_FOUND);
 }
@@ -704,7 +780,8 @@ when_try_dayword(when_cur_t *c)
 }
 
 // Any day a one-shot may name. "friday december 18" is the date: the
-// weekday beside it is the person checking themselves.
+// weekday beside it is the person checking themselves. "the 1st of every
+// month" repeats, whatever word the phrase began with.
 static when_part_t
 when_try_day(when_cur_t *c, bool lone)
 {
@@ -713,8 +790,7 @@ when_try_day(when_cur_t *c, bool lone)
 
   if(part == WHEN_PART_FOUND)
   {
-    c->out->kind = WHEN_DATE;
-    c->out->days = 0;
+    c->out->kind = c->each ? WHEN_DATES : WHEN_DATE;
     c->out->lo   = 0;
     c->out->hi   = 0;
   }
@@ -745,7 +821,7 @@ when_finish_zone(when_cur_t *c)
 
 // "every monday at 3pm EST", "every weekday at 8:30", "every 2h",
 // "daily at 9am", "every december 1 at 7pm", "every month on the 1st at
-// 9am". The time is required: a repeat with no hour in it is a question
+// 9am", "every second thursday of december at 7pm". The time is required: a repeat with no hour in it is a question
 // to put back to the person, not a default to pick.
 static bool
 when_parse_every(when_cur_t *c, const when_word_t *head)
@@ -805,6 +881,18 @@ when_parse_every(when_cur_t *c, const when_word_t *head)
               " or days, days of the week, a day of the month, or a date"
               " every year";
 
+      return(FAIL);
+    }
+
+    // "every second thursday" is every other one to most people and the
+    // second of the month to the rest. "first" and "last" are only ever
+    // the month's.
+    if(c->out->nth > 1 && c->out->nth < WHEN_NTH_LAST && c->out->month == 0
+        && !c->of_month)
+    {
+      c->unsupported = true;
+      c->why = "I can't do every other or every third week — if you mean the"
+          " second or third one of each month, say of the month";
       return(FAIL);
     }
 
@@ -884,6 +972,9 @@ when_parse_every(when_cur_t *c, const when_word_t *head)
 // Before the time, "the 1st" can only be the day. After it the message
 // may have begun, so there a day with no month needs "on the" in front:
 // "at 5pm on 1st avenue" is a place.
+//
+// A date followed by "every year", or a day of the month by "every
+// month", was a repeat all along.
 static bool
 when_parse_clock(when_cur_t *c)
 {
@@ -899,6 +990,7 @@ when_parse_clock(when_cur_t *c)
 
   while(when_next_word(c->p, &w))
   {
+    when_word_t span;
     when_part_t day;
 
     if(!have_day && when_is(&w, "on"))
@@ -960,6 +1052,15 @@ when_parse_clock(when_cur_t *c)
     if(have_time && !have_zone && when_try_zone(c))
     {
       have_zone = true;
+      continue;
+    }
+
+    if(c->out->kind == WHEN_DATE && c->out->year == 0
+        && when_is(&w, "every") && when_next_word(w.end, &span)
+        && when_is(&span, c->out->month != 0 ? "year" : "month"))
+    {
+      c->out->kind = WHEN_DATES;
+      c->p         = span.end;
       continue;
     }
 
@@ -1050,6 +1151,9 @@ when_repeat_restore(const when_stored_t *stored, when_t *out)
   if(stored->days != 0 || stored->mday != 0)
   {
     if(stored->days < 0 || stored->days > WHEN_DAYS_ALL
+        || stored->nth < 0 || stored->nth > WHEN_NTH_LAST
+        || (stored->nth != 0 && (stored->mday != 0
+            || (stored->days & (stored->days - 1)) != 0))
         || stored->month < 0 || stored->month > 12
         || stored->mday < 0 || stored->mday > 31
         || (stored->month != 0
@@ -1059,8 +1163,10 @@ when_repeat_restore(const when_stored_t *stored, when_t *out)
         || strlcpy(out->tz, stored->tz, sizeof(out->tz)) >= sizeof(out->tz))
       return(FAIL);
 
-    out->kind     = stored->days != 0 ? WHEN_WEEKLY : WHEN_DATES;
+    out->kind     = stored->mday != 0 || stored->nth != 0 ? WHEN_DATES
+        : WHEN_WEEKLY;
     out->days     = (uint8_t)stored->days;
+    out->nth      = (uint8_t)stored->nth;
     out->month    = (uint8_t)stored->month;
     out->mday     = (uint8_t)stored->mday;
     out->minute   = (uint16_t)stored->minute;
@@ -1236,27 +1342,39 @@ when_describe_days(uint8_t days, char *dst, size_t cap)
   }
 }
 
-// "December 1", or "month on the 1st" when the rule names no month.
+// "December 1", "second Thursday of December"; "month on the 1st" and
+// "last Friday of the month" when the rule names no month.
 static void
-when_describe_date(uint8_t month, uint8_t mday, char *dst, size_t cap)
+when_describe_date(const when_t *w, char *dst, size_t cap)
 {
   const char *suffix = "th";
 
-  if(month != 0)
+  if(w->nth != 0)
   {
-    snprintf(dst, cap, "%s %u", when_month_names[month - 1], (unsigned)mday);
+    char day[16];
+
+    when_describe_days(w->days, day, sizeof(day));
+    snprintf(dst, cap, "%s %s of %s", when_nths[w->nth - 1].word, day,
+        w->month != 0 ? when_month_names[w->month - 1] : "the month");
     return;
   }
 
-  if(mday / 10 != 1)
-    switch(mday % 10)
+  if(w->month != 0)
+  {
+    snprintf(dst, cap, "%s %u", when_month_names[w->month - 1],
+        (unsigned)w->mday);
+    return;
+  }
+
+  if(w->mday / 10 != 1)
+    switch(w->mday % 10)
     {
       case 1: suffix = "st"; break;
       case 2: suffix = "nd"; break;
       case 3: suffix = "rd"; break;
     }
 
-  snprintf(dst, cap, "month on the %u%s", (unsigned)mday, suffix);
+  snprintf(dst, cap, "month on the %u%s", (unsigned)w->mday, suffix);
 }
 
 // "90s", "15m", "2h", "1h30m", "1d12h" — the largest two parts, which
@@ -1323,7 +1441,7 @@ when_describe_repeat(const when_t *w, const char *local_tz, char *dst,
     when_describe_days(w->days, days, sizeof(days));
 
   else if(w->kind == WHEN_DATES)
-    when_describe_date(w->month, w->mday, days, sizeof(days));
+    when_describe_date(w, days, sizeof(days));
 
   else
     return;

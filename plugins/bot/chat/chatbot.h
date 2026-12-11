@@ -1582,7 +1582,8 @@ void chatbot_deferred_ensure_schema(void);
 // takes. `repeat_days` != 0 repeats on those weekdays (bit n = Postgres
 // DOW n) at `repeat_minute` past midnight in `tz`; `repeat_mday` != 0
 // repeats on that day of `repeat_month` (0 = of every month), or on the
-// month's last when it is shorter than that; otherwise `repeat_secs`
+// month's last when it is shorter than that; `repeat_nth` != 0 narrows
+// `repeat_days` to that one of the month (when.h); otherwise `repeat_secs`
 // repeats on an interval anchored to the due time, not to the late tick
 // that happened to claim it.
 typedef struct
@@ -1593,6 +1594,7 @@ typedef struct
   uint64_t    expires_secs;
   uint32_t    repeat_secs;
   uint8_t     repeat_days;
+  uint8_t     repeat_nth;
   uint8_t     repeat_month;
   uint8_t     repeat_mday;
   uint16_t    repeat_minute;

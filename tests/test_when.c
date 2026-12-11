@@ -20,9 +20,16 @@ render(const when_t *w, const char *rest, char *dst, size_t cap)
                                        "weekly", "date", "dates" };
 
   if(w->kind == WHEN_DATE || w->kind == WHEN_DATES)
-    snprintf(dst, cap, "%s %u-%u-%u days=%02x min=%u tz=%s%s rest='%s'",
-        kinds[w->kind], w->year, w->month, w->mday, w->days, w->minute, w->tz,
-        w->tz_named ? "!" : "", rest);
+  {
+    char nth[16] = "";
+
+    if(w->nth != 0)
+      snprintf(nth, sizeof(nth), " nth=%u", w->nth);
+
+    snprintf(dst, cap, "%s %u-%u-%u days=%02x%s min=%u tz=%s%s rest='%s'",
+        kinds[w->kind], w->year, w->month, w->mday, w->days, nth, w->minute,
+        w->tz, w->tz_named ? "!" : "", rest);
+  }
 
   else
     snprintf(dst, cap, "%s secs=%llu days=%02x lo=%u hi=%u min=%u tz=%s%s"
@@ -135,8 +142,33 @@ static const struct
   { "every year owes a month", "every year on the 1st at 9am x", LOCAL, "FAIL" },
   { "no such day",             "every february 30 at 9am x", LOCAL, "FAIL" },
   { "a whole month",           "every december at 7pm x", LOCAL, "UNSUPPORTED" },
-  { "a counted weekday",       "every first monday at 9am x", LOCAL,
+  { "a counted weekday of a month",
+    "every second thursday of december at 7pm the Game Awards", LOCAL,
+    "dates 0-12-0 days=10 nth=2 min=1140 tz=America/New_York"
+    " rest='the Game Awards'" },
+  { "every year said last",
+    "the 2nd thursday of december every year at 7pm x", LOCAL,
+    "dates 0-12-0 days=10 nth=2 min=1140 tz=America/New_York rest='x'" },
+  { "the month first",         "every december on the second thursday at 7pm x",
+    LOCAL, "dates 0-12-0 days=10 nth=2 min=1140 tz=America/New_York rest='x'" },
+  { "the last of every month", "every last friday of the month at 4pm x", LOCAL,
+    "dates 0-0-0 days=20 nth=5 min=960 tz=America/New_York rest='x'" },
+  { "every month on one",      "every month on the third tuesday at 9am x",
+    LOCAL, "dates 0-0-0 days=04 nth=3 min=540 tz=America/New_York rest='x'" },
+  { "every first is the month's", "every first monday at 9am x", LOCAL,
+    "dates 0-0-0 days=02 nth=1 min=540 tz=America/New_York rest='x'" },
+  { "a counted weekday once",  "at 7pm on the second thursday of dec 2027 x",
+    LOCAL, "date 2027-12-0 days=10 nth=2 min=1140 tz=America/New_York rest='x'" },
+  { "in that is the message",  "on the first monday at 9am in the office", LOCAL,
+    "date 0-0-0 days=02 nth=1 min=540 tz=America/New_York"
+    " rest='in the office'" },
+  { "of every month repeats",  "on the 1st of every month at 9am rent", LOCAL,
+    "dates 0-0-1 days=00 min=540 tz=America/New_York rest='rent'" },
+  { "every second is ambiguous", "every second thursday at 7pm x", LOCAL,
     "UNSUPPORTED" },
+  { "a fifth weekday",         "every 5th monday of the month at 9am x", LOCAL,
+    "UNSUPPORTED" },
+  { "every second week",       "every 2nd week at 9am x", LOCAL, "UNSUPPORTED" },
   { "months are not seconds",  "6 months renew", LOCAL, "UNSUPPORTED" },
   { "nor is a repeat of them", "every 6 months renew", LOCAL, "UNSUPPORTED" },
   { "no moment at all",        "water the plants", LOCAL, "FAIL" },
@@ -194,6 +226,12 @@ static const struct
                  "every December 1 at 7:00 PM" },
   { "monthly",   { .kind = WHEN_DATES, .mday = 22, .minute = 540,
                    .tz = LOCAL }, "every month on the 22nd at 9:00 AM" },
+  { "counted",   { .kind = WHEN_DATES, .month = 12, .nth = 2, .days = 0x10,
+                   .minute = 1140, .tz = LOCAL },
+                 "every second Thursday of December at 7:00 PM" },
+  { "the last",  { .kind = WHEN_DATES, .nth = WHEN_NTH_LAST, .days = 0x20,
+                   .minute = 960, .tz = LOCAL },
+                 "every last Friday of the month at 4:00 PM" },
   { "the teens", { .kind = WHEN_DATES, .mday = 12, .minute = 540,
                    .tz = LOCAL }, "every month on the 12th at 9:00 AM" },
   { "interval",  { .kind = WHEN_EVERY, .secs = 5400 }, "every 1h30m" },

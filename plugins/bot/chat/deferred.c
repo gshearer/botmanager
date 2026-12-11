@@ -92,13 +92,14 @@ enum
   DC_ID = 0, DC_DOSSIER, DC_SOURCE, DC_KIND, DC_SENDER, DC_NICKNAME,
   DC_USERNAME, DC_HOSTNAME, DC_VERIFIED_ID, DC_METADATA, DC_METHOD_NAME,
   DC_CHANNEL, DC_BODY, DC_CMD_NAME, DC_REPEAT, DC_REPEAT_DAYS,
-  DC_REPEAT_MONTH, DC_REPEAT_MDAY, DC_REPEAT_MINUTE, DC_TZ, DC_CREATED,
-  DC_EXPIRED, DC_ADDRESSEE,
+  DC_REPEAT_NTH, DC_REPEAT_MONTH, DC_REPEAT_MDAY, DC_REPEAT_MINUTE, DC_TZ,
+  DC_CREATED, DC_EXPIRED, DC_ADDRESSEE,
 };
 
 // The rule, as deferred_row_rule reads it off any projection.
 #define DEFERRED_RULE_COLS \
-    "repeat_secs, repeat_days, repeat_month, repeat_mday, repeat_minute, tz"
+    "repeat_secs, repeat_days, repeat_nth, repeat_month, repeat_mday," \
+    " repeat_minute, tz"
 
 #define DEFERRED_CLAIM_COLS \
     "id, dossier_id, source, kind, sender, nickname, username, hostname," \
@@ -172,6 +173,33 @@ enum
     " WHERE c.t > NOW()" \
     " $fn$"
 
+// The same for a counted weekday: `p_minute` past local midnight on the
+// `p_nth` `p_dow` (Postgres DOW) of `p_month`, 5 being the month's last.
+// Every month has one, so there is nothing to clamp.
+#define DEFERRED_NEXT_NTH_FN_DDL \
+    "CREATE OR REPLACE FUNCTION chat_deferred_next_nth(p_tz TEXT," \
+    " p_minute INTEGER, p_year INTEGER, p_month INTEGER, p_nth INTEGER," \
+    " p_dow INTEGER)" \
+    " RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $fn$" \
+    " SELECT MIN(c.t) FROM (" \
+    "  SELECT (CASE WHEN p_nth = " DEFERRED_STR(WHEN_NTH_LAST) \
+    "           THEN m.last - (EXTRACT(DOW FROM m.last)::int - p_dow + 7) % 7" \
+    "           ELSE m.first + (p_dow - EXTRACT(DOW FROM m.first)::int + 7) % 7" \
+    "                + (p_nth - 1) * 7 END" \
+    "          + make_interval(mins => p_minute)) AT TIME ZONE p_tz AS t" \
+    "    FROM (SELECT s::date AS first," \
+    "                 (s + INTERVAL '1 month')::date - 1 AS last" \
+    "            FROM (SELECT CASE WHEN p_year = 0" \
+    "                     THEN date_trunc('month', NOW() AT TIME ZONE p_tz)" \
+    "                     ELSE make_date(p_year, 1, 1)::timestamp END" \
+    "                     + o * INTERVAL '1 month' AS s" \
+    "                    FROM generate_series(0, 12) AS o) g" \
+    "         ) m" \
+    "   WHERE (p_month = 0 OR EXTRACT(MONTH FROM m.first)::int = p_month)" \
+    "     AND (p_year = 0 OR EXTRACT(YEAR FROM m.first)::int = p_year)) c" \
+    " WHERE c.t > NOW()" \
+    " $fn$"
+
 // ---------- schema ----------
 
 void
@@ -204,6 +232,8 @@ chatbot_deferred_ensure_schema(void)
       " repeat_secs  INTEGER      NOT NULL DEFAULT 0,"
       " repeat_days  SMALLINT     NOT NULL DEFAULT 0"
       "   CHECK (repeat_days BETWEEN 0 AND 127),"
+      " repeat_nth   SMALLINT     NOT NULL DEFAULT 0"
+      "   CHECK (repeat_nth BETWEEN 0 AND 5),"
       " repeat_month SMALLINT     NOT NULL DEFAULT 0"
       "   CHECK (repeat_month BETWEEN 0 AND 12),"
       " repeat_mday  SMALLINT     NOT NULL DEFAULT 0"
@@ -252,6 +282,8 @@ chatbot_deferred_ensure_schema(void)
   // The date rule, on the same terms.
   (void)db_query(
       "ALTER TABLE chat_deferred"
+      " ADD COLUMN IF NOT EXISTS repeat_nth SMALLINT NOT NULL DEFAULT 0"
+      "   CHECK (repeat_nth BETWEEN 0 AND 5),"
       " ADD COLUMN IF NOT EXISTS repeat_month SMALLINT NOT NULL DEFAULT 0"
       "   CHECK (repeat_month BETWEEN 0 AND 12),"
       " ADD COLUMN IF NOT EXISTS repeat_mday SMALLINT NOT NULL DEFAULT 0"
@@ -269,9 +301,10 @@ chatbot_deferred_ensure_schema(void)
         "chat_deferred_next install failed — clock-time reminders will"
         " refuse: %s", res->error[0] != '\0' ? res->error : "(no driver error)");
 
-  if(db_query(DEFERRED_NEXT_DATE_FN_DDL, res) != SUCCESS || !res->ok)
+  if(db_query(DEFERRED_NEXT_DATE_FN_DDL, res) != SUCCESS || !res->ok
+      || db_query(DEFERRED_NEXT_NTH_FN_DDL, res) != SUCCESS || !res->ok)
     clam(CLAM_WARN, DEFERRED_CTX,
-        "chat_deferred_next_date install failed — dated reminders will"
+        "chat_deferred_next_date/_nth install failed — dated reminders will"
         " refuse: %s", res->error[0] != '\0' ? res->error : "(no driver error)");
 
   // The claim's predicate leads with (ns_id, bot_name), so the index
@@ -486,17 +519,18 @@ chatbot_deferred_insert(const char *bot_name, uint32_t ns_id, int64_t dossier,
         "INSERT INTO chat_deferred"
         " (ns_id, bot_name, dossier_id, source, kind, sender, nickname,"
         "  username, hostname, verified_id, metadata, method_name, channel,"
-        "  body, cmd_name, repeat_secs, repeat_days, repeat_month,"
-        "  repeat_mday, repeat_minute, tz,"
+        "  body, cmd_name, repeat_secs, repeat_days, repeat_nth,"
+        "  repeat_month, repeat_mday, repeat_minute, tz,"
         "  addressee, deliver_on_presence, due_at, expires_at)"
         " VALUES (%" PRIu32 ", '%s', %s, '%s', %d, '%s', '%s', '%s', '%s',"
-        " '%s', '%s', '%s', '%s', '%s', '%s', %" PRIu32 ", %u, %u, %u, %u,"
+        " '%s', '%s', '%s', '%s', '%s', '%s', %" PRIu32 ", %u, %u, %u, %u, %u,"
         " '%s',"
         " '%s', %s, %s, %s)",
         ns_id, e[E_BOT], dossier_cell, source, (int)kind, e[E_SENDER],
         e[E_NICK], e[E_USER], e[E_HOST], e[E_VID], e[E_META], e[E_METH],
         e[E_CHAN], e[E_BODY], e[E_CMD], when->repeat_secs,
-        (unsigned)when->repeat_days, (unsigned)when->repeat_month,
+        (unsigned)when->repeat_days, (unsigned)when->repeat_nth,
+        (unsigned)when->repeat_month,
         (unsigned)when->repeat_mday, (unsigned)when->repeat_minute, e[E_TZ],
         e[E_TO], when->on_presence ? "TRUE" : "FALSE", due_cell,
         expires_cell);
@@ -580,9 +614,10 @@ deferred_row_rule(const db_result_t *res, uint32_t i, uint32_t col,
   {
     .secs   = db_result_get_i64(res, i, col, 0),
     .days   = db_result_get_i64(res, i, col + 1, 0),
-    .month  = db_result_get_i64(res, i, col + 2, 0),
-    .mday   = db_result_get_i64(res, i, col + 3, 0),
-    .minute = db_result_get_i64(res, i, col + 4, 0),
+    .nth    = db_result_get_i64(res, i, col + 2, 0),
+    .month  = db_result_get_i64(res, i, col + 3, 0),
+    .mday   = db_result_get_i64(res, i, col + 4, 0),
+    .minute = db_result_get_i64(res, i, col + 5, 0),
     .tz     = tz,
   };
 
@@ -592,7 +627,7 @@ deferred_row_rule(const db_result_t *res, uint32_t i, uint32_t col,
       && stored.secs < DEFERRED_REPEAT_MIN)
     return(false);
 
-  db_result_copy(tz, sizeof(tz), res, i, col + 5);
+  db_result_copy(tz, sizeof(tz), res, i, col + 6);
 
   if(when_local_zone(local_tz, sizeof(local_tz)) != SUCCESS)
     local_tz[0] = '\0';
@@ -1047,7 +1082,7 @@ chatbot_deferred_run_due(const char *bot_name, uint32_t ns_id,
   // occurrence late or not at all but never schedules it twice — the
   // claim IS the write barrier. The next moment is computed from the
   // rule, never from NOW() + interval: a weekly rule asks
-  // chat_deferred_next, a date rule chat_deferred_next_date, and an interval steps from the due time by
+  // chat_deferred_next, a date rule one of its siblings, and an interval steps from the due time by
   // whole periods, so a late tick neither drifts the series nor
   // delivers every period it slept through. An expired repeat is
   // claimed like a one-shot, which ends it.
@@ -1060,6 +1095,9 @@ chatbot_deferred_run_due(const char *bot_name, uint32_t ns_id,
       " due_at = CASE"
       "   WHEN NOT " DEFERRED_REPEATING_SQL
       "     OR (expires_at IS NOT NULL AND expires_at < NOW()) THEN due_at"
+      "   WHEN repeat_nth <> 0"
+      "     THEN chat_deferred_next_nth(tz, repeat_minute, 0, repeat_month,"
+      "       repeat_nth, log(2, repeat_days::numeric)::int)"
       "   WHEN repeat_days <> 0"
       "     THEN chat_deferred_next(tz, repeat_minute, repeat_days, 0, 7)"
       "   WHEN repeat_mday <> 0"
@@ -1265,14 +1303,28 @@ deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, int64_t *epoch)
   db_result_t *res;
   const char  *cell;
   bool         dated     = (w->kind == WHEN_DATE || w->kind == WHEN_DATES);
-  char         cells[4][8];
-  const char  *params[5] = { w->tz, cells[0], cells[1], cells[2], cells[3] };
+  char         cells[5][8];
+  const char  *params[6] = { w->tz, cells[0], cells[1], cells[2], cells[3],
+                             cells[4] };
+  uint32_t     n_params  = 5;
   char         sql[192];
   bool         ok        = FAIL;
 
   snprintf(cells[0], sizeof(cells[0]), "%u", (unsigned)w->minute);
 
-  if(dated)
+  if(dated && w->nth != 0)
+  {
+    n_params = 6;
+    snprintf(cells[1], sizeof(cells[1]), "%u", (unsigned)w->year);
+    snprintf(cells[2], sizeof(cells[2]), "%u", (unsigned)w->month);
+    snprintf(cells[3], sizeof(cells[3]), "%u", (unsigned)w->nth);
+    snprintf(cells[4], sizeof(cells[4]), "%d", ffs(w->days) - 1);
+    strlcpy(sql, "SELECT EXTRACT(EPOCH FROM chat_deferred_next_nth($1,"
+        " $2::int, $3::int, $4::int, $5::int, $6::int))::BIGINT",
+        sizeof(sql));
+  }
+
+  else if(dated)
   {
     snprintf(cells[1], sizeof(cells[1]), "%u", (unsigned)w->year);
     snprintf(cells[2], sizeof(cells[2]), "%u", (unsigned)w->month);
@@ -1298,7 +1350,7 @@ deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, int64_t *epoch)
 
   res = db_result_alloc();
 
-  if(db_query_params(sql, params, 5, res) != SUCCESS || !res->ok)
+  if(db_query_params(sql, params, n_params, res) != SUCCESS || !res->ok)
   {
     char msg[128];
 
@@ -1402,6 +1454,7 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
     case WHEN_WEEKLY:
     case WHEN_DATES:
       m->repeat_days   = w->days;
+      m->repeat_nth    = w->nth;
       m->repeat_month  = w->month;
       m->repeat_mday   = w->mday;
       m->repeat_minute = w->minute;
@@ -1521,7 +1574,7 @@ deferred_fmt_moment(const deferred_ask_t *a, char *dst, size_t cap)
 {
   char      span[UTIL_DURATION_SZ];
   char      rule[160];
-  char      at[64] = "";
+  char      at[96] = "";
   time_t    t      = (time_t)a->moment.due_epoch;
   time_t    now    = time(NULL);
   struct tm tm;
@@ -1909,7 +1962,7 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
     db_result_copy(src,   sizeof(src),   res, i, 1);
     db_result_copy(body,  sizeof(body),  res, i, 3);
     db_result_copy(venue, sizeof(venue), res, i, 5);
-    db_result_copy(to,    sizeof(to),    res, i, 14);
+    db_result_copy(to,    sizeof(to),    res, i, 15);
 
     if(with_who)
     {
@@ -1933,7 +1986,7 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
   }
 }
 
-// Columns 0..14 are what deferred_render reads, the rule from 8; every
+// Columns 0..15 are what deferred_render reads, the rule from 8; every
 // listing query below produces exactly this shape.
 #define DEFERRED_LIST_COLS \
     "id, source, kind, body," \
@@ -2256,7 +2309,8 @@ static const cmd_nl_t remind_nl = {
                    " (on december 1 at 7pm), a repeat"
                    " (every 2h, every weekday at 8am, every mon,thu at"
                    " 7pm, every month on the 1st at 9am, every december 1"
-                   " at 7pm), or 'back' (when they are next seen speaking)."
+                   " at 7pm, every second thursday of december at 7pm, every"
+                   " last friday of the month at 4pm), or 'back' (when they are next seen speaking)."
                    " A day or a date always needs its time."
                    " Add a zone only if they named one (3pm EST)",
   .slots         = remind_slots,
@@ -2283,7 +2337,8 @@ static const cmd_decl_t remind_decl = {
       "  a repeat      every 2h, every day at 8am, every weekday at\n"
       "                8:30, every mon,thu at 7pm, daily at noon,\n"
       "                every month on the 1st at 9am, every december 1\n"
-      "                at 7pm\n"
+      "                at 7pm, every second thursday of december at 7pm,\n"
+      "                every last friday of the month at 4pm\n"
       "  back          when you are next around (below)\n"
       "A clock time is the bot's own local time unless you name a zone\n"
       "right after it - 3pm EST, 9am PT, 15:00 UTC, 8am America/Chicago\n"
