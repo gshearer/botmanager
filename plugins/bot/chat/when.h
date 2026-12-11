@@ -8,14 +8,16 @@
 
 // The moment a person asks for, read off the head of what they typed:
 // "15m", "at 3pm", "tomorrow at 9am", "every monday at 3:00 PM EST",
-// "every 2h", "back". It is the grammar /remind and /in share, and the
-// only place in the plugin that turns words into a moment.
+// "on december 1 at 7pm", "every month on the 1st at 9am", "every 2h",
+// "back". It is the grammar /remind and /in share, and the only place
+// in the plugin that turns words into a moment.
 //
 // Parsing is pure: nothing here reads a clock or a database. A clock
 // form comes back as a RULE — which days, what minute, in which zone —
-// and the instant it names is resolved by Postgres (chat_deferred_next,
-// deferred.c), because the zone database lives there and POSIX has no
-// thread-safe way to ask for a zone other than the process's own.
+// and the instant it names is resolved by Postgres (chat_deferred_next
+// and chat_deferred_next_date, deferred.c), because the zone database
+// lives there and POSIX has no thread-safe way to ask for a zone other
+// than the process's own.
 //
 // A leaf on purpose, like cooldown.h: libc only, so tests/test_when.c
 // compiles this one file and nothing else.
@@ -35,19 +37,37 @@ typedef enum
                     // `days` day between `lo` and `hi` days from today
   WHEN_EVERY,       // repeating, every `secs`
   WHEN_WEEKLY,      // repeating, at `minute` in `tz` on every `days` day
+  WHEN_DATE,        // once, at `minute` in `tz` on the next day that is
+                    // `mday` of `month`, in `year` when one was named
+  WHEN_DATES,       // repeating, at `minute` in `tz` on `mday` of every
+                    // `month`, or of every month there is when that is 0
 } when_kind_t;
+
+// What when_parse() made of the phrase. UNSUPPORTED carries an
+// obligation a test against WHEN_OK cannot discharge: its sentence is
+// plain enough for a persona to say, where MALFORMED's teaches grammar.
+typedef enum
+{
+  WHEN_OK = 0,
+  WHEN_MALFORMED,     // no moment there, or half of one
+  WHEN_UNSUPPORTED,   // a moment, of a sort this grammar cannot keep
+} when_status_t;
 
 // Only when_parse() and when_repeat_restore() write one of these —
 // the two places a moment comes in from outside, a person and a stored
 // row. Past them: `tz` is a zone name made of [A-Za-z0-9/_+-] and
 // nothing else, so it is safe to quote into SQL; `minute` is below
 // 1440; a clock or weekly `days` is a non-empty mask of bits 0..6, bit
-// n being Postgres DOW n (0 = Sunday).
+// n being Postgres DOW n (0 = Sunday); a date's `mday` is 1..31 and, when
+// `month` (1..12) is named, a day that month has in some year.
 typedef struct
 {
   when_kind_t kind;
   uint64_t    secs;
   uint8_t     days;
+  uint8_t     month;        // 0 = whichever comes next, or every one
+  uint8_t     mday;         // 0 unless the kind is a date
+  uint16_t    year;         // 0 = none named
   uint8_t     lo;
   uint8_t     hi;
   uint16_t    minute;
@@ -61,14 +81,25 @@ typedef struct
 // guessing one. On success `*rest` points past the phrase and any
 // blanks after it (possibly at the NUL). On failure `*why` is a
 // sentence fit to show the person, and `*out` is unspecified.
-bool when_parse(const char *text, const char *local_tz, when_t *out,
+when_status_t when_parse(const char *text, const char *local_tz, when_t *out,
     const char **rest, const char **why);
 
+// A stored repeat's columns, as they were read and not yet believed.
+typedef struct
+{
+  int64_t     secs;
+  int64_t     days;
+  int64_t     month;
+  int64_t     mday;
+  int64_t     minute;
+  const char *tz;
+} when_stored_t;
+
 // A stored repeat back into a when_t, for describing it: a weekly rule
-// when `days` is set, else an interval. FAIL when the columns do not
-// make one — a hand-edited row, or one that never repeated.
-bool when_repeat_restore(uint64_t secs, int64_t days, int64_t minute,
-    const char *tz, when_t *out);
+// when `days` is set, a date rule when `mday` is, else an interval. FAIL
+// when the columns do not make one — a hand-edited row, or one that
+// never repeated.
+bool when_repeat_restore(const when_stored_t *stored, when_t *out);
 
 // One duration token — "90s", "15m", "1h30m", "2d", "1w", or a bare
 // number of seconds. 0 when it is not one: an unknown unit ("1mo") is
@@ -81,6 +112,7 @@ bool when_local_zone(char *dst, size_t cap);
 
 // A repeating moment in words, for a cue or a listing: "every Monday
 // at 3:00 PM", "every weekday at 8:30 AM (America/Chicago)", "every
+// December 1 at 7:00 PM", "every month on the 1st at 9:00 AM", "every
 // 2h". The zone is shown only when it differs from `local_tz`. Writes
 // an empty string for a moment that does not repeat.
 void when_describe_repeat(const when_t *w, const char *local_tz, char *dst,
@@ -125,6 +157,7 @@ typedef struct
   const char *local_tz;
   when_t     *out;
   const char *why;
+  bool        unsupported;      // `why` is a limit, not a mistake
 } when_cur_t;
 
 // A component the phrase may or may not carry. ERROR means it began
@@ -154,6 +187,17 @@ static const struct
 static const char *const when_day_names[7] = {
   "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
   "Saturday",
+};
+
+static const char *const when_month_names[12] = {
+  "January", "February", "March", "April", "May", "June", "July",
+  "August", "September", "October", "November", "December",
+};
+
+// The longest each month ever gets: February 29 is a date somebody may
+// name, and which years have one is Postgres's to know.
+static const uint8_t when_month_days[12] = {
+  31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
 };
 
 static const struct
@@ -203,6 +247,8 @@ static bool        when_all_digits(const char *s);
 static bool        when_zone_valid(const char *s);
 static int         when_weekday(const char *norm);
 static uint8_t     when_weekday_list(const char *norm);
+static uint8_t     when_month(const char *norm);
+static uint8_t     when_mday(const char *norm, bool *ordinal);
 static uint32_t    when_unit(const char *s);
 static int         when_ampm(const char *s);
 static bool        when_try_duration(when_cur_t *c);
@@ -210,12 +256,18 @@ static when_part_t when_try_time(when_cur_t *c, bool after_at);
 static when_part_t when_try_at_time(when_cur_t *c);
 static bool        when_try_zone(when_cur_t *c);
 static uint8_t     when_try_days(when_cur_t *c);
+static bool        when_try_iso_date(when_cur_t *c, const when_word_t *w);
+static when_part_t when_lone_day_tail(when_cur_t *c, const char **end);
+static when_part_t when_try_date(when_cur_t *c, bool lone);
 static bool        when_try_dayword(when_cur_t *c);
-static bool        when_parse_every(when_cur_t *c, bool daily);
+static when_part_t when_try_day(when_cur_t *c, bool lone);
+static bool        when_parse_every(when_cur_t *c, const when_word_t *head);
 static bool        when_parse_clock(when_cur_t *c);
 static bool        when_finish_zone(when_cur_t *c);
 static const char *when_zoneinfo_tail(const char *path);
 static void        when_describe_days(uint8_t days, char *dst, size_t cap);
+static void        when_describe_date(uint8_t month, uint8_t mday, char *dst,
+                       size_t cap);
 static void        when_fmt_secs(uint64_t secs, char *dst, size_t cap);
 
 #endif // WHEN_INTERNAL

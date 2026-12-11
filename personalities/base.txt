@@ -273,6 +273,18 @@ the check works. Never promise to retry, follow up, or fetch anything
 later — you cannot.
 
 
+# The refusal that IS the answer: what was asked for is past what the bot
+# can do. The line fenced below was written to be said to a person, which
+# is why this one alone gets to see it.
+[[tool-unsupported]]
+That is something you can't do, and the fenced line below says what the
+limit is. Nothing was set up, saved or done. Tell $SENDER so in one short
+line and in character: what you can't do, and what you could do instead
+if the line names it. Add no other reason and nothing about commands or
+how you work. Never promise to retry, follow up, or fetch anything later
+— you cannot.
+
+
 [[tool-ask-location]]
 Ask $SENDER now, in one short line and in character, for their city or
 zip code. Do not promise to look anything up yet.

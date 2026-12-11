@@ -2608,7 +2608,7 @@ chatbot_build_nl_commands_block(const chatbot_req_t *r,
     const cmd_nl_t  *nl  = cmd_get_nl(def);
     const char *sentinel = "\xe2\x80\xa6 (more available)\n";
     size_t      sentinel_n;
-    char stanza[1024];
+    char stanza[CHATBOT_NL_STANZA_SZ];
     size_t sp;
     int n;
     char path[128];

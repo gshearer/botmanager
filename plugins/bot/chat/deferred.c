@@ -29,8 +29,9 @@
 // arrived. CARE-5/6 are the first writers of presence rows.
 //
 // What a person may ask for is when.h's grammar — a delay, a clock
-// time, a repeat, or "back". A clock time is a rule until Postgres
-// turns it into an instant (chat_deferred_next below), because the
+// time, a date, a repeat, or "back". A clock time is a rule until
+// Postgres turns it into an instant (chat_deferred_next and its date
+// sibling, below), because the
 // zone database is there and a thread-safe per-zone conversion is not
 // in POSIX. A repeating row stays one row: the claim moves its due_at
 // on instead of writing a successor.
@@ -52,8 +53,9 @@
 
 #define DEFERRED_CTX "deferred"
 
-// Horizon. Beyond this the ack would be a promise nobody remembers
-// making. (Was SOUL_REMIND_MAX_SECS; it governs both verbs now.)
+// Horizon for a moment given as a LENGTH, where a slip of one unit is
+// invisible. A date is as far off as the person says: they named the
+// day, and the ack reads it back.
 #define DEFERRED_MAX_SECS       (30ULL * 86400ULL)
 
 // One claim batch per tick per bot; a backlog drains at this rate.
@@ -90,13 +92,18 @@ enum
   DC_ID = 0, DC_DOSSIER, DC_SOURCE, DC_KIND, DC_SENDER, DC_NICKNAME,
   DC_USERNAME, DC_HOSTNAME, DC_VERIFIED_ID, DC_METADATA, DC_METHOD_NAME,
   DC_CHANNEL, DC_BODY, DC_CMD_NAME, DC_REPEAT, DC_REPEAT_DAYS,
-  DC_REPEAT_MINUTE, DC_TZ, DC_CREATED, DC_EXPIRED, DC_ADDRESSEE,
+  DC_REPEAT_MONTH, DC_REPEAT_MDAY, DC_REPEAT_MINUTE, DC_TZ, DC_CREATED,
+  DC_EXPIRED, DC_ADDRESSEE,
 };
+
+// The rule, as deferred_row_rule reads it off any projection.
+#define DEFERRED_RULE_COLS \
+    "repeat_secs, repeat_days, repeat_month, repeat_mday, repeat_minute, tz"
 
 #define DEFERRED_CLAIM_COLS \
     "id, dossier_id, source, kind, sender, nickname, username, hostname," \
     " verified_id, metadata, method_name, channel, body, cmd_name," \
-    " repeat_secs, repeat_days, repeat_minute, tz," \
+    " " DEFERRED_RULE_COLS "," \
     " EXTRACT(EPOCH FROM created_at)::BIGINT AS created_epoch," \
     " (expires_at IS NOT NULL AND expires_at < NOW()) AS expired," \
     " addressee"
@@ -106,7 +113,8 @@ enum
 #define DEFERRED_STR_(x)        #x
 #define DEFERRED_STR(x)         DEFERRED_STR_(x)
 #define DEFERRED_REPEATING_SQL \
-    "(repeat_days <> 0 OR repeat_secs >= " DEFERRED_STR(DEFERRED_REPEAT_MIN) ")"
+    "(repeat_days <> 0 OR repeat_mday <> 0 OR repeat_secs >= " \
+    DEFERRED_STR(DEFERRED_REPEAT_MIN) ")"
 
 // The next instant a weekly rule names: the first `p_minute` past local
 // midnight in `p_tz`, on a `p_days` weekday (bit n = DOW n), between
@@ -130,6 +138,38 @@ enum
     "         (NOW() AT TIME ZONE p_tz)::date + o AS d" \
     "    FROM generate_series(p_lo, p_hi) AS o) c" \
     " WHERE c.t > NOW() AND (p_days >> EXTRACT(DOW FROM c.d)::int) & 1 = 1" \
+    " $fn$"
+
+// The next instant a date rule names: `p_minute` past local midnight in
+// `p_tz` on day `p_mday` of `p_month` (0 = of whichever month), strictly
+// after now; in `p_year` alone when that is not 0. NULL when no such day
+// is still to come.
+//
+// `p_clamp` is what a repeat asks for and a one-shot must not: the 31st
+// of a 30-day month becomes its last day, so "every month on the 31st"
+// is heard twelve times a year and February 29 every year, while "on
+// the 31st" waits for a month that has one. Ninety-seven months reach
+// across the longest gap between two leap days.
+#define DEFERRED_NEXT_DATE_FN_DDL \
+    "CREATE OR REPLACE FUNCTION chat_deferred_next_date(p_tz TEXT," \
+    " p_minute INTEGER, p_year INTEGER, p_month INTEGER, p_mday INTEGER," \
+    " p_clamp BOOLEAN)" \
+    " RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $fn$" \
+    " SELECT MIN(c.t) FROM (" \
+    "  SELECT (m.first + LEAST(p_mday, m.len) - 1" \
+    "          + make_interval(mins => p_minute)) AT TIME ZONE p_tz AS t" \
+    "    FROM (SELECT s::date AS first," \
+    "                 (s + INTERVAL '1 month')::date - s::date AS len" \
+    "            FROM (SELECT CASE WHEN p_year = 0" \
+    "                     THEN date_trunc('month', NOW() AT TIME ZONE p_tz)" \
+    "                     ELSE make_date(p_year, 1, 1)::timestamp END" \
+    "                     + o * INTERVAL '1 month' AS s" \
+    "                    FROM generate_series(0," \
+    "                     CASE WHEN p_year = 0 THEN 96 ELSE 11 END) AS o) g" \
+    "         ) m" \
+    "   WHERE (p_month = 0 OR EXTRACT(MONTH FROM m.first)::int = p_month)" \
+    "     AND (p_clamp OR p_mday <= m.len)) c" \
+    " WHERE c.t > NOW()" \
     " $fn$"
 
 // ---------- schema ----------
@@ -164,6 +204,10 @@ chatbot_deferred_ensure_schema(void)
       " repeat_secs  INTEGER      NOT NULL DEFAULT 0,"
       " repeat_days  SMALLINT     NOT NULL DEFAULT 0"
       "   CHECK (repeat_days BETWEEN 0 AND 127),"
+      " repeat_month SMALLINT     NOT NULL DEFAULT 0"
+      "   CHECK (repeat_month BETWEEN 0 AND 12),"
+      " repeat_mday  SMALLINT     NOT NULL DEFAULT 0"
+      "   CHECK (repeat_mday BETWEEN 0 AND 31),"
       " repeat_minute SMALLINT    NOT NULL DEFAULT 0"
       "   CHECK (repeat_minute BETWEEN 0 AND 1439),"
       " tz           VARCHAR(64)  NOT NULL DEFAULT '',"
@@ -205,6 +249,14 @@ chatbot_deferred_ensure_schema(void)
       "   CHECK (repeat_minute BETWEEN 0 AND 1439),"
       " ADD COLUMN IF NOT EXISTS tz VARCHAR(64) NOT NULL DEFAULT ''", res);
 
+  // The date rule, on the same terms.
+  (void)db_query(
+      "ALTER TABLE chat_deferred"
+      " ADD COLUMN IF NOT EXISTS repeat_month SMALLINT NOT NULL DEFAULT 0"
+      "   CHECK (repeat_month BETWEEN 0 AND 12),"
+      " ADD COLUMN IF NOT EXISTS repeat_mday SMALLINT NOT NULL DEFAULT 0"
+      "   CHECK (repeat_mday BETWEEN 0 AND 31)", res);
+
   // Who a reminder is spoken to when it is not the asker. Additive for
   // the same reason: every old row was the asker's own.
   (void)db_query(
@@ -215,6 +267,11 @@ chatbot_deferred_ensure_schema(void)
   if(db_query(DEFERRED_NEXT_FN_DDL, res) != SUCCESS || !res->ok)
     clam(CLAM_WARN, DEFERRED_CTX,
         "chat_deferred_next install failed — clock-time reminders will"
+        " refuse: %s", res->error[0] != '\0' ? res->error : "(no driver error)");
+
+  if(db_query(DEFERRED_NEXT_DATE_FN_DDL, res) != SUCCESS || !res->ok)
+    clam(CLAM_WARN, DEFERRED_CTX,
+        "chat_deferred_next_date install failed — dated reminders will"
         " refuse: %s", res->error[0] != '\0' ? res->error : "(no driver error)");
 
   // The claim's predicate leads with (ns_id, bot_name), so the index
@@ -429,15 +486,18 @@ chatbot_deferred_insert(const char *bot_name, uint32_t ns_id, int64_t dossier,
         "INSERT INTO chat_deferred"
         " (ns_id, bot_name, dossier_id, source, kind, sender, nickname,"
         "  username, hostname, verified_id, metadata, method_name, channel,"
-        "  body, cmd_name, repeat_secs, repeat_days, repeat_minute, tz,"
+        "  body, cmd_name, repeat_secs, repeat_days, repeat_month,"
+        "  repeat_mday, repeat_minute, tz,"
         "  addressee, deliver_on_presence, due_at, expires_at)"
         " VALUES (%" PRIu32 ", '%s', %s, '%s', %d, '%s', '%s', '%s', '%s',"
-        " '%s', '%s', '%s', '%s', '%s', '%s', %" PRIu32 ", %u, %u, '%s',"
+        " '%s', '%s', '%s', '%s', '%s', '%s', %" PRIu32 ", %u, %u, %u, %u,"
+        " '%s',"
         " '%s', %s, %s, %s)",
         ns_id, e[E_BOT], dossier_cell, source, (int)kind, e[E_SENDER],
         e[E_NICK], e[E_USER], e[E_HOST], e[E_VID], e[E_META], e[E_METH],
         e[E_CHAN], e[E_BODY], e[E_CMD], when->repeat_secs,
-        (unsigned)when->repeat_days, (unsigned)when->repeat_minute, e[E_TZ],
+        (unsigned)when->repeat_days, (unsigned)when->repeat_month,
+        (unsigned)when->repeat_mday, (unsigned)when->repeat_minute, e[E_TZ],
         e[E_TO], when->on_presence ? "TRUE" : "FALSE", due_cell,
         expires_cell);
 
@@ -507,32 +567,37 @@ deferred_unclaim(int64_t id, bool repeating)
   return(true);
 }
 
-// A row's repeat in words ("every Monday at 3:00 PM"), read from the
-// four rule columns starting at `col` — repeat_secs, repeat_days,
-// repeat_minute, tz, in that order in every projection that carries
-// them. Returns whether the row repeats; `rule` is empty when not.
+// A row's repeat in words ("every Monday at 3:00 PM"), read from
+// DEFERRED_RULE_COLS starting at `col`. Returns whether the row repeats; `rule` is empty when not.
 static bool
 deferred_row_rule(const db_result_t *res, uint32_t i, uint32_t col,
     char *rule, size_t cap)
 {
-  int64_t secs = db_result_get_i64(res, i, col, 0);
-  int64_t days = db_result_get_i64(res, i, col + 1, 0);
-  char    tz[WHEN_TZ_SZ];
-  char    local_tz[WHEN_TZ_SZ];
-  when_t  w;
+  char          tz[WHEN_TZ_SZ];
+  char          local_tz[WHEN_TZ_SZ];
+  when_t        w;
+  when_stored_t stored =
+  {
+    .secs   = db_result_get_i64(res, i, col, 0),
+    .days   = db_result_get_i64(res, i, col + 1, 0),
+    .month  = db_result_get_i64(res, i, col + 2, 0),
+    .mday   = db_result_get_i64(res, i, col + 3, 0),
+    .minute = db_result_get_i64(res, i, col + 4, 0),
+    .tz     = tz,
+  };
 
   rule[0] = '\0';
 
-  if(days == 0 && secs < DEFERRED_REPEAT_MIN)
+  if(stored.days == 0 && stored.mday == 0
+      && stored.secs < DEFERRED_REPEAT_MIN)
     return(false);
 
-  db_result_copy(tz, sizeof(tz), res, i, col + 3);
+  db_result_copy(tz, sizeof(tz), res, i, col + 5);
 
   if(when_local_zone(local_tz, sizeof(local_tz)) != SUCCESS)
     local_tz[0] = '\0';
 
-  if(when_repeat_restore(secs > 0 ? (uint64_t)secs : 0, days,
-      db_result_get_i64(res, i, col + 2, 0), tz, &w) == SUCCESS)
+  if(when_repeat_restore(&stored, &w) == SUCCESS)
     when_describe_repeat(&w, local_tz, rule, cap);
 
   // A repeat whose columns will not describe still repeats — the claim
@@ -982,7 +1047,7 @@ chatbot_deferred_run_due(const char *bot_name, uint32_t ns_id,
   // occurrence late or not at all but never schedules it twice — the
   // claim IS the write barrier. The next moment is computed from the
   // rule, never from NOW() + interval: a weekly rule asks
-  // chat_deferred_next, and an interval steps from the due time by
+  // chat_deferred_next, a date rule chat_deferred_next_date, and an interval steps from the due time by
   // whole periods, so a late tick neither drifts the series nor
   // delivers every period it slept through. An expired repeat is
   // claimed like a one-shot, which ends it.
@@ -997,6 +1062,9 @@ chatbot_deferred_run_due(const char *bot_name, uint32_t ns_id,
       "     OR (expires_at IS NOT NULL AND expires_at < NOW()) THEN due_at"
       "   WHEN repeat_days <> 0"
       "     THEN chat_deferred_next(tz, repeat_minute, repeat_days, 0, 7)"
+      "   WHEN repeat_mday <> 0"
+      "     THEN chat_deferred_next_date(tz, repeat_minute, 0,"
+      "       repeat_month, repeat_mday, TRUE)"
       "   ELSE due_at + (FLOOR(EXTRACT(EPOCH FROM NOW() - due_at)"
       "     / repeat_secs) + 1) * repeat_secs * INTERVAL '1 second' END"
       " WHERE id IN ("
@@ -1187,35 +1255,50 @@ typedef struct
   deferred_moment_t  moment;
 } deferred_ask_t;
 
-// The first instant a clock rule names, asked of the same function the
-// claim will ask for every instant after it — so the acknowledgement
-// and the delivery can never disagree. `lo`..`hi` is the window of days
-// from today it may land in: the one-shot's own, or the whole week a
-// repeat's first occurrence can be anywhere in. FAIL has already
+// The first instant a clock or date rule names, asked of the same
+// function the claim will ask for every instant after it — so the
+// acknowledgement and the delivery can never disagree. FAIL has already
 // replied.
 static bool
-deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, uint8_t lo_day,
-    uint8_t hi_day, int64_t *epoch)
+deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, int64_t *epoch)
 {
   db_result_t *res;
   const char  *cell;
-  char         minute[8];
-  char         days[8];
-  char         lo[8];
-  char         hi[8];
-  const char  *params[5] = { w->tz, minute, days, lo, hi };
+  bool         dated     = (w->kind == WHEN_DATE || w->kind == WHEN_DATES);
+  char         cells[4][8];
+  const char  *params[5] = { w->tz, cells[0], cells[1], cells[2], cells[3] };
+  char         sql[192];
   bool         ok        = FAIL;
 
-  snprintf(minute, sizeof(minute), "%u", (unsigned)w->minute);
-  snprintf(days,   sizeof(days),   "%u", (unsigned)w->days);
-  snprintf(lo,     sizeof(lo),     "%u", (unsigned)lo_day);
-  snprintf(hi,     sizeof(hi),     "%u", (unsigned)hi_day);
+  snprintf(cells[0], sizeof(cells[0]), "%u", (unsigned)w->minute);
+
+  if(dated)
+  {
+    snprintf(cells[1], sizeof(cells[1]), "%u", (unsigned)w->year);
+    snprintf(cells[2], sizeof(cells[2]), "%u", (unsigned)w->month);
+    snprintf(cells[3], sizeof(cells[3]), "%u", (unsigned)w->mday);
+    snprintf(sql, sizeof(sql),
+        "SELECT EXTRACT(EPOCH FROM chat_deferred_next_date($1, $2::int,"
+        " $3::int, $4::int, $5::int, %s))::BIGINT",
+        w->kind == WHEN_DATES ? "TRUE" : "FALSE");
+  }
+
+  // A one-shot brings its own window of days from today; a repeat's
+  // first occurrence can be anywhere in the week.
+  else
+  {
+    bool weekly = (w->kind == WHEN_WEEKLY);
+
+    snprintf(cells[1], sizeof(cells[1]), "%u", (unsigned)w->days);
+    snprintf(cells[2], sizeof(cells[2]), "%u", weekly ? 0U : (unsigned)w->lo);
+    snprintf(cells[3], sizeof(cells[3]), "%u", weekly ? 7U : (unsigned)w->hi);
+    strlcpy(sql, "SELECT EXTRACT(EPOCH FROM chat_deferred_next($1, $2::int,"
+        " $3::int, $4::int, $5::int))::BIGINT", sizeof(sql));
+  }
 
   res = db_result_alloc();
 
-  if(db_query_params("SELECT EXTRACT(EPOCH FROM chat_deferred_next($1,"
-      " $2::int, $3::int, $4::int, $5::int))::BIGINT", params, 5, res)
-      != SUCCESS || !res->ok)
+  if(db_query_params(sql, params, 5, res) != SUCCESS || !res->ok)
   {
     char msg[128];
 
@@ -1237,12 +1320,14 @@ deferred_resolve_clock(const cmd_ctx_t *ctx, const when_t *w, uint8_t lo_day,
   }
 
   // NULL is the function's "no such moment in the window", and only a
-  // one-shot "today at ..." has a window that can close.
+  // one-shot "today at ..." or a date with its year has a window that
+  // can close.
   else if(res->rows == 0 || (cell = db_result_get(res, 0, 0)) == NULL
       || cell[0] == '\0')
   {
     cmd_result_set(ctx, CMD_RESULT_REFUSED);
-    cmd_reply(ctx, "that time has already passed today");
+    cmd_reply(ctx, dated ? "there's no such date still to come"
+        : "that time has already passed today");
   }
 
   else
@@ -1268,8 +1353,9 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
     case WHEN_DELAY:
       if(w->secs > DEFERRED_MAX_SECS)
       {
-        cmd_result_set(ctx, CMD_RESULT_REFUSED);
-        cmd_reply(ctx, "that's too far out — keep it under 30 days");
+        cmd_result_set(ctx, CMD_RESULT_UNSUPPORTED);
+        cmd_reply(ctx, "that's too long to count off — keep it under 30"
+            " days, or give me a date");
         return(FAIL);
       }
 
@@ -1292,15 +1378,16 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
     case WHEN_EVERY:
       if(w->secs < DEFERRED_REPEAT_MIN)
       {
-        cmd_result_set(ctx, CMD_RESULT_REFUSED);
+        cmd_result_set(ctx, CMD_RESULT_UNSUPPORTED);
         cmd_reply(ctx, "that's too often — every 5 minutes at the most");
         return(FAIL);
       }
 
       if(w->secs > DEFERRED_MAX_SECS)
       {
-        cmd_result_set(ctx, CMD_RESULT_REFUSED);
-        cmd_reply(ctx, "keep a repeat under 30 days apart");
+        cmd_result_set(ctx, CMD_RESULT_UNSUPPORTED);
+        cmd_reply(ctx, "that's too far apart to count off — keep it under"
+            " 30 days, or give me a date each month or year");
         return(FAIL);
       }
 
@@ -1309,13 +1396,17 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
       return(SUCCESS);
 
     case WHEN_CLOCK:
-      return(deferred_resolve_clock(ctx, w, w->lo, w->hi, &m->due_epoch));
+    case WHEN_DATE:
+      return(deferred_resolve_clock(ctx, w, &m->due_epoch));
 
     case WHEN_WEEKLY:
+    case WHEN_DATES:
       m->repeat_days   = w->days;
+      m->repeat_month  = w->month;
+      m->repeat_mday   = w->mday;
       m->repeat_minute = w->minute;
       m->tz            = w->tz;
-      return(deferred_resolve_clock(ctx, w, 0, 7, &m->due_epoch));
+      return(deferred_resolve_clock(ctx, w, &m->due_epoch));
   }
 
   return(FAIL);
@@ -1324,9 +1415,10 @@ deferred_ask_moment(const cmd_ctx_t *ctx, deferred_ask_t *a)
 static bool
 deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 {
-  const char *why = NULL;
-  uint32_t    cap;
-  int64_t     pending;
+  const char   *why = NULL;
+  when_status_t parsed;
+  uint32_t      cap;
+  int64_t       pending;
 
   memset(a, 0, sizeof(*a));
 
@@ -1336,9 +1428,12 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
   if(when_local_zone(a->local_tz, sizeof(a->local_tz)) != SUCCESS)
     a->local_tz[0] = '\0';
 
-  if(when_parse(text, a->local_tz, &a->when, &a->rest, &why) != SUCCESS)
+  parsed = when_parse(text, a->local_tz, &a->when, &a->rest, &why);
+
+  if(parsed != WHEN_OK)
   {
-    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_result_set(ctx, parsed == WHEN_UNSUPPORTED ? CMD_RESULT_UNSUPPORTED
+        : CMD_RESULT_REFUSED);
     cmd_reply(ctx, why);
     return(FAIL);
   }
@@ -1419,7 +1514,8 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
 // 14 at 3:00 PM EDT", "every Monday at 3:00 PM (next: Mon Sep 14 at
 // 3:00 PM EDT)", "every 2h", "when you're back". An instant is rendered on the
 // daemon's own clock whatever zone its rule is kept in, so a person who
-// named another zone sees both and can check the conversion.
+// named another zone sees both and can check the conversion; it carries
+// its year when that is not this one.
 static void
 deferred_fmt_moment(const deferred_ask_t *a, char *dst, size_t cap)
 {
@@ -1427,7 +1523,9 @@ deferred_fmt_moment(const deferred_ask_t *a, char *dst, size_t cap)
   char      rule[160];
   char      at[64] = "";
   time_t    t      = (time_t)a->moment.due_epoch;
+  time_t    now    = time(NULL);
   struct tm tm;
+  struct tm today;
 
   if(a->when.kind == WHEN_BACK)
   {
@@ -1450,8 +1548,9 @@ deferred_fmt_moment(const deferred_ask_t *a, char *dst, size_t cap)
     return;
   }
 
-  if(localtime_r(&t, &tm) != NULL)
+  if(localtime_r(&t, &tm) != NULL && localtime_r(&now, &today) != NULL)
   {
+    char year[16] = "";
     char day[16];
     char zone[16];
     char clock[16];
@@ -1460,10 +1559,15 @@ deferred_fmt_moment(const deferred_ask_t *a, char *dst, size_t cap)
     strftime(zone, sizeof(zone), "%Z",    &tm);
     when_fmt_minute((uint16_t)(tm.tm_hour * 60 + tm.tm_min), clock,
         sizeof(clock));
-    snprintf(at, sizeof(at), "%s %d at %s %s", day, tm.tm_mday, clock, zone);
+
+    if(tm.tm_year != today.tm_year)
+      snprintf(year, sizeof(year), " %d", tm.tm_year + 1900);
+
+    snprintf(at, sizeof(at), "%s %d%s at %s %s", day, tm.tm_mday, year,
+        clock, zone);
   }
 
-  if(a->when.kind == WHEN_CLOCK)
+  if(a->when.kind == WHEN_CLOCK || a->when.kind == WHEN_DATE)
     snprintf(dst, cap, "on %s", at);
 
   else
@@ -1480,7 +1584,8 @@ static const cmd_arg_desc_t ad_remind[] = {
 
 // The optional name in `remind [<nick>] <when> <message>`. The moment
 // grammar is closed, so the head is a name exactly when no moment
-// parses there and one parses a word on; a leading '@' makes it a name
+// parses there and one parses a word on — one we cannot keep counts, or
+// its refusal would name the wrong fault; a leading '@' makes it a name
 // even when it is also a moment word ("@back"). `me` and the asker's
 // own nick are the asker. Returns where the moment starts and fills
 // `to`, "" for the asker. Anything that is not a clean name hands back
@@ -1502,14 +1607,14 @@ deferred_remind_target(const method_msg_t *msg, const char *text, char *to,
   if(when_local_zone(tz, sizeof(tz)) != SUCCESS)
     tz[0] = '\0';
 
-  if(name == text && when_parse(text, tz, &w, &rest, &why) == SUCCESS)
+  if(name == text && when_parse(text, tz, &w, &rest, &why) != WHEN_MALFORMED)
     return(text);
 
   len  = strcspn(name, " \t");
   next = name + len + strspn(name + len, " \t");
 
   if(len == 0 || len >= cap || next[0] == '\0'
-      || when_parse(next, tz, &w, &rest, &why) != SUCCESS)
+      || when_parse(next, tz, &w, &rest, &why) == WHEN_MALFORMED)
     return(text);
 
   memcpy(to, name, len);
@@ -1558,7 +1663,7 @@ cmd_remind(const cmd_ctx_t *ctx)
 
   // An interval aimed at somebody else is held to a slower floor than
   // one you set yourself, because they did not ask to hear it. A weekly
-  // rule fires at most once a day and needs no floor.
+  // or date rule fires at most once a day and needs no floor.
   if(to[0] != '\0' && a.when.kind == WHEN_EVERY)
   {
     uint64_t floor_secs = kv_get_bot_uint(bot_inst_name(ctx->bot),
@@ -1572,7 +1677,7 @@ cmd_remind(const cmd_ctx_t *ctx)
       snprintf(ack, sizeof(ack),
           "that's too often to remind somebody else — every %s at the"
           " most", span);
-      cmd_result_set(ctx, CMD_RESULT_REFUSED);
+      cmd_result_set(ctx, CMD_RESULT_UNSUPPORTED);
       cmd_reply(ctx, ack);
       return;
     }
@@ -1804,7 +1909,7 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
     db_result_copy(src,   sizeof(src),   res, i, 1);
     db_result_copy(body,  sizeof(body),  res, i, 3);
     db_result_copy(venue, sizeof(venue), res, i, 5);
-    db_result_copy(to,    sizeof(to),    res, i, 12);
+    db_result_copy(to,    sizeof(to),    res, i, 14);
 
     if(with_who)
     {
@@ -1828,14 +1933,13 @@ deferred_render(const cmd_ctx_t *ctx, const db_result_t *res, bool with_who)
   }
 }
 
-// Columns 0..12 are what deferred_render reads, the rule four from 8
-// in deferred_row_rule's order; every listing query below produces
-// exactly this shape.
+// Columns 0..14 are what deferred_render reads, the rule from 8; every
+// listing query below produces exactly this shape.
 #define DEFERRED_LIST_COLS \
     "id, source, kind, body," \
     " GREATEST(0, EXTRACT(EPOCH FROM (due_at - NOW()))::BIGINT)," \
     " channel, COALESCE(NULLIF(nickname,''), sender), deliver_on_presence," \
-    " repeat_secs, repeat_days, repeat_minute, tz, addressee"
+    " " DEFERRED_RULE_COLS ", addressee"
 
 static void
 cmd_in_list(const cmd_ctx_t *ctx)
@@ -2133,9 +2237,9 @@ static const cmd_nl_example_t remind_examples[] = {
     .invocation = "/remind back look at the pull request" },
   { .utterance  = "remind me every monday at 3pm EST to water the plants",
     .invocation = "/remind every monday at 3pm EST water the plants" },
-  // The stanza renders within reply.c's 1024-byte scratch or the model
-  // never sees /remind at all; the addressee example took the place of
-  // a clock one, whose form the syntax line already spells out.
+  // The stanza renders within reply.c's CHATBOT_NL_STANZA_SZ scratch or
+  // the model never sees /remind at all; the addressee example took the
+  // place of a clock one, whose form the syntax line already spells out.
   { .utterance  = "remind Adairen in 15 minutes to flush his notes",
     .invocation = "/remind Adairen 15m flush your notes" },
 };
@@ -2148,9 +2252,12 @@ static const cmd_nl_t remind_nl = {
   .syntax        = "/remind [<nick>] <when> <message> — <nick> only when"
                    " SOMEONE ELSE is to be reminded, the message then"
                    " spoken to them. <when> is a delay (20m,"
-                   " 2h), a clock time (at 3pm, tomorrow at 9am), a repeat"
+                   " 2h), a clock time (at 3pm, tomorrow at 9am), a date"
+                   " (on december 1 at 7pm), a repeat"
                    " (every 2h, every weekday at 8am, every mon,thu at"
-                   " 7pm), or 'back' (when they are next seen speaking)."
+                   " 7pm, every month on the 1st at 9am, every december 1"
+                   " at 7pm), or 'back' (when they are next seen speaking)."
+                   " A day or a date always needs its time."
                    " Add a zone only if they named one (3pm EST)",
   .slots         = remind_slots,
   .slot_count    = (uint8_t)(sizeof(remind_slots) / sizeof(remind_slots[0])),
@@ -2171,15 +2278,20 @@ static const cmd_decl_t remind_decl = {
       "<when> is one of:\n"
       "  a delay       20m, 2h, 1h30m, 1d, 15 minutes - up to 30 days\n"
       "  a clock time  at 3pm, tomorrow at 9am, friday 15:00, at noon\n"
+      "  a date        on december 1 at 7pm, on the 15th at 9am,\n"
+      "                2027-03-01 at noon\n"
       "  a repeat      every 2h, every day at 8am, every weekday at\n"
-      "                8:30, every mon,thu at 7pm, daily at noon\n"
+      "                8:30, every mon,thu at 7pm, daily at noon,\n"
+      "                every month on the 1st at 9am, every december 1\n"
+      "                at 7pm\n"
       "  back          when you are next around (below)\n"
       "A clock time is the bot's own local time unless you name a zone\n"
       "right after it - 3pm EST, 9am PT, 15:00 UTC, 8am America/Chicago\n"
       "- and a named zone keeps its own daylight rules. The reply says\n"
       "when that is on the bot's clock. An interval repeat may be no\n"
       "closer than 5 minutes and no wider than 30 days, and any repeat\n"
-      "lasts until 'in cancel <id>'. You may have\n"
+      "lasts until 'in cancel <id>'. A monthly one set past the end of a\n"
+      "short month lands on its last day. You may have\n"
       "behavior.soul.deferred.max_pending (default 10) reminders and\n"
       "'in' commands pending with a bot, repeats included.\n"
       "\n"
@@ -2202,6 +2314,7 @@ static const cmd_decl_t remind_decl = {
       "Examples:\n"
       "  remind 20m flip the steaks\n"
       "  remind every monday at 3pm EST water the plants\n"
+      "  remind every december 1 at 7pm the game awards are this month\n"
       "  remind jaerchom every thursday at 5pm the liquor store",
   .group       = USERNS_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,

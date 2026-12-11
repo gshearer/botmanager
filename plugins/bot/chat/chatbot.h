@@ -271,6 +271,10 @@ struct chatbot_base_s
 // on a large prompt and stop swallowing a small one.
 #define CHATBOT_NL_COMMANDS_BUDGET_DIV 4
 
+// One command's share of the block. A cmd_nl_t that renders past it is
+// left out whole, with a WARN (reply.c).
+#define CHATBOT_NL_STANZA_SZ           1536
+
 // What every registered situation provider may say about this bot, in
 // total, on one reply (core `bot_situation_collect`). Small on purpose:
 // this is the state of a game in progress, not a record of it, and it
@@ -1563,7 +1567,7 @@ void chatbot_deferred_ensure_schema(void);
 // When a row comes due, and whether it comes back. Every instant here
 // is the DB's, never the daemon's clock: `delay_secs` becomes `NOW() +
 // delay` in the INSERT, and `due_epoch` is only ever an instant a
-// SELECT just resolved (the clock forms — chat_deferred_next). On a
+// SELECT just resolved (the clock and date forms — deferred.c). On a
 // presence row the delay is how long it stays disarmed before it
 // starts watching, never when it speaks.
 //
@@ -1576,9 +1580,11 @@ void chatbot_deferred_ensure_schema(void);
 // A repeating row is one row for its whole life: the claim moves its
 // `due_at` on in place, so the id `in list` shows is the id `in cancel`
 // takes. `repeat_days` != 0 repeats on those weekdays (bit n = Postgres
-// DOW n) at `repeat_minute` past midnight in `tz`; otherwise
-// `repeat_secs` repeats on an interval anchored to the due time, not
-// to the late tick that happened to claim it.
+// DOW n) at `repeat_minute` past midnight in `tz`; `repeat_mday` != 0
+// repeats on that day of `repeat_month` (0 = of every month), or on the
+// month's last when it is shorter than that; otherwise `repeat_secs`
+// repeats on an interval anchored to the due time, not to the late tick
+// that happened to claim it.
 typedef struct
 {
   uint64_t    delay_secs;
@@ -1587,8 +1593,10 @@ typedef struct
   uint64_t    expires_secs;
   uint32_t    repeat_secs;
   uint8_t     repeat_days;
+  uint8_t     repeat_month;
+  uint8_t     repeat_mday;
   uint16_t    repeat_minute;
-  const char *tz;               // NULL unless repeat_days is set
+  const char *tz;               // NULL unless repeat_days or _mday is set
 } deferred_moment_t;
 
 // The one insert every writer goes through — both user verbs and every

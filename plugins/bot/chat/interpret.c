@@ -94,6 +94,14 @@ typedef struct
   uint32_t         lines;
 } interpret_slot_t;
 
+// How firmly a result keeps the capture from the persona.
+static const uint8_t interpret_rank[] = {
+  [CMD_RESULT_OK]          = 0,
+  [CMD_RESULT_UNSUPPORTED] = 1,
+  [CMD_RESULT_REFUSED]     = 2,
+  [CMD_RESULT_DENIED]      = 3,
+};
+
 static interpret_slot_t interpret_slots[INTERPRET_SLOTS];
 static pthread_mutex_t  interpret_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -244,8 +252,9 @@ interpret_sink_cb(void *data, const char *line, cmd_result_t result)
   }
 
   // A command that prints a header and then refuses has said both; the
-  // refusal is what the persona must not read out, so it wins.
-  if(result > s->result)
+  // refusal is what the persona must not read out, so it wins — over
+  // UNSUPPORTED too, whose words the persona is shown.
+  if(interpret_rank[result] > interpret_rank[s->result])
     s->result = result;
 
   interpret_append_scrubbed(s, line);
@@ -305,13 +314,15 @@ interpret_build_cue(char *out, size_t out_sz, const char *sender,
     { NULL,      NULL   },
   };
 
-  // A refusal is the one output no wording can save. The persona reads
-  // the fence correctly every time and still has nothing but the
-  // command's own grammar to speak from, so the fence does not go: it
-  // is told it came back empty-handed and given nothing to paraphrase.
+  // A refusal is the one output no wording can save — UNSUPPORTED apart,
+  // whose line is written to be heard and goes in the fence below. The
+  // persona reads the fence correctly every time and still has nothing
+  // but the command's own grammar to speak from, so the fence does not
+  // go: it is told it came back empty-handed and given nothing to
+  // paraphrase.
   // CMD_RESULT_OK covers a command that looked and found nothing
   // definite — that is an answer, and it is relayed like any other.
-  if(result != CMD_RESULT_OK)
+  if(result == CMD_RESULT_REFUSED || result == CMD_RESULT_DENIED)
   {
     const char *blk = result == CMD_RESULT_DENIED ? "tool-denied"
                                                   : "tool-refused";
@@ -342,7 +353,18 @@ interpret_build_cue(char *out, size_t out_sz, const char *sender,
     return;
   }
 
-  if(chatbot_base_render(base, "tool-answer", toks, body,
+  if(result == CMD_RESULT_UNSUPPORTED)
+  {
+    if(chatbot_base_render(base, "tool-unsupported", toks, body,
+          sizeof(body)) == 0)
+      snprintf(body, sizeof(body),
+          "That is something you can't do, and the fenced line below says "
+          "what. Nothing was set up or done. Tell %s so in one short line, "
+          "your voice, with the limit it names. Never promise to retry, "
+          "follow up, or fetch anything later — you cannot.", sender);
+  }
+
+  else if(chatbot_base_render(base, "tool-answer", toks, body,
         sizeof(body)) == 0)
     snprintf(body, sizeof(body),
         "The raw tool output follows as fenced data. Answer %s now — "
@@ -357,7 +379,7 @@ interpret_build_cue(char *out, size_t out_sz, const char *sender,
         "[internal cue: %s %s\n<<<COMMAND OUTPUT>>>\n", premise, body)
       >= (int)sizeof(head))
     clam(CLAM_WARN, INTERPRET_CTX,
-        "cue header did not fit — premise + [[tool-answer]] exceeds %zu"
+        "cue header did not fit — premise + cue block exceeds %zu"
         " bytes and the command's output has lost room to it",
         sizeof(head));
 

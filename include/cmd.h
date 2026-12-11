@@ -186,11 +186,18 @@ typedef struct cmd_feat cmd_feat_t;
 // ⭑ A command that looked and found nothing definite ("no such symbol")
 // reports OK. That is a true fact about the world and the caller is
 // entitled to hear it. REFUSED and DENIED are facts about US.
+//
+// UNSUPPORTED is the one fact about us an asker is owed: without it "I
+// can't do that kind of repeat" reaches them as a glitch worth retrying.
+// It is the only refusal whose text a persona is shown.
 typedef enum
 {
   CMD_RESULT_OK      = 0,  // an answer — relay it
   CMD_RESULT_REFUSED = 1,  // bad arguments, or we could not run it at all
   CMD_RESULT_DENIED  = 2,  // caller may not do this; identifying would fix it
+  CMD_RESULT_UNSUPPORTED = 3,  // we cannot do what was asked, and the line
+                               // says so in words for a person: no syntax,
+                               // no option, no command name
 } cmd_result_t;
 
 // Context passed to command callbacks. Contains everything needed

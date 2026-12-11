@@ -49,6 +49,7 @@ static const struct
   { "tool-empty",        "$SENDER"         },
   { "tool-refused",      "$SENDER"         },
   { "tool-denied",       "$SENDER"         },
+  { "tool-unsupported",  "$SENDER"         },
   { "tool-ask-location", "$SENDER"         },
   { "nothing-to-say",    NULL              },
   { "cannot-do",         NULL              },

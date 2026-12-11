@@ -17,11 +17,17 @@ static void
 render(const when_t *w, const char *rest, char *dst, size_t cap)
 {
   static const char *const kinds[] = { "delay", "back", "clock", "every",
-                                       "weekly" };
+                                       "weekly", "date", "dates" };
 
-  snprintf(dst, cap, "%s secs=%llu days=%02x lo=%u hi=%u min=%u tz=%s%s"
-      " rest='%s'", kinds[w->kind], (unsigned long long)w->secs, w->days,
-      w->lo, w->hi, w->minute, w->tz, w->tz_named ? "!" : "", rest);
+  if(w->kind == WHEN_DATE || w->kind == WHEN_DATES)
+    snprintf(dst, cap, "%s %u-%u-%u days=%02x min=%u tz=%s%s rest='%s'",
+        kinds[w->kind], w->year, w->month, w->mday, w->days, w->minute, w->tz,
+        w->tz_named ? "!" : "", rest);
+
+  else
+    snprintf(dst, cap, "%s secs=%llu days=%02x lo=%u hi=%u min=%u tz=%s%s"
+        " rest='%s'", kinds[w->kind], (unsigned long long)w->secs, w->days,
+        w->lo, w->hi, w->minute, w->tz, w->tz_named ? "!" : "", rest);
 }
 
 static const struct
@@ -29,7 +35,7 @@ static const struct
   const char *name;
   const char *text;
   const char *local;
-  const char *want;     // the render, or "FAIL"
+  const char *want;     // the render, "FAIL", or "UNSUPPORTED"
 } parse_cases[] = {
   { "compact delay",          "15m water",  LOCAL,
     "delay secs=900 days=00 lo=0 hi=0 min=0 tz= rest='water'" },
@@ -95,7 +101,44 @@ static const struct
   { "at with no time",         "at the store", LOCAL, "FAIL" },
   { "a repeat owes a time",    "every monday water", LOCAL, "FAIL" },
   { "a day owes a time",       "tomorrow water", LOCAL, "FAIL" },
-  { "every what",              "every so often", LOCAL, "FAIL" },
+  { "every what",              "every so often", LOCAL, "UNSUPPORTED" },
+  { "the ask that was refused",
+    "every december 1 at 7pm the Game Awards", LOCAL,
+    "dates 0-12-1 days=00 min=1140 tz=America/New_York rest='the Game Awards'" },
+  { "every year on a date",    "every year on the 1st of dec at noon x", LOCAL,
+    "dates 0-12-1 days=00 min=720 tz=America/New_York rest='x'" },
+  { "yearly, time first",      "yearly at 9am PT on march 3rd tax", LOCAL,
+    "dates 0-3-3 days=00 min=540 tz=America/Los_Angeles! rest='tax'" },
+  { "every month on a day",    "every month on the 15th at 9am rent", LOCAL,
+    "dates 0-0-15 days=00 min=540 tz=America/New_York rest='rent'" },
+  { "a day of the month",      "every 1st of the month at 9am rent", LOCAL,
+    "dates 0-0-1 days=00 min=540 tz=America/New_York rest='rent'" },
+  { "a one-shot date",         "on december 1 at 7pm watch party", LOCAL,
+    "date 0-12-1 days=00 min=1140 tz=America/New_York rest='watch party'" },
+  { "day before month is not seconds", "1 december at 7pm x", LOCAL,
+    "date 0-12-1 days=00 min=1140 tz=America/New_York rest='x'" },
+  { "a date with its year",    "Dec 1st, 2027 at 7pm x", LOCAL,
+    "date 2027-12-1 days=00 min=1140 tz=America/New_York rest='x'" },
+  { "an ISO date",             "2027-03-01 at noon x", LOCAL,
+    "date 2027-3-1 days=00 min=720 tz=America/New_York rest='x'" },
+  { "a weekday beside its date", "friday december 18 at 5pm x", LOCAL,
+    "date 0-12-18 days=00 min=1020 tz=America/New_York rest='x'" },
+  { "a day with no month",     "at 9am on the 1st pay rent", LOCAL,
+    "date 0-0-1 days=00 min=540 tz=America/New_York rest='pay rent'" },
+  { "an ordinal that is a place", "at 5pm on 1st avenue", LOCAL,
+    "clock secs=0 days=7f lo=0 hi=1 min=1020 tz=America/New_York"
+    " rest='on 1st avenue'" },
+  { "a month that is a word",  "at 3pm may be late", LOCAL,
+    "clock secs=0 days=7f lo=0 hi=1 min=900 tz=America/New_York"
+    " rest='may be late'" },
+  { "a date owes a time",      "on december 1 watch party", LOCAL, "FAIL" },
+  { "every year owes a month", "every year on the 1st at 9am x", LOCAL, "FAIL" },
+  { "no such day",             "every february 30 at 9am x", LOCAL, "FAIL" },
+  { "a whole month",           "every december at 7pm x", LOCAL, "UNSUPPORTED" },
+  { "a counted weekday",       "every first monday at 9am x", LOCAL,
+    "UNSUPPORTED" },
+  { "months are not seconds",  "6 months renew", LOCAL, "UNSUPPORTED" },
+  { "nor is a repeat of them", "every 6 months renew", LOCAL, "UNSUPPORTED" },
   { "no moment at all",        "water the plants", LOCAL, "FAIL" },
   { "nothing",                 "", LOCAL, "FAIL" },
   { "no local zone refuses",   "at 3pm call", NULL, "FAIL" },
@@ -146,6 +189,13 @@ static const struct
   { "elsewhere", { .kind = WHEN_WEEKLY, .days = 0x02, .minute = 900,
                    .tz = "America/Los_Angeles" },
                  "every Monday at 3:00 PM (America/Los_Angeles)" },
+  { "yearly",    { .kind = WHEN_DATES, .month = 12, .mday = 1,
+                   .minute = 1140, .tz = LOCAL },
+                 "every December 1 at 7:00 PM" },
+  { "monthly",   { .kind = WHEN_DATES, .mday = 22, .minute = 540,
+                   .tz = LOCAL }, "every month on the 22nd at 9:00 AM" },
+  { "the teens", { .kind = WHEN_DATES, .mday = 12, .minute = 540,
+                   .tz = LOCAL }, "every month on the 12th at 9:00 AM" },
   { "interval",  { .kind = WHEN_EVERY, .secs = 5400 }, "every 1h30m" },
   { "one-shot",  { .kind = WHEN_CLOCK, .days = 0x7f, .minute = 900,
                    .tz = LOCAL }, "" },
@@ -195,17 +245,20 @@ main(void)
     const char *rest = NULL;
     const char *why  = NULL;
 
-    if(when_parse(parse_cases[i].text, parse_cases[i].local, &w, &rest,
-        &why) == SUCCESS)
+    when_status_t status = when_parse(parse_cases[i].text,
+        parse_cases[i].local, &w, &rest, &why);
+
+    if(status == WHEN_OK)
       render(&w, rest, got, sizeof(got));
 
     else
-      snprintf(got, sizeof(got), "FAIL");
+      snprintf(got, sizeof(got), "%s",
+          status == WHEN_UNSUPPORTED ? "UNSUPPORTED" : "FAIL");
 
     test_check_str("parse", parse_cases[i].name, parse_cases[i].want, got);
 
     // A refusal is spoken to a person, so it must always have words.
-    if(strcmp(got, "FAIL") == 0)
+    if(status != WHEN_OK)
       test_check_bool("parse-why", parse_cases[i].name, true,
           why != NULL && why[0] != '\0');
   }
