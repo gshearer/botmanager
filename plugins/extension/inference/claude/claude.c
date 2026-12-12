@@ -4,12 +4,14 @@
 #define CLAUDE_INTERNAL
 #include "claude.h"
 #include "colors.h"
+#include "display.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <strings.h>   // strcasecmp
-#include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -21,6 +23,7 @@ extern char **environ;
 static void  claude_cmd(const cmd_ctx_t *ctx);
 static void  claude_show_cmd(const cmd_ctx_t *ctx);
 static bool  claude_init(void);
+static bool  claude_start(void);
 static bool  claude_stop(void);
 static void  claude_deinit(void);
 static void  claude_pending_deliver(task_t *t);
@@ -82,13 +85,6 @@ static bool  claude_load_preamble(const char *cwd, const char *rel_path,
                  char *buf, size_t bufsz, size_t *out_len);
 static void  claude_pending_clear(void);
 
-static void  claude_prompt_append(char *prompt, size_t cap, size_t *len,
-                 const char *tok);
-static void  claude_parse_flags(const char *args,
-                 char *model, size_t model_cap, bool *have_model,
-                 char *effort, size_t effort_cap, bool *have_effort,
-                 char *prompt, size_t prompt_cap);
-
 // ------------------------------------------------------------------ //
 // File-static state                                                   //
 // ------------------------------------------------------------------ //
@@ -97,10 +93,15 @@ static void  claude_parse_flags(const char *args,
 // equal CLAUDE_DELIVERY_MAX_ATTEMPTS.
 static const int CLAUDE_DELIVERY_RETRY_DELAYS[] = { 8, 20, 45, 90 };
 
-// Global concurrency gate. trylock-only: a second caller gets a
-// "busy" reply rather than queueing.
-static pthread_mutex_t claude_session_lock    = PTHREAD_MUTEX_INITIALIZER;
-static time_t          claude_session_started = 0;
+// One entry per context with a session. Never held across clam(),
+// cmd_reply() or method_send(): copy what is needed and let go.
+static pthread_mutex_t claude_lock = PTHREAD_MUTEX_INITIALIZER;
+static claude_slot_t   claude_slots[CLAUDE_SLOT_MAX];
+
+// Set once start() has registered the contexts. Until then the list key's
+// callback must do nothing: it also fires from inside kv_load(), where
+// registering a key leaves its default dirty over the row already read.
+static _Atomic bool    claude_started = false;
 
 // Argument descriptor. CMD_ARG_REST satisfies the "required" check;
 // the callback reads ctx->args directly so the full METHOD_TEXT_SZ
@@ -603,6 +604,247 @@ claude_pending_deliver(task_t *t)
 }
 
 // ------------------------------------------------------------------ //
+// Contexts                                                            //
+// ------------------------------------------------------------------ //
+
+// A name is a lowercase word that can sit in a KV key and a unit name,
+// and is not something plugin.claude.* already means.
+static bool
+claude_context_name_ok(const char *s)
+{
+  static const char *const reserved[] = {
+    "pending", "contexts", "cli_path", "botmanctl_path", "contract_path",
+    "runner_path", "stdout_cap_bytes", "deliver_ttl_sec",
+    "pending_ttl_sec", "cwd", "preamble_path", "model", "effort",
+    "timeout_sec", "yolo", NULL,
+  };
+  size_t n = strlen(s);
+
+  if(n == 0 || n >= CLAUDE_CONTEXT_NAME_SZ || s[0] < 'a' || s[0] > 'z')
+    return(false);
+
+  for(size_t i = 0; i < n; i++)
+    if(!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9')
+        || s[i] == '_' || s[i] == '-'))
+      return(false);
+
+  for(size_t i = 0; reserved[i] != NULL; i++)
+    if(strcmp(s, reserved[i]) == 0)
+      return(false);
+
+  return(true);
+}
+
+// "default", then every valid name in plugin.claude.contexts, once each.
+// Returns how many were written (at least 1, at most `max`).
+static uint32_t
+claude_context_list(char names[][CLAUDE_CONTEXT_NAME_SZ], uint32_t max)
+{
+  char        list[KV_STR_SZ];
+  const char *v = kv_get_str("plugin.claude.contexts");
+  char       *save;
+  uint32_t    n = 0;
+
+  strlcpy(names[n++], CLAUDE_CONTEXT_DEFAULT, CLAUDE_CONTEXT_NAME_SZ);
+  strlcpy(list, v != NULL ? v : "", sizeof list);
+
+  for(char *tok = strtok_r(list, ", \t", &save); tok != NULL && n < max;
+      tok = strtok_r(NULL, ", \t", &save))
+  {
+    bool seen = false;
+
+    if(!claude_context_name_ok(tok))
+      continue;
+
+    for(uint32_t i = 0; i < n; i++)
+      if(strcmp(names[i], tok) == 0)
+        seen = true;
+
+    if(!seen)
+      strlcpy(names[n++], tok, CLAUDE_CONTEXT_NAME_SZ);
+  }
+
+  return(n);
+}
+
+static bool
+claude_context_known(const char *name)
+{
+  char     names[CLAUDE_SLOT_MAX][CLAUDE_CONTEXT_NAME_SZ];
+  uint32_t n = claude_context_list(names, CLAUDE_SLOT_MAX);
+
+  for(uint32_t i = 0; i < n; i++)
+    if(strcmp(names[i], name) == 0)
+      return(true);
+
+  return(false);
+}
+
+// Register the keys of every listed context. Repeating it is quiet, so the
+// list key's callback may call it on any change.
+static void
+claude_contexts_register(void)
+{
+  char        names[CLAUDE_SLOT_MAX][CLAUDE_CONTEXT_NAME_SZ];
+  char        list[KV_STR_SZ];
+  const char *v;
+  char       *save;
+  uint32_t    n = claude_context_list(names, CLAUDE_SLOT_MAX);
+
+  for(uint32_t i = 0; i < n; i++)
+    plugin_kv_group_register(&claude_kv_groups[0], names[i]);
+
+  v = kv_get_str("plugin.claude.contexts");
+  strlcpy(list, v != NULL ? v : "", sizeof list);
+
+  for(char *tok = strtok_r(list, ", \t", &save); tok != NULL;
+      tok = strtok_r(NULL, ", \t", &save))
+    if(!claude_context_name_ok(tok))
+      clam(CLAM_WARN, CLAUDE_CTX,
+          "contexts: '%s' is not a usable context name; ignored", tok);
+}
+
+static void
+claude_contexts_changed(const char *key, void *data)
+{
+  (void)key;
+  (void)data;
+
+  if(!claude_started)
+    return;
+
+  claude_contexts_register();
+}
+
+// ------------------------------------------------------------------ //
+// Settings                                                            //
+// ------------------------------------------------------------------ //
+
+// One per-context string key. A key that is not registered reads as "".
+static void
+claude_ctx_str(const char *context, const char *suffix, char *dst,
+    size_t cap)
+{
+  char        key[KV_KEY_SZ];
+  const char *v;
+
+  snprintf(key, sizeof key, "plugin.claude.%s.%s", context, suffix);
+  v = kv_get_str(key);
+  strlcpy(dst, v != NULL ? v : "", cap);
+}
+
+static int64_t
+claude_ctx_int(const char *context, const char *suffix)
+{
+  char key[KV_KEY_SZ];
+
+  snprintf(key, sizeof key, "plugin.claude.%s.%s", context, suffix);
+  return(kv_get_int(key));
+}
+
+static void
+claude_load_settings(const char *context, claude_settings_t *s)
+{
+  const char *v;
+
+  claude_ctx_str(context, "cwd",           s->cwd,      sizeof s->cwd);
+  claude_ctx_str(context, "preamble_path", s->preamble_path,
+      sizeof s->preamble_path);
+  claude_ctx_str(context, "model",         s->model,    sizeof s->model);
+  claude_ctx_str(context, "effort",        s->effort,   sizeof s->effort);
+  claude_ctx_str(context, "cli_path",      s->cli_path, sizeof s->cli_path);
+
+  s->yolo    = claude_ctx_int(context, "yolo");
+  s->timeout = claude_ctx_int(context, "timeout_sec");
+  s->cap     = kv_get_int("plugin.claude.stdout_cap_bytes");
+
+  if(s->timeout < 0) s->timeout = 0;
+  if(s->cap     < 0) s->cap     = 0;
+
+  if(s->cli_path[0] == '\0')
+  {
+    v = kv_get_str("plugin.claude.cli_path");
+    strlcpy(s->cli_path, v != NULL ? v : "", sizeof s->cli_path);
+  }
+
+  v = kv_get_str("plugin.claude.contract_path");
+  strlcpy(s->contract_path, v != NULL ? v : "", sizeof s->contract_path);
+
+  // The session runs in its own cwd, so it must be handed a path that does
+  // not depend on ours.
+  v = kv_get_str("plugin.claude.botmanctl_path");
+
+  if(v == NULL)
+    v = "";
+
+  if(realpath(v, s->bctl_path) == NULL)
+  {
+    clam(CLAM_WARN, CLAUDE_CTX, "botmanctl_path '%s': %s", v,
+        strerror(errno));
+    strlcpy(s->bctl_path, v, sizeof s->bctl_path);
+  }
+}
+
+// "claude" for the default context and "claude[<name>]" for any other:
+// the label on every status line.
+static void
+claude_tag(const char *context, char *dst, size_t cap)
+{
+  if(strcmp(context, CLAUDE_CONTEXT_DEFAULT) == 0)
+    strlcpy(dst, "claude", cap);
+  else
+    snprintf(dst, cap, "claude[%s]", context);
+}
+
+// ------------------------------------------------------------------ //
+// Session slots                                                       //
+// ------------------------------------------------------------------ //
+
+// Take the context's slot. NULL when the context already has a session
+// (*elapsed says for how long) or when every slot is taken (*elapsed -1).
+static claude_slot_t *
+claude_slot_claim(const char *context, time_t *elapsed)
+{
+  claude_slot_t *found = NULL;
+  claude_slot_t *spare = NULL;
+  time_t         now   = time(NULL);
+
+  pthread_mutex_lock(&claude_lock);
+
+  for(uint32_t i = 0; i < CLAUDE_SLOT_MAX; i++)
+  {
+    if(strcmp(claude_slots[i].context, context) == 0)
+      found = &claude_slots[i];
+    else if(spare == NULL && claude_slots[i].context[0] == '\0')
+      spare = &claude_slots[i];
+  }
+
+  if(found != NULL)
+  {
+    *elapsed = now - found->started;
+    spare    = NULL;
+  }
+  else if(spare != NULL)
+  {
+    strlcpy(spare->context, context, sizeof spare->context);
+    spare->started = now;
+  }
+  else
+    *elapsed = -1;
+
+  pthread_mutex_unlock(&claude_lock);
+  return(spare);
+}
+
+static void
+claude_slot_release(claude_slot_t *slot)
+{
+  pthread_mutex_lock(&claude_lock);
+  memset(slot, 0, sizeof *slot);
+  pthread_mutex_unlock(&claude_lock);
+}
+
+// ------------------------------------------------------------------ //
 // --model / --effort reference lists (for /show claude)               //
 // ------------------------------------------------------------------ //
 
@@ -627,75 +869,16 @@ static const char *const claude_known_efforts[] = {
 // /claude command                                                     //
 // ------------------------------------------------------------------ //
 
-// KV-snapshot + parsed knobs used by claude_cmd. Lives on the stack of the
-// caller so /set kv during a session can't mutate argv strings we hold.
-typedef struct {
-  char    cli_path[256];
-  char    model[128];
-  char    effort[32];
-  char    cwd[512];
-  char    preamble_path[256];
-  char    bctl_rel[256];
-  int64_t yolo;
-  int64_t timeout;
-  int64_t cap;
-} claude_session_t;
-
-static void
-claude_load_session(claude_session_t *s)
-{
-  const char *v;
-
-  snprintf(s->cli_path,      sizeof(s->cli_path),      "%s", "claude");
-  snprintf(s->model,         sizeof(s->model),         "%s", "claude-opus-4-8");
-  snprintf(s->effort,        sizeof(s->effort),        "%s", "medium");
-  s->cwd[0] = '\0';
-  snprintf(s->preamble_path, sizeof(s->preamble_path), "%s",
-      "prompts/claude_builtin.txt");
-  snprintf(s->bctl_rel,      sizeof(s->bctl_rel),      "%s",
-      "build/tools/botmanctl");
-
-  v = kv_get_str("plugin.claude.cli_path");
-  if(v != NULL && v[0] != '\0')
-    snprintf(s->cli_path, sizeof(s->cli_path), "%s", v);
-
-  v = kv_get_str("plugin.claude.model");
-  if(v != NULL && v[0] != '\0')
-    snprintf(s->model, sizeof(s->model), "%s", v);
-
-  v = kv_get_str("plugin.claude.effort");
-  if(v != NULL)
-    snprintf(s->effort, sizeof(s->effort), "%s", v);
-
-  v = kv_get_str("plugin.claude.cwd");
-  if(v != NULL)
-    snprintf(s->cwd, sizeof(s->cwd), "%s", v);
-
-  v = kv_get_str("plugin.claude.preamble_path");
-  if(v != NULL)
-    snprintf(s->preamble_path, sizeof(s->preamble_path), "%s", v);
-
-  v = kv_get_str("plugin.claude.botmanctl_path");
-  if(v != NULL && v[0] != '\0')
-    snprintf(s->bctl_rel, sizeof(s->bctl_rel), "%s", v);
-
-  s->yolo    = kv_get_int("plugin.claude.yolo");
-  s->timeout = kv_get_int("plugin.claude.timeout_sec");
-  s->cap     = kv_get_int("plugin.claude.stdout_cap_bytes");
-
-  if(s->timeout < 0) s->timeout = 0;
-  if(s->cap     < 0) s->cap     = 0;
-}
-
 // Build child environment: inherit ours, append BOTMAN_* vars. Returns a
 // heap envp the caller must mem_free.
 static char **
-claude_build_envp(const claude_session_t *s, const char *network,
-    const char *target, char *env_method, size_t env_method_sz,
+claude_build_envp(const claude_settings_t *s, const char *context,
+    const char *network, const char *target,
+    char *env_method, size_t env_method_sz,
     char *env_target, size_t env_target_sz,
-    char *env_bctl, size_t env_bctl_sz)
+    char *env_bctl, size_t env_bctl_sz,
+    char *env_ctx, size_t env_ctx_sz)
 {
-  char bctl_path[768];
   size_t env_n;
   char **envp;
 
@@ -704,19 +887,15 @@ claude_build_envp(const claude_session_t *s, const char *network,
   snprintf(env_target, env_target_sz, "BOTMAN_REPLY_TARGET=%s",
       target  != NULL ? target  : "");
 
-  if(s->bctl_rel[0] == '/' || s->cwd[0] == '\0')
-    snprintf(bctl_path, sizeof(bctl_path), "%s", s->bctl_rel);
-  else
-    snprintf(bctl_path, sizeof(bctl_path), "%s/%s", s->cwd, s->bctl_rel);
-
-  snprintf(env_bctl, env_bctl_sz, "BOTMAN_CTL=%s", bctl_path);
+  snprintf(env_bctl, env_bctl_sz, "BOTMAN_CTL=%s", s->bctl_path);
+  snprintf(env_ctx, env_ctx_sz, "BOTMAN_CLAUDE_CONTEXT=%s", context);
 
   env_n = 0;
 
   while(environ[env_n] != NULL)
     env_n++;
 
-  envp = mem_alloc(CLAUDE_CTX, "envp", (env_n + 4) * sizeof(*envp));
+  envp = mem_alloc(CLAUDE_CTX, "envp", (env_n + 5) * sizeof(*envp));
 
   for(size_t i = 0; i < env_n; i++)
     envp[i] = environ[i];
@@ -724,23 +903,28 @@ claude_build_envp(const claude_session_t *s, const char *network,
   envp[env_n]     = env_method;
   envp[env_n + 1] = env_target;
   envp[env_n + 2] = env_bctl;
-  envp[env_n + 3] = NULL;
+  envp[env_n + 3] = env_ctx;
+  envp[env_n + 4] = NULL;
 
   return(envp);
 }
 
 // Route the captured subprocess output back to the caller. Returns without
-// sending when a restart stashed the reply for post-restart delivery.
+// sending when a restart stashed the reply for post-restart delivery --
+// which only a `default` session can do, so only its reply is held back.
 static void
-claude_route_reply(const cmd_ctx_t *ctx, method_inst_t *inst,
-    const char *target, int status, int signalled,
+claude_route_reply(const cmd_ctx_t *ctx, const char *context,
+    method_inst_t *inst, const char *target, int status, int signalled,
     const char *buf, size_t buflen, time_t session_t0)
 {
-  int64_t pending_ts;
+  char    tag[CLAUDE_CONTEXT_NAME_SZ + 16];
+  char    err[sizeof tag + 64];
+  int64_t pending_ts = kv_get_int("plugin.claude.pending.ts");
 
-  pending_ts = kv_get_int("plugin.claude.pending.ts");
+  claude_tag(context, tag, sizeof tag);
 
-  if(pending_ts >= (int64_t)session_t0)
+  if(pending_ts >= (int64_t)session_t0
+      && strcmp(context, CLAUDE_CONTEXT_DEFAULT) == 0)
   {
     clam(CLAM_INFO, CLAUDE_CTX,
         "restart in progress (pending.ts=%lld); suppressing live reply",
@@ -750,71 +934,68 @@ claude_route_reply(const cmd_ctx_t *ctx, method_inst_t *inst,
 
   if(signalled)
   {
-    char err[128];
-
-    snprintf(err, sizeof(err), "claude: killed by signal %d", status);
+    snprintf(err, sizeof(err), "%s: killed by signal %d", tag, status);
     cmd_reply(ctx, err);
     clam(CLAM_WARN, CLAUDE_CTX,
-        "killed by signal %d (captured %zu bytes)", status, buflen);
+        "%s: killed by signal %d (captured %zu bytes)", tag, status, buflen);
     return;
   }
 
   if(status != 0)
   {
-    char err[128];
-
-    snprintf(err, sizeof(err), "claude: exit %d%s",
-        status, buflen > 0 ? " (output follows)" : "");
+    snprintf(err, sizeof(err), "%s: exit %d%s",
+        tag, status, buflen > 0 ? " (output follows)" : "");
     cmd_reply(ctx, err);
 
     if(buflen > 0)
       claude_reply_multi(inst, target, buf);
 
     clam(CLAM_WARN, CLAUDE_CTX,
-        "exit %d (captured %zu bytes)", status, buflen);
+        "%s: exit %d (captured %zu bytes)", tag, status, buflen);
     return;
   }
 
   if(buflen == 0)
   {
-    cmd_reply(ctx, "claude: (no output)");
-    clam(CLAM_INFO, CLAUDE_CTX, "no output captured");
+    snprintf(err, sizeof(err), "%s: (no output)", tag);
+    cmd_reply(ctx, err);
+    clam(CLAM_INFO, CLAUDE_CTX, "%s: no output captured", tag);
     return;
   }
 
   claude_reply_multi(inst, target, buf);
   clam(CLAM_INFO, CLAUDE_CTX,
-      "reply sent (%zu bytes) to %s", buflen, target);
+      "%s: reply sent (%zu bytes) to %s", tag, buflen, target);
 }
 
-// Assemble the full prompt (preamble + user_prompt). Warns on truncation.
+// Contract, then the context's brief, then the user's words.
 static void
-claude_assemble_prompt(const claude_session_t *s, const char *user_prompt,
-    char *prompt, size_t prompt_sz, size_t *out_preamble_len)
+claude_assemble_prompt(const claude_settings_t *s, const char *user_prompt,
+    char *prompt, size_t prompt_sz, size_t *contract_len, size_t *brief_len)
 {
-  char preamble[CLAUDE_PREAMBLE_MAX];
-  size_t preamble_len = 0;
-  int written;
+  char contract[CLAUDE_PREAMBLE_MAX];
+  char brief[CLAUDE_PREAMBLE_MAX];
+  int  written;
 
-  claude_load_preamble(s->cwd, s->preamble_path,
-      preamble, sizeof(preamble), &preamble_len);
+  claude_load_preamble(NULL, s->contract_path, contract, sizeof contract,
+      contract_len);
+  claude_load_preamble(s->cwd, s->preamble_path, brief, sizeof brief,
+      brief_len);
 
-  if(preamble_len > 0)
-    written = snprintf(prompt, prompt_sz, "%s\n%s", preamble, user_prompt);
-  else
-    written = snprintf(prompt, prompt_sz, "%s", user_prompt);
+  written = snprintf(prompt, prompt_sz, "%s%s%s%s%s",
+      contract, *contract_len > 0 ? "\n" : "",
+      brief,    *brief_len    > 0 ? "\n" : "",
+      user_prompt);
 
   if(written < 0 || (size_t)written >= prompt_sz)
     clam(CLAM_WARN, CLAUDE_CTX,
         "prompt: assembled prompt exceeds %zu bytes; truncated",
         prompt_sz - 1);
-
-  *out_preamble_len = preamble_len;
 }
 
 // Build argv for the claude CLI. argv[] must have at least 10 slots.
 static void
-claude_build_argv(const claude_session_t *s, const char *prompt,
+claude_build_argv(const claude_settings_t *s, const char *prompt,
     const char **argv)
 {
   int a = 0;
@@ -826,8 +1007,11 @@ claude_build_argv(const claude_session_t *s, const char *prompt,
   if(s->yolo != 0)
     argv[a++] = "--dangerously-skip-permissions";
 
-  argv[a++] = "--model";
-  argv[a++] = s->model;
+  if(s->model[0] != '\0')
+  {
+    argv[a++] = "--model";
+    argv[a++] = s->model;
+  }
 
   if(s->effort[0] != '\0')
   {
@@ -838,226 +1022,397 @@ claude_build_argv(const claude_session_t *s, const char *prompt,
   argv[a]   = NULL;
 }
 
-// Append tok to prompt (space-separated, rebuilding the residual free
-// text as flags are stripped out of it). Truncates silently if cap is
-// exhausted -- mirrors ask_cmd.c's ask_query_append.
-static void
-claude_prompt_append(char *prompt, size_t cap, size_t *len, const char *tok)
+// One "--flag value" pair at the cursor. NULL when `p` does not open with
+// `flag` as a whole word; otherwise the cursor past the value.
+static const char *
+claude_take_flag(const char *p, const char *flag, char *dst, size_t cap,
+    const char **error)
 {
-  int wrote;
+  size_t flen = strlen(flag);
+  size_t vlen;
+  size_t copy;
 
-  if(*len >= cap)
-    return;
+  if(strncmp(p, flag, flen) != 0
+      || (p[flen] != ' ' && p[flen] != '\t' && p[flen] != '\0'))
+    return(NULL);
 
-  wrote = snprintf(prompt + *len, cap - *len, "%s%s",
-      *len > 0 ? " " : "", tok);
+  p   += flen;
+  p   += strspn(p, " \t");
+  vlen = strcspn(p, " \t");
 
-  if(wrote > 0)
-    *len += (size_t)wrote < cap - *len ? (size_t)wrote : cap - *len - 1;
+  // An over-long value is cut, and then fails as an unknown name.
+  if(vlen == 0)
+    *error = "claude: --context, --model and --effort each need a value";
+  else
+  {
+    copy = vlen < cap ? vlen : cap - 1;
+    memcpy(dst, p, copy);
+    dst[copy] = '\0';
+  }
+
+  return(p + vlen);
 }
 
-// Split a /claude invocation into optional "--model <name>" / "--effort
-// <level>" overrides (each consumed on first occurrence, in either
-// order, anywhere in the line) and the residual prompt text. A trailing
-// flag with no following token is dropped, same as ask_cmd.c's "-m".
-// Values are passed straight through to the claude CLI -- unrecognized
-// strings surface as the CLI's own error rather than being rejected
-// here, since new models/efforts land before this plugin's reference
-// list is updated.
+// Flags lead; the prompt is everything after them, untouched. A flag is
+// recognised by position and nowhere else, so a prompt may talk about
+// --model freely, and a bare "--" lets one begin with it.
 static void
-claude_parse_flags(const char *args,
-    char *model, size_t model_cap, bool *have_model,
-    char *effort, size_t effort_cap, bool *have_effort,
-    char *prompt, size_t prompt_cap)
+claude_parse_args(const char *args, claude_args_t *out)
 {
-  char    scratch[METHOD_TEXT_SZ];
-  char   *save;
-  size_t  plen = 0;
+  const char *p = args;
+  const char *next;
 
-  snprintf(scratch, sizeof(scratch), "%s", args);
-  model[0]     = '\0';
-  effort[0]    = '\0';
-  prompt[0]    = '\0';
-  *have_model  = false;
-  *have_effort = false;
+  memset(out, 0, sizeof *out);
+  strlcpy(out->context, CLAUDE_CONTEXT_DEFAULT, sizeof out->context);
 
-  for(char *tok = strtok_r(scratch, " \t", &save); tok != NULL;
-      tok = strtok_r(NULL, " \t", &save))
+  while(out->error == NULL)
   {
-    if(!*have_model && strcmp(tok, "--model") == 0)
+    p += strspn(p, " \t");
+
+    if((next = claude_take_flag(p, "--context", out->context,
+        sizeof out->context, &out->error)) != NULL)
+      p = next;
+
+    else if((next = claude_take_flag(p, "--model", out->model,
+        sizeof out->model, &out->error)) != NULL)
     {
-      char *v = strtok_r(NULL, " \t", &save);
-
-      if(v == NULL)
-        continue;                    // trailing "--model", no value: drop
-
-      snprintf(model, model_cap, "%s", v);
-      *have_model = true;
-      continue;
+      p = next;
+      out->have_model = true;
     }
 
-    if(!*have_effort && strcmp(tok, "--effort") == 0)
+    else if((next = claude_take_flag(p, "--effort", out->effort,
+        sizeof out->effort, &out->error)) != NULL)
     {
-      char *v = strtok_r(NULL, " \t", &save);
-
-      if(v == NULL)
-        continue;
-
-      snprintf(effort, effort_cap, "%s", v);
-      *have_effort = true;
-      continue;
+      p = next;
+      out->have_effort = true;
     }
 
-    claude_prompt_append(prompt, prompt_cap, &plen, tok);
+    else
+      break;
   }
+
+  if(strncmp(p, "--", 2) == 0
+      && (p[2] == ' ' || p[2] == '\t' || p[2] == '\0'))
+    p += 2 + strspn(p + 2, " \t");
+
+  out->prompt = p;
+}
+
+// ------------------------------------------------------------------ //
+// /show claude                                                        //
+// ------------------------------------------------------------------ //
+
+#define CLAUDE_SHOW_LINE_SZ  640
+#define CLAUDE_SHOW_CELL_SZ  256
+
+// Column widths. cwd is last and takes what is left of DISPLAY_COLS.
+#define CLAUDE_W_LEAD     2
+#define CLAUDE_W_CONTEXT  9
+#define CLAUDE_W_STATE    13
+#define CLAUDE_W_MODEL    17
+#define CLAUDE_W_EFFORT   7
+#define CLAUDE_W_TIMEOUT  7
+
+// One fixed-width cell plus the grid's separator. The cell arrives already
+// coloured: markers count no columns, so padding sees through them.
+static void
+claude_show_cell(char *line, size_t cap, const char *text, int width,
+    bool right)
+{
+  char cell[CLAUDE_SHOW_CELL_SZ];
+
+  strlcpy(cell, text, sizeof cell);
+
+  if(right)
+    display_align_right(cell, sizeof cell, width);
+  else
+    display_align_left(cell, sizeof cell, width);
+
+  display_cat(line, cap, cell);
+  display_cat(line, cap, "  ");
+}
+
+static void
+claude_show_head(const cmd_ctx_t *ctx)
+{
+  char line[CLAUDE_SHOW_LINE_SZ];
+
+  // Indent first, emphasis second: cmd_reply_table_head reads the margin
+  // off the head, and a leading colour marker would hide it.
+  snprintf(line, sizeof line, "%*s" CLR_BOLD, CLAUDE_W_LEAD, "");
+
+  claude_show_cell(line, sizeof line, "context", CLAUDE_W_CONTEXT, false);
+  claude_show_cell(line, sizeof line, "state",   CLAUDE_W_STATE,   false);
+  claude_show_cell(line, sizeof line, "model",   CLAUDE_W_MODEL,   false);
+  claude_show_cell(line, sizeof line, "effort",  CLAUDE_W_EFFORT,  false);
+  claude_show_cell(line, sizeof line, "timeout", CLAUDE_W_TIMEOUT, true);
+  display_cat(line, sizeof line, "cwd" CLR_RESET);
+  cmd_reply_table_head(ctx, line);
+}
+
+// One context. `started` is when its session began, or 0 when it has none.
+static void
+claude_show_row(const cmd_ctx_t *ctx, const char *context, time_t started)
+{
+  static const char dash[] = CLR_GRAY "—" CLR_RESET;
+
+  char    line[CLAUDE_SHOW_LINE_SZ];
+  char    cell[CLAUDE_SHOW_CELL_SZ];
+  char    val[CLAUDE_SHOW_CELL_SZ];
+  int64_t timeout;
+  int     left;
+
+  snprintf(line, sizeof line, "%s ",
+      started != 0 ? CLR_GREEN "▸" CLR_RESET : " ");
+
+  snprintf(cell, sizeof cell, CLR_CYAN "%s" CLR_RESET, context);
+  claude_show_cell(line, sizeof line, cell, CLAUDE_W_CONTEXT, false);
+
+  if(started != 0)
+    snprintf(cell, sizeof cell, "running %lds",
+        (long)(time(NULL) - started));
+  else
+    strlcpy(cell, "idle", sizeof cell);
+
+  claude_show_cell(line, sizeof line, cell, CLAUDE_W_STATE, false);
+
+  claude_ctx_str(context, "model", val, sizeof val);
+  claude_show_cell(line, sizeof line, val[0] != '\0' ? val : dash,
+      CLAUDE_W_MODEL, false);
+
+  claude_ctx_str(context, "effort", val, sizeof val);
+  claude_show_cell(line, sizeof line, val[0] != '\0' ? val : dash,
+      CLAUDE_W_EFFORT, false);
+
+  timeout = claude_ctx_int(context, "timeout_sec");
+
+  if(timeout > 0)
+    snprintf(cell, sizeof cell, "%llds", (long long)timeout);
+  else
+    strlcpy(cell, dash, sizeof cell);
+
+  claude_show_cell(line, sizeof line, cell, CLAUDE_W_TIMEOUT, true);
+
+  // One column off the budget for the ellipsis, which display_fit does not
+  // count against `cols`.
+  left = DISPLAY_COLS - (int)display_vis_len(line) - 1;
+
+  claude_ctx_str(context, "cwd", val, sizeof val);
+  display_fit(val, left > 1 ? left : 1, cell, sizeof cell, "…");
+  display_cat(line, sizeof line, cell[0] != '\0' ? cell : dash);
+  cmd_reply(ctx, line);
+}
+
+// "<label>: a, b, c<tail>"
+static void
+claude_show_list(const cmd_ctx_t *ctx, const char *label,
+    const char *const *items, const char *tail)
+{
+  char line[CLAUDE_SHOW_LINE_SZ];
+
+  snprintf(line, sizeof line, CLR_BOLD "%s:" CLR_RESET " ", label);
+
+  for(size_t i = 0; items[i] != NULL; i++)
+  {
+    if(i > 0)
+      display_cat(line, sizeof line, ", ");
+
+    display_cat(line, sizeof line, items[i]);
+  }
+
+  display_cat(line, sizeof line, tail);
+  cmd_reply(ctx, line);
 }
 
 static void
 claude_show_cmd(const cmd_ctx_t *ctx)
 {
-  claude_session_t s;
-  char             line[192];
-  size_t           i;
+  char          names[CLAUDE_SLOT_MAX][CLAUDE_CONTEXT_NAME_SZ];
+  claude_slot_t slots[CLAUDE_SLOT_MAX];
+  uint32_t      n = claude_context_list(names, CLAUDE_SLOT_MAX);
 
-  claude_load_session(&s);
+  pthread_mutex_lock(&claude_lock);
+  memcpy(slots, claude_slots, sizeof slots);
+  pthread_mutex_unlock(&claude_lock);
 
   cmd_reply(ctx, CLR_BOLD "claude" CLR_RESET
-      "  ·  --model / --effort reference (not exhaustive -- the claude"
-      " CLI is authoritative). " CLR_YELLOW "★" CLR_RESET
-      " marks the current plugin.claude.* default.");
+      "  ·  one session per context"
+      "  ·  flags: --context --model --effort");
+  claude_show_head(ctx);
 
-  cmd_reply(ctx, CLR_BOLD "models:" CLR_RESET);
-
-  for(i = 0; claude_known_models[i] != NULL; i++)
+  for(uint32_t i = 0; i < n; i++)
   {
-    bool is_def = strcasecmp(claude_known_models[i], s.model) == 0;
+    char   context[CLAUDE_CONTEXT_NAME_SZ];
+    time_t started = 0;
 
-    snprintf(line, sizeof(line), " %s " CLR_CYAN "%s" CLR_RESET,
-        is_def ? CLR_YELLOW "★" CLR_RESET : " ",
-        claude_known_models[i]);
-    cmd_reply(ctx, line);
+    strlcpy(context, names[i], sizeof context);
+
+    for(uint32_t j = 0; j < CLAUDE_SLOT_MAX; j++)
+      if(strcmp(slots[j].context, context) == 0)
+        started = slots[j].started;
+
+    claude_show_row(ctx, context, started);
   }
 
-  cmd_reply(ctx, CLR_BOLD "effort levels:" CLR_RESET);
+  cmd_reply(ctx, CLR_BOLD "settings:" CLR_RESET
+      " show kv plugin.claude.<context>");
+  claude_show_list(ctx, "models", claude_known_models,
+      "  (a reference; the CLI decides)");
+  claude_show_list(ctx, "efforts", claude_known_efforts, "");
+}
 
-  for(i = 0; claude_known_efforts[i] != NULL; i++)
+// ------------------------------------------------------------------ //
+// /claude                                                             //
+// ------------------------------------------------------------------ //
+
+// "unknown context 'x' (known: default, dochat)"
+static void
+claude_reply_unknown(const cmd_ctx_t *ctx, const char *context)
+{
+  char     names[CLAUDE_SLOT_MAX][CLAUDE_CONTEXT_NAME_SZ];
+  char     line[(CLAUDE_SLOT_MAX + 1) * (CLAUDE_CONTEXT_NAME_SZ + 2) + 64];
+  uint32_t n = claude_context_list(names, CLAUDE_SLOT_MAX);
+
+  snprintf(line, sizeof line, "claude: unknown context '%s' (known: ",
+      context);
+
+  for(uint32_t i = 0; i < n; i++)
   {
-    bool is_def = strcasecmp(claude_known_efforts[i], s.effort) == 0;
+    if(i > 0)
+      display_cat(line, sizeof line, ", ");
 
-    snprintf(line, sizeof(line), " %s " CLR_WHITE "%s" CLR_RESET,
-        is_def ? CLR_YELLOW "★" CLR_RESET : " ",
-        claude_known_efforts[i]);
-    cmd_reply(ctx, line);
+    display_cat(line, sizeof line, names[i]);
   }
+
+  display_cat(line, sizeof line, ")");
+  cmd_reply(ctx, line);
 }
 
 static void
 claude_cmd(const cmd_ctx_t *ctx)
 {
-  claude_session_t s;
-  size_t preamble_len = 0;
-  char prompt[CLAUDE_PROMPT_SZ];
-  char body[CLAUDE_PROMPT_SZ];
-  char model_ovr[128];
-  char effort_ovr[32];
-  char env_bctl[1024];
-  char env_target[METHOD_CHANNEL_SZ + 32];
-  char env_method[METHOD_SENDER_SZ  + 32];
-  int status = 0;
-  int signalled = 0;
-  char *buf = NULL;
-  size_t buflen = 0;
-  const char *argv[10];
-  const char *network;
-  const char *target;
-  char **envp;
-  bool spawn_rc;
-  bool have_model_ovr;
-  bool have_effort_ovr;
-  time_t session_t0;
-  const char *raw_args = ctx->args != NULL ? ctx->args : "";
+  claude_args_t     a;
+  claude_settings_t s;
+  claude_slot_t    *slot;
+  struct stat       st;
+  char              prompt[CLAUDE_PROMPT_SZ];
+  char              tag[CLAUDE_CONTEXT_NAME_SZ + 16];
+  char              line[sizeof s.cwd + 160];
+  char              env_method[METHOD_SENDER_SZ  + 32];
+  char              env_target[METHOD_CHANNEL_SZ + 32];
+  char              env_bctl[PATH_MAX + 16];
+  char              env_ctx[CLAUDE_CONTEXT_NAME_SZ + 32];
+  const char       *argv[10];
+  const char       *network;
+  const char       *target;
+  char            **envp;
+  char             *buf = NULL;
+  size_t            buflen = 0;
+  size_t            contract_len = 0;
+  size_t            brief_len = 0;
+  time_t            elapsed = 0;
+  time_t            session_t0;
+  int               status = 0;
+  int               signalled = 0;
+  bool              spawn_rc;
 
-  while(*raw_args == ' ' || *raw_args == '\t')
-    raw_args++;
+  // The commands exist from init(), the contexts only from start().
+  if(!claude_started)
+  {
+    cmd_reply(ctx, "claude: still starting, try again");
+    return;
+  }
 
-  if(*raw_args == '\0')
+  claude_parse_args(ctx->args != NULL ? ctx->args : "", &a);
+
+  if(a.error != NULL)
+  {
+    cmd_reply(ctx, a.error);
+    return;
+  }
+
+  if(a.prompt[0] == '\0')
   {
     cmd_reply(ctx, "claude: empty prompt");
     return;
   }
 
-  claude_parse_flags(raw_args,
-      model_ovr, sizeof(model_ovr), &have_model_ovr,
-      effort_ovr, sizeof(effort_ovr), &have_effort_ovr,
-      body, sizeof(body));
-
-  if(body[0] == '\0')
+  if(!claude_context_known(a.context))
   {
-    cmd_reply(ctx, "claude: empty prompt (only --model/--effort given)");
+    claude_reply_unknown(ctx, a.context);
     return;
   }
 
-  // Concurrency gate — trylock, reply busy on contention.
-  if(pthread_mutex_trylock(&claude_session_lock) != 0)
-  {
-    char busy[128];
+  claude_tag(a.context, tag, sizeof tag);
+  claude_load_settings(a.context, &s);
 
-    snprintf(busy, sizeof(busy), "claude: busy (%lds elapsed)",
-        (long)(time(NULL) - claude_session_started));
-    cmd_reply(ctx, busy);
+  // For this call only; the keys are left as they are.
+  if(a.have_model)
+    strlcpy(s.model, a.model, sizeof s.model);
+
+  if(a.have_effort)
+    strlcpy(s.effort, a.effort, sizeof s.effort);
+
+  if(stat(s.cwd, &st) != 0 || !S_ISDIR(st.st_mode))
+  {
+    snprintf(line, sizeof line,
+        "%s: cwd '%s' is not a directory (set kv plugin.claude.%s.cwd)",
+        tag, s.cwd, a.context);
+    cmd_reply(ctx, line);
+    return;
+  }
+
+  slot = claude_slot_claim(a.context, &elapsed);
+
+  if(slot == NULL)
+  {
+    if(elapsed >= 0)
+      snprintf(line, sizeof line, "%s: busy (%lds elapsed)", tag,
+          (long)elapsed);
+    else
+      strlcpy(line, "claude: every session slot is in use", sizeof line);
+
+    cmd_reply(ctx, line);
     return;
   }
 
   session_t0 = time(NULL);
-  claude_session_started = session_t0;
 
-  claude_load_session(&s);
-
-  // Per-invocation overrides win over the plugin.claude.* KV defaults,
-  // but only for this call -- the KV values are left untouched.
-  if(have_model_ovr)
-    snprintf(s.model, sizeof(s.model), "%s", model_ovr);
-
-  if(have_effort_ovr)
-    snprintf(s.effort, sizeof(s.effort), "%s", effort_ovr);
-
-  claude_assemble_prompt(&s, body, prompt, sizeof(prompt),
-      &preamble_len);
+  claude_assemble_prompt(&s, a.prompt, prompt, sizeof prompt,
+      &contract_len, &brief_len);
 
   network = method_inst_name(ctx->msg->inst);
   target  = ctx->msg->channel[0] != '\0'
       ? ctx->msg->channel : ctx->msg->sender;
 
-  envp = claude_build_envp(&s, network, target,
-      env_method, sizeof(env_method),
-      env_target, sizeof(env_target),
-      env_bctl,   sizeof(env_bctl));
+  envp = claude_build_envp(&s, a.context, network, target,
+      env_method, sizeof env_method,
+      env_target, sizeof env_target,
+      env_bctl,   sizeof env_bctl,
+      env_ctx,    sizeof env_ctx);
 
   claude_build_argv(&s, prompt, argv);
 
   clam(CLAM_INFO, CLAUDE_CTX,
-      "spawn: %s -p <prompt=%zu bytes, preamble=%zu bytes>"
-      " --model %s%s%s%s for %s@%s",
-      s.cli_path, strlen(prompt), preamble_len, s.model,
-      s.effort[0] != '\0' ? " --effort " : "",
-      s.effort[0] != '\0' ? s.effort : "",
+      "spawn[%s]: %s -p <prompt=%zu bytes, contract=%zu, brief=%zu>"
+      "%s%s%s%s%s for %s@%s",
+      a.context, s.cli_path, strlen(prompt), contract_len, brief_len,
+      s.model[0]  != '\0' ? " --model "  : "", s.model,
+      s.effort[0] != '\0' ? " --effort " : "", s.effort,
       s.yolo != 0 ? " --dangerously-skip-permissions" : "",
-      target != NULL ? target : "<unknown>",
-      network != NULL ? network : "<unknown>");
+      target, network != NULL ? network : "<unknown>");
 
-  spawn_rc = claude_run_and_wait(argv, s.cwd[0] != '\0' ? s.cwd : NULL,
-      (const char *const *)envp,
+  spawn_rc = claude_run_and_wait(argv, s.cwd, (const char *const *)envp,
       (unsigned)s.timeout, (size_t)s.cap,
       &status, &signalled, &buf, &buflen);
 
   mem_free(envp);
 
-  // claude_run_and_wait returns SUCCESS/FAIL, not a truthy "ok" flag —
-  // and SUCCESS is false, so compare against FAIL explicitly.
   if(spawn_rc == FAIL)
   {
-    clam(CLAM_WARN, CLAUDE_CTX, "proc_spawn failed");
-    cmd_reply(ctx, "claude: spawn failed");
+    clam(CLAM_WARN, CLAUDE_CTX, "%s: proc_spawn failed", tag);
+    snprintf(line, sizeof line, "%s: spawn failed", tag);
+    cmd_reply(ctx, line);
     goto release;
   }
 
@@ -1066,15 +1421,14 @@ claude_cmd(const cmd_ctx_t *ctx)
   while(buflen > 0 && (buf[buflen - 1] == '\n' || buf[buflen - 1] == '\r'))
     buf[--buflen] = '\0';
 
-  claude_route_reply(ctx, ctx->msg->inst, target,
+  claude_route_reply(ctx, a.context, ctx->msg->inst, target,
       status, signalled, buf, buflen, session_t0);
 
 release:
   if(buf != NULL)
     mem_free(buf);
 
-  claude_session_started = 0;
-  pthread_mutex_unlock(&claude_session_lock);
+  claude_slot_release(slot);
 }
 
 // ------------------------------------------------------------------ //
@@ -1084,34 +1438,39 @@ release:
 static const cmd_decl_t cmd_decl = {
   .module      = CLAUDE_CTX,
   .name        = CLAUDE_CTX,
-  .usage       = "claude [--model <name>] [--effort <level>] <prompt>",
+  .usage       = "claude [--context <name>] [--model <name>]"
+                 " [--effort <level>] <prompt>",
   .description = "Run Claude Code on the project with a prompt and reply with"
                  " its output",
   .help_long   =
-      "Run the claude command-line tool on the project tree with <prompt> and\n"
-      "reply with what it prints, on the channel, DM or console it came from.\n"
-      "Owner only. One session runs at a time; a second caller is told it is\n"
-      "busy and for how long.\n"
+      "Run the claude command-line tool in a project with <prompt> and reply with\n"
+      "what it prints, on the channel, DM or console it came from. Owner only.\n"
+      "Each context runs one session at a time; a second caller for the same\n"
+      "context is told it is busy and for how long. Different contexts run side\n"
+      "by side.\n"
       "\n"
-      "  claude <prompt>              run with the configured model and effort\n"
-      "  claude --model <name> ...    another model, for this call only\n"
-      "  claude --effort <level> ...  another effort, for this call only\n"
-      "  show claude                  known model names and effort levels\n"
+      "  claude <prompt>                run in the default context\n"
+      "  claude --context <name> ...    run in another project\n"
+      "  claude --model <name> ...      another model, for this call only\n"
+      "  claude --effort <level> ...    another effort, for this call only\n"
+      "  show claude                    contexts, their settings and sessions\n"
       "\n"
-      "The flags may appear anywhere in the line; the rest is the prompt.\n"
-      "Their defaults are plugin.claude.model and plugin.claude.effort, and\n"
-      "the values are passed straight to the tool, which decides what it\n"
-      "accepts: show claude lists a reference set, not a complete one.\n"
+      "Flags come first, in any order. The prompt starts at the first word that\n"
+      "is not one, and a bare -- ends the flags for a prompt that begins with one.\n"
       "\n"
-      "Every prompt is preceded by a standing preamble\n"
-      "(plugin.claude.preamble_path). When the work needs the daemon\n"
-      "restarted, the preamble has the tool rebuild, save its reply and\n"
-      "restart; the reply is delivered to the same channel once the bot is\n"
-      "back. Other settings live under plugin.claude.*.\n"
+      "A context is a project: plugin.claude.<name>.cwd and the settings beside\n"
+      "it. default always exists; plugin.claude.contexts names the others.\n"
+      "\n"
+      "Every prompt is preceded by the reply contract\n"
+      "(plugin.claude.contract_path) and by the context's own brief\n"
+      "(plugin.claude.<name>.preamble_path). When work in the default context\n"
+      "needs the daemon restarted, the brief has the tool rebuild, save its\n"
+      "reply and restart; the reply is delivered once the bot is back.\n"
       "\n"
       "Examples:\n"
       "  claude summarize what changed in the last commit\n"
       "  claude --effort high why does the weather command time out\n"
+      "  claude --context dochat --model fable is dnb2 in the sync list\n"
       "  show claude",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
@@ -1126,7 +1485,7 @@ static const cmd_decl_t show_cmd_decl = {
   .module      = CLAUDE_CTX,
   .name        = CLAUDE_CTX,
   .usage       = "show claude",
-  .description = "List known --model names and --effort levels for claude",
+  .description = "Contexts, their settings and running sessions",
   .group       = USERNS_GROUP_OWNER,
   .level       = USERNS_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
@@ -1190,6 +1549,16 @@ claude_init(void)
   return(SUCCESS);
 }
 
+// Here rather than in init(): on a cold boot the list key has not been read
+// back from the database until every plugin has been through init().
+static bool
+claude_start(void)
+{
+  claude_contexts_register();
+  claude_started = true;
+  return(SUCCESS);
+}
+
 // One holding, one sweep. task_cancel returns true only when the task
 // was dequeued without ever running, which is exactly when its context
 // is ours to free — a false means the callback has it and frees its own.
@@ -1230,7 +1599,7 @@ claude_deinit(void)
 const plugin_desc_t bm_plugin_desc = {
   .api_version     = PLUGIN_API_VERSION,
   .name            = "claude",
-  .version         = "1.1",
+  .version         = "1.2",
   .type            = PLUGIN_MISC,
   .kind            = "claude",
   .provides        = { { .name = "misc_claude" } },
@@ -1243,8 +1612,10 @@ const plugin_desc_t bm_plugin_desc = {
   .kv_schema       = claude_kv_schema,
   .kv_schema_count = sizeof(claude_kv_schema) / sizeof(claude_kv_schema[0]),
   .init            = claude_init,
-  .start           = NULL,
+  .start           = claude_start,
   .stop            = claude_stop,
   .deinit          = claude_deinit,
   .ext             = NULL,
+  .kv_groups       = claude_kv_groups,
+  .kv_groups_count = sizeof(claude_kv_groups) / sizeof(claude_kv_groups[0]),
 };

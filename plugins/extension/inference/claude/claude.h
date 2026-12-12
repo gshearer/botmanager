@@ -1,21 +1,23 @@
 // claude.h -- Claude Code bridge (misc plugin, registers /claude)
 //
-// Exposes a single user command, /claude <prompt>, gated to the
-// owner identity. Spawns the `claude` CLI via the core proc.c
-// primitive, captures stdout, and replies on the originating
+// Exposes a single user command, /claude [--context <name>] <prompt>,
+// gated to the owner identity. Spawns the `claude` CLI via the core
+// proc.c primitive, captures stdout, and replies on the originating
 // method (IRC channel, DM, or botmanctl socket).
 //
-// Each invocation prepends the contents of plugin.claude.preamble_path
-// (default: `prompts/claude_builtin.txt` at the project root) to the
-// user's prompt.
-// The preamble explains the invocation context to Claude and
-// instructs it to call `scripts/botman-restart.sh` when a daemon
-// restart is required. The plugin itself no longer matches a
-// trailing keyword or runs ninja inline -- that decision lives with
-// the CLI session, mediated by the helper script.
+// A context is a project the CLI can run in: a directory plus the
+// settings under plugin.claude.<context>.*. `default` always exists;
+// plugin.claude.contexts names the others.
 //
-// Concurrency: one session globally at a time. A second caller
-// gets a synchronous "busy" reply; no queue.
+// Every prompt is preceded by the reply contract
+// (plugin.claude.contract_path), which is true of the bridge and goes to
+// every context, and then by the context's own brief
+// (plugin.claude.<context>.preamble_path). The default brief is what has
+// the CLI call `scripts/botman-restart.sh` when a daemon restart is
+// required; the plugin takes no part in that decision.
+//
+// Concurrency: one session per context at a time; a second caller for the
+// same context gets a busy reply. Different contexts run side by side.
 //
 // This header is private. The plugin interacts with the core
 // exclusively through cmd / kv / method / proc / task interfaces.
@@ -36,17 +38,25 @@
 #include "task.h"
 #include "userns.h"
 
+#include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/types.h>
+#include <time.h>
 
 // Log tag used by every clam() call in this plugin.
 #define CLAUDE_CTX "claude"
 
-// Maximum assembled-prompt length (preamble + separator + user
-// prompt) passed to the CLI argv. Exceeding this truncates and
-// logs a warning.
-#define CLAUDE_PROMPT_SZ 16384
+// The context that always exists, the size of a context name with its
+// NUL, and how many contexts can be listed and hold a session at once.
+#define CLAUDE_CONTEXT_DEFAULT  "default"
+#define CLAUDE_CONTEXT_NAME_SZ  32
+#define CLAUDE_SLOT_MAX         8
+
+// Maximum assembled-prompt length passed to the CLI argv: two preamble
+// files of CLAUDE_PREAMBLE_MAX and one METHOD_TEXT_SZ line. Exceeding
+// this truncates and logs a warning.
+#define CLAUDE_PROMPT_SZ 20480
 
 // Maximum preamble-file size read from disk. Anything beyond this
 // is truncated with a CLAM_WARN at load time.
@@ -77,47 +87,70 @@ typedef struct
   size_t           len;
 } claude_wait_t;
 
-// Plugin-level KV schema. Registered once by the plugin loader.
-// Values are read per-invocation so `/set kv plugin.claude.model ...`
-// takes effect on the next /claude call without a reload.
+// One context's session. An empty `context` is a free slot.
+typedef struct
+{
+  char   context[CLAUDE_CONTEXT_NAME_SZ];
+  time_t started;
+} claude_slot_t;
+
+// One launch's settings, copied out of KV so a `set kv` mid-session cannot
+// move a string a running session still points at.
+typedef struct
+{
+  char    cli_path[256];
+  char    model[128];            // "" omits --model
+  char    effort[32];            // "" omits --effort
+  char    cwd[512];
+  char    preamble_path[256];
+  char    contract_path[256];
+  char    bctl_path[PATH_MAX];   // absolute
+  int64_t yolo;
+  int64_t timeout;
+  int64_t cap;
+} claude_settings_t;
+
+// A parsed /claude command line.
+typedef struct
+{
+  char        context[CLAUDE_CONTEXT_NAME_SZ];
+  char        model[128];
+  char        effort[32];
+  bool        have_model;
+  bool        have_effort;
+  const char *prompt;   // into the caller's line: the first byte past the flags
+  const char *error;    // static text, or NULL
+} claude_args_t;
+
+static void claude_contexts_changed(const char *key, void *data);
+
+// Global keys: they describe the daemon's host. Read per invocation.
 static const plugin_kv_entry_t claude_kv_schema[] = {
   { "plugin.claude.cli_path", KV_STR, "claude",
-    "Path to the claude CLI executable (PATH lookup if unqualified)",
+    "The claude CLI executable (PATH lookup if unqualified). A context"
+    " may name its own in plugin.claude.<context>.cli_path.",
     NULL },
-  { "plugin.claude.cwd", KV_STR, "",
-    "Working directory for the claude subprocess (empty = inherit parent)."
-    " Must be the project root so the CLI can find the preamble under"
-    " prompts/, the scripts/ helpers, and the build tree.",
+  { "plugin.claude.botmanctl_path", KV_STR, "tools/botmanctl",
+    "The botmanctl binary, exported to a session as BOTMAN_CTL. A"
+    " relative path resolves against the daemon's own directory.",
     NULL },
-  { "plugin.claude.preamble_path", KV_STR, "prompts/claude_builtin.txt",
-    "Path to the preamble file prepended to every claude prompt."
-    " Relative paths resolve against plugin.claude.cwd. Empty value"
-    " disables the preamble entirely.",
+  { "plugin.claude.contract_path", KV_STR, "../prompts/claude_contract.txt",
+    "The reply contract placed ahead of every prompt, in every context."
+    " A relative path resolves against the daemon's own directory."
+    " Empty sends none.",
     NULL },
-  { "plugin.claude.model", KV_STR, "claude-opus-4-8",
-    "Model name passed as --model to the claude CLI", NULL },
-  { "plugin.claude.effort", KV_STR, "medium",
-    "Reasoning effort passed as --effort to the claude CLI"
-    " (low, medium, high, xhigh, max). Empty value omits the flag.",
-    NULL },
-  { "plugin.claude.yolo", KV_INT32, "1",
-    "When nonzero, pass --dangerously-skip-permissions to the CLI."
-    " Zero will stall on the CLI's permission prompt.",
-    NULL },
-  { "plugin.claude.timeout_sec", KV_INT32, "1800",
-    "Subprocess wall-clock timeout in seconds (0 = no watchdog)", NULL },
   { "plugin.claude.stdout_cap_bytes", KV_INT32, "65536",
-    "Maximum captured stdout bytes per invocation", NULL },
+    "Most bytes of a session's output posted back", NULL },
+  { "plugin.claude.contexts", KV_STR, "",
+    "Comma-separated names of the contexts beyond 'default', which"
+    " always exists. Naming one here registers its keys under"
+    " plugin.claude.<name>.*; set this before setting those.",
+    claude_contexts_changed },
+
   { "plugin.claude.pending_ttl_sec", KV_INT32, "600",
     "Seconds a stashed post-restart reply remains valid. On plugin"
     " start, stashed replies older than this are dropped with a"
     " CLAM_WARN rather than delivered.",
-    NULL },
-  { "plugin.claude.botmanctl_path", KV_STR, "build/tools/botmanctl",
-    "Path to the botmanctl binary, exported as BOTMAN_CTL in the"
-    " subprocess environment so scripts/botman-restart.sh knows"
-    " how to reach the daemon. Relative paths resolve against"
-    " plugin.claude.cwd.",
     NULL },
 
   // Runtime state (written by scripts/botman-restart.sh, cleared
@@ -142,6 +175,50 @@ static const plugin_kv_entry_t claude_kv_schema[] = {
     " is pending. Compared against plugin.claude.pending_ttl_sec on"
     " plugin start to drop stale stashes.",
     NULL },
+};
+
+// Per-context keys, registered as plugin.claude.<context>.<suffix>.
+static const plugin_kv_entry_t claude_ctx_schema[] = {
+  { "cwd", KV_STR, "",
+    "The project directory a session of this context runs in. Required:"
+    " a context with no cwd refuses to start.",
+    NULL },
+  { "preamble_path", KV_STR, "",
+    "The project's own brief, placed after the reply contract and ahead"
+    " of the prompt. A relative path resolves against cwd. Empty sends"
+    " none.",
+    NULL },
+  { "model", KV_STR, "",
+    "Model passed as --model. Empty omits the flag and the CLI uses its"
+    " own default.",
+    NULL },
+  { "effort", KV_STR, "medium",
+    "Reasoning effort passed as --effort (low, medium, high, xhigh,"
+    " max). Empty omits the flag.",
+    NULL },
+  { "timeout_sec", KV_INT32, "1800",
+    "Wall-clock limit for one session, in seconds (0 = none)", NULL },
+  { "yolo", KV_INT32, "1",
+    "Nonzero passes --dangerously-skip-permissions. Zero stalls on the"
+    " first permission prompt, since nobody can answer one.",
+    NULL },
+  { "cli_path", KV_STR, "",
+    "A program to run in place of plugin.claude.cli_path for this"
+    " context. It gets the CLI's arguments and must behave as the CLI"
+    " does: reply on stdout, exit status as the result.",
+    NULL },
+};
+
+static const plugin_kv_group_t claude_kv_groups[] = {
+  {
+    .name         = "context",
+    .description  = "A project /claude can run in",
+    .key_prefix   = "plugin.claude.%s.",
+    .prefix_args  = 1,
+    .cmd_name     = "--context",
+    .schema       = claude_ctx_schema,
+    .schema_count = sizeof(claude_ctx_schema) / sizeof(claude_ctx_schema[0]),
+  },
 };
 
 #endif // CLAUDE_INTERNAL
