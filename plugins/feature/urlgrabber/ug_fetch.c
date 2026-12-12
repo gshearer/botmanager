@@ -131,10 +131,10 @@ ug_host_of(const char *url, char *host, size_t cap)
   return(n > 0);
 }
 
-// Refuse loopback / private / link-local hosts so an IRC user cannot aim
-// the fetcher at an internal service. DNS names are allowed — guarding
-// against a name that *resolves* to a private address needs resolution-
-// time inspection and is out of scope for this cosmetic feature.
+// Pass over a URL that spells out a loopback / private / link-local host,
+// before it costs the channel its hold-down. This is the cheap half: a
+// name that *resolves* inward, or a redirect into the LAN, is refused at
+// connect time by curl_request_set_public_only (ug_fetch_submit).
 static bool
 ug_host_is_safe(const char *host)
 {
@@ -595,6 +595,9 @@ ug_fetch_submit(ug_fetch_ctx_t *fc, const char *ua)
   // Idempotent, best-effort, and first to shed on shutdown drain.
   curl_request_set_prio(req, CURL_PRIO_BULK);
   curl_request_set_follow_redirects(req, true);
+
+  // The URL is a stranger's and its title is read out in a channel.
+  curl_request_set_public_only(req);
 
   // Bound the download: the <title> lives in the head, so we ask for only
   // the first slice. Servers that ignore Range are still capped by the

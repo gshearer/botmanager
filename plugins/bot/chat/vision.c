@@ -406,6 +406,9 @@ chatbot_vision_maybe_submit(chatbot_state_t *st, const method_msg_t *msg)
 
   curl_request_set_follow_redirects(req, false);
 
+  // The gate above read the URL; this checks where its name leads.
+  curl_request_set_public_only(req);
+
   // Headers arrive before the body, so this survives a transfer curl
   // aborts mid-download — which is the one failure vision cannot
   // otherwise explain. See the size arm of vision_on_fetch_done.
