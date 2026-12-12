@@ -146,10 +146,14 @@ bool curl_request_set_follow_redirects(curl_request_t *req, bool follow);
 // connection it makes — each redirect hop included — is checked against
 // the address it actually connected to (util_ip_is_public), so a name
 // that resolves to loopback or RFC 1918, or a redirect into one, is
-// refused before a byte of the request is sent. A refusal completes
-// with resp.refused_address set and resp.cancelled clear: libcurl reports
-// it as CURLE_ABORTED_BY_CALLBACK, the code a cancellation wears, and a
-// caller reading the code alone would take it for a shutdown.
+// refused before a byte of the request is sent. The one exception is
+// core.curl.web_server, our own public web server, whose names resolve
+// to a LAN address from in here; ports 80 and 443 only.
+//
+// A refusal completes with resp.refused_address set and resp.cancelled
+// clear: libcurl reports it as CURLE_ABORTED_BY_CALLBACK, the code a
+// cancellation wears, and a caller reading the code alone would take it
+// for a shutdown.
 //
 // For a fetch whose URL came from a stranger, which is the only case
 // that needs it. ⚠ Behind a proxy every connection is to the proxy, so
@@ -444,6 +448,7 @@ typedef struct
   _Atomic uint32_t max_conns;         // max total connections in pool
   _Atomic uint32_t max_host_conns;    // max connections per host
   _Atomic uint32_t verbose;           // enable curl verbose logging
+  _Atomic uint32_t web_server;        // IPv4, host order; 0 = none
   char             user_agent[CURL_UA_SZ]; // default User-Agent string
 } curl_cfg_t;
 

@@ -3,6 +3,7 @@
 #define CURL_INTERNAL
 #include "curl.h"
 
+#include <arpa/inet.h>
 #include <inttypes.h>
 
 // Submit-queue priority helpers
@@ -599,6 +600,21 @@ curl_request_set_public_only(curl_request_t *req)
   return(SUCCESS);
 }
 
+// Is this our own web server's HTTP port? From inside the LAN its public
+// names resolve to a private address (split-horizon DNS), so without
+// this a public-only request could not open a link to our own sites.
+static bool
+curl_is_web_server(const char *ip, int port)
+{
+  uint32_t       allowed = curl_cfg.web_server;
+  struct in_addr a;
+
+  if(allowed == 0 || ip == NULL || (port != 80 && port != 443))
+    return(false);
+
+  return(inet_pton(AF_INET, ip, &a) == 1 && ntohl(a.s_addr) == allowed);
+}
+
 // CURLOPT_PREREQFUNCTION: runs once a connection is up and before the
 // request goes out on it — for every hop, and for a reused connection
 // too — with the address it reached. That is after DNS, which is the
@@ -612,7 +628,8 @@ curl_prereq_public_cb(void *clientp, char *conn_primary_ip,
   (void)conn_local_ip;
   (void)conn_local_port;
 
-  if(util_ip_is_public(conn_primary_ip))
+  if(util_ip_is_public(conn_primary_ip)
+      || curl_is_web_server(conn_primary_ip, conn_primary_port))
     return(CURL_PREREQFUNC_OK);
 
   req->refused_address = true;
@@ -1677,6 +1694,30 @@ curl_register_kv(void)
       curl_kv_changed, NULL, "Enable curl verbose debug output (true/false)");
   kv_register("core.curl.user_agent",      KV_STR,    CURL_DEF_USER_AGENT,
       curl_kv_changed, NULL, "HTTP User-Agent header string");
+  kv_register("core.curl.web_server",      KV_STR,    "",
+      curl_kv_changed, NULL,
+      "IPv4 address of our own web server: the one private address a link"
+      " posted in chat may reach, on ports 80 and 443 (empty = none)");
+}
+
+// The address in core.curl.web_server, host order. Anything that does not
+// parse is 0, no exception at all: a typo must not open the LAN.
+static uint32_t
+curl_web_server_parse(const char *s)
+{
+  struct in_addr a;
+
+  if(s == NULL || s[0] == '\0')
+    return(0);
+
+  if(inet_pton(AF_INET, s, &a) != 1)
+  {
+    clam(CLAM_WARN, "curl",
+        "core.curl.web_server '%s' is not an IPv4 address; ignored", s);
+    return(0);
+  }
+
+  return(ntohl(a.s_addr));
 }
 
 // Load all curl config values from KV into curl_cfg.
@@ -1695,6 +1736,8 @@ curl_load_config(void)
   curl_cfg.max_conns       = (uint32_t)kv_get_uint("core.curl.max_conns");
   curl_cfg.max_host_conns  = (uint32_t)kv_get_uint("core.curl.max_host_conns");
   curl_cfg.verbose         = (uint32_t)kv_get_uint("core.curl.verbose");
+  curl_cfg.web_server      =
+      curl_web_server_parse(kv_get_str("core.curl.web_server"));
 
   ua = kv_get_str("core.curl.user_agent");
 
