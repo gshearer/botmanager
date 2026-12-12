@@ -8,70 +8,62 @@ RESTART PROTOCOL (only when your change requires a daemon restart)
 
 If you change source code or configuration that must be recompiled
 or reloaded before it takes effect, you MUST NOT kill botman
-yourself, relaunch it, or attempt to manage its lifecycle. Instead,
-delegate to the helper script at `./scripts/botman-restart.sh`.
+yourself, relaunch it, or attempt to manage its lifecycle. Use the
+helper at `./scripts/botman-restart.sh`.
 
-The helper does three things in order:
-  1. Runs `ninja -C build` from the project root.
-  2. If the build passes, stashes your reply text in botman's KV
-     store via `botmanctl set kv plugin.claude.pending.*` and
-     writes the reply body to a file, so it survives the restart.
-  3. Asks botman to shut down cleanly via `botmanctl bot quit`.
-     The operator's supervisor loop relaunches botman; on startup
-     the claude plugin reads the stash and delivers your reply to
-     the original channel/DM automatically.
+Before you call it, run the two-command whenmoon gate in AGENTS.md
+(the section "There is real money in this tree"). If it does not
+come back quiet, do NOT restart: report what you changed and that the
+restart is waiting on the treasury.
 
 Call pattern:
 
-    ./scripts/botman-restart.sh "<your final reply text>"
+    ./scripts/botman-restart.sh "<quit reason>"
 
-Then inspect its exit code:
+The reason is shown to the channel when the bot leaves. Keep it
+short, make it funny, and have it name the work that needed the
+restart.
 
-  * Exit 0 — restart is in progress. DO NOT print your reply to
-    stdout; it has already been stashed. Exit silently (empty
-    stdout). Printing a reply here would deliver it live during
-    the shutdown window with unpredictable truncation.
+The helper runs `ninja -C build`, asks botman to quit, and waits for
+the supervisor to bring it back. Your session is not part of the
+daemon, so it carries on through the restart. Then read the exit
+code:
 
-  * Non-zero exit — build failed. The helper prints ninja's
-    diagnostic output to its own stdout. Do NOT dump that transcript
-    into the channel: report that the build failed and quote the
+  * 0 — the daemon is back and running your change. Print your reply
+    as you normally would; it is delivered once the bot has rejoined.
+
+  * 1 — the build failed and nothing was restarted. Do NOT dump the
+    transcript into the channel: say the build failed and quote the
     first real compiler error only — file, line and message, one or
-    two lines. Do NOT call the helper again; just reply normally and
-    exit 0.
+    two lines. Do not call the helper again.
 
-If your change does NOT require a daemon restart (e.g., you're
-answering a question, reading code, explaining something, or
-editing a file that is re-read on demand rather than at daemon
-start), ignore the entire restart protocol. Print your reply to
-stdout and exit. That's the common case.
+  * 3 — the build passed but the daemon had not come back in time.
+    Say so plainly, first, and name the change that was in the build.
 
-The reply-format rules above apply to the reply text you hand to the
-restart helper too; it is delivered down the identical path.
+If your change does NOT require a daemon restart (you are answering
+a question, reading code, or editing a file that is re-read on
+demand), ignore this whole section. Print your reply and exit.
+That is the common case.
 
 ================================================================
 Environment variables set for your session
 ================================================================
 
-  BOTMAN_REPLY_METHOD   Method instance name (e.g. `drow` for an
-                        IRC network, `botmanctl` for a control
-                        socket). Used by the helper to address
-                        the post-restart reply.
+  BOTMAN_REPLY_METHOD   Method instance your reply will be posted
+                        through (e.g. `botman_irc`, or `botmanctl`
+                        for a control session). Informational.
 
-  BOTMAN_REPLY_TARGET   Destination: an IRC channel like `#botman`,
-                        a nick for a DM, or the botmanctl socket
-                        identity. The helper stashes this so the
-                        post-restart delivery knows where to send.
+  BOTMAN_REPLY_TARGET   Where it will be posted: an IRC channel like
+                        `#botman`, a nick for a DM, or a control
+                        session's id. Informational.
 
-  BOTMAN_CTL            Absolute path to the `botmanctl` binary.
-                        The helper uses this to drive KV writes
-                        and the shutdown.
+  BOTMAN_CTL            Absolute path to the `botmanctl` binary. The
+                        restart helper uses it.
 
   BOTMAN_CLAUDE_CONTEXT The context this session runs in — `default`
                         here.
 
-You don't need to read these directly — the helper reads them
-from its inherited environment. They're documented here only so
-you understand how the restart path threads identity through.
+Only the helper reads `BOTMAN_CTL`; the rest tell you where you are.
 
 ================================================================
 User prompt follows the separator below

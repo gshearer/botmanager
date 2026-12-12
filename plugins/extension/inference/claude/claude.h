@@ -1,9 +1,16 @@
 // claude.h -- Claude Code bridge (misc plugin, registers /claude)
 //
 // Exposes a single user command, /claude [--context <name>] <prompt>,
-// gated to the owner identity. Spawns the `claude` CLI via the core
-// proc.c primitive, captures stdout, and replies on the originating
-// method (IRC channel, DM, or botmanctl socket).
+// gated to the owner identity. It starts the `claude` CLI and answers at
+// once; what the CLI prints is posted to the method the command came from
+// (IRC channel, DM, or botmanctl socket) when it ends.
+//
+// A session is a transient systemd user unit, botman-claude-<context>,
+// running scripts/claude-session.sh. The daemon holds no pipe and no child:
+// it learns the outcome from files under ~/.local/share/botmanager/claude/,
+// which a periodic task watches while any session is live. So a crash, a
+// restart or a plugin reload costs a session nothing, and the next start()
+// picks it up from its record.
 //
 // A context is a project the CLI can run in: a directory plus the
 // settings under plugin.claude.<context>.*. `default` always exists;
@@ -62,17 +69,18 @@
 // is truncated with a CLAM_WARN at load time.
 #define CLAUDE_PREAMBLE_MAX 8192
 
-// Retry schedule length for post-restart delivery. Must equal the
-// compile-time length of CLAUDE_DELIVERY_RETRY_DELAYS in claude.c.
-#define CLAUDE_DELIVERY_MAX_ATTEMPTS 4
+// Session files: "<$HOME>/<CLAUDE_STATE_REL>/<context>.<ext>".
+#define CLAUDE_STATE_REL           ".local/share/botmanager/claude"
+#define CLAUDE_PATH_SZ             512
 
-// Heap-allocated context passed to claude_pending_deliver through
-// task_add_deferred. Carries only the attempt index; all other
-// delivery state lives in KV so it survives the restart.
-typedef struct
-{
-  int attempt;                      // 0-based index into the delays table
-} claude_pending_retry_ctx_t;
+#define CLAUDE_POLL_MS             2000
+#define CLAUDE_START_GRACE_SEC     30    // unit up, runner not locked yet
+#define CLAUDE_DELIVER_SETTLE_SEC  5     // method up, channels not joined yet
+#define CLAUDE_SEND_TRIES          3     // refusals by a method that is up
+#define CLAUDE_LAUNCH_TIMEOUT_SEC  20
+
+// Exit status of a session whose runner died without writing one.
+#define CLAUDE_RC_LOST             (-1)
 
 // Wait rig passed through proc_spec_t.user so the calling thread
 // can block on the proc.c waiter thread posting completion.
@@ -87,11 +95,34 @@ typedef struct
   size_t           len;
 } claude_wait_t;
 
-// One context's session. An empty `context` is a free slot.
+typedef enum
+{
+  CLAUDE_SLOT_FREE = 0,
+  CLAUDE_SLOT_STARTING,   // claimed by a command thread, not launched yet
+  CLAUDE_SLOT_RUNNING,    // its unit is up; the poll task watches it
+  CLAUDE_SLOT_DONE        // ended; its reply is waiting to be posted
+} claude_slot_state_t;
+
+// One context's session. The command thread owns a slot while it is
+// STARTING and the poll task owns it from RUNNING on; every read and write
+// of the table itself is under claude_lock.
 typedef struct
 {
-  char   context[CLAUDE_CONTEXT_NAME_SZ];
-  time_t started;
+  claude_slot_state_t state;
+  char    context[CLAUDE_CONTEXT_NAME_SZ];
+  char    method[METHOD_NAME_SZ];      // instance to reply through
+  char    target[METHOD_CHANNEL_SZ];   // route, channel or nick; "" = nobody
+  char    model[128];
+  char    effort[32];
+  time_t  started;
+  time_t  finished;      // when the poll first saw it had ended
+  time_t  avail_since;   // first tick the method was seen up; 0 = not yet
+  int64_t timeout;
+  int64_t daemon;        // pid of the daemon that launched it
+  int     rc;            // exit status, or CLAUDE_RC_LOST
+  uint8_t send_fails;    // sends refused while the method was up
+  bool    route;         // target is a driver route: good for one daemon's life
+  bool    settle;        // wait CLAUDE_DELIVER_SETTLE_SEC after the method is up
 } claude_slot_t;
 
 // One launch's settings, copied out of KV so a `set kv` mid-session cannot
@@ -105,6 +136,7 @@ typedef struct
   char    preamble_path[256];
   char    contract_path[256];
   char    bctl_path[PATH_MAX];   // absolute
+  char    runner_path[PATH_MAX]; // absolute
   int64_t yolo;
   int64_t timeout;
   int64_t cap;
@@ -124,7 +156,7 @@ typedef struct
 
 static void claude_contexts_changed(const char *key, void *data);
 
-// Global keys: they describe the daemon's host. Read per invocation.
+// Global keys: they describe the daemon's host. Read when needed.
 static const plugin_kv_entry_t claude_kv_schema[] = {
   { "plugin.claude.cli_path", KV_STR, "claude",
     "The claude CLI executable (PATH lookup if unqualified). A context"
@@ -146,34 +178,14 @@ static const plugin_kv_entry_t claude_kv_schema[] = {
     " always exists. Naming one here registers its keys under"
     " plugin.claude.<name>.*; set this before setting those.",
     claude_contexts_changed },
-
-  { "plugin.claude.pending_ttl_sec", KV_INT32, "600",
-    "Seconds a stashed post-restart reply remains valid. On plugin"
-    " start, stashed replies older than this are dropped with a"
-    " CLAM_WARN rather than delivered.",
+  { "plugin.claude.runner_path", KV_STR, "../scripts/claude-session.sh",
+    "The script a session's unit runs. A relative path resolves against"
+    " the daemon's own directory.",
     NULL },
-
-  // Runtime state (written by scripts/botman-restart.sh, cleared
-  // by delivery / TTL).
-
-  { "plugin.claude.pending.network", KV_STR, "",
-    "Stashed method instance name (e.g. 'drow') for post-restart"
-    " delivery. Empty when no reply is pending.",
-    NULL },
-  { "plugin.claude.pending.target", KV_STR, "",
-    "Stashed delivery target (channel or nick) for a pending post-"
-    "restart reply. Empty when no reply is pending.",
-    NULL },
-  { "plugin.claude.pending.text_path", KV_STR, "",
-    "Path to the file holding the stashed post-restart reply body."
-    " The helper writes to `.botman-claude-pending-reply` in the"
-    " project root by default. File contents are read on delivery"
-    " and the file is unlinked after success.",
-    NULL },
-  { "plugin.claude.pending.ts", KV_INT64, "0",
-    "Unix seconds the pending reply was stashed. Zero means no reply"
-    " is pending. Compared against plugin.claude.pending_ttl_sec on"
-    " plugin start to drop stale stashes.",
+  { "plugin.claude.deliver_ttl_sec", KV_INT32, "600",
+    "Seconds a finished session's reply waits for its channel to be"
+    " reachable before it is dropped (0 = wait forever). The output"
+    " stays on disk either way.",
     NULL },
 };
 
