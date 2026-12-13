@@ -1282,15 +1282,17 @@ typedef struct
   char defined[LLM_MODEL_NAME_SZ * 2];   // registered names using this id
 } llm_show_offer_t;
 
+// `match` keeps only the ids containing it, in any case; "" keeps all.
 static void
-llm_show_service_models(const cmd_ctx_t *ctx, const char *name)
+llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
+    const char *match)
 {
   static const llm_show_offer_t zero;
 
   llm_show_models_t st;
   llm_show_offer_t *rows;
   db_result_t      *res;
-  const char       *params[1] = { name };
+  const char       *params[2] = { name, match };
   uint32_t          n         = 0;
   uint32_t          total     = 0;
   bool              has_ctx   = false;
@@ -1306,9 +1308,10 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name)
   res = db_result_alloc();
 
   if(db_query_params("SELECT model_id, max_model_len, max_output,"
-      " to_char(created, 'YYYY-MM-DD'), to_char(retires, 'YYYY-MM-DD')"
+      " to_char(created, 'YYYY-MM-DD'), to_char(retires, 'YYYY-MM-DD'),"
+      " strpos(lower(model_id), lower($2)) > 0"
       " FROM llm_service_models WHERE service_name = $1 ORDER BY model_id",
-      params, 1, res) != SUCCESS || !res->ok)
+      params, 2, res) != SUCCESS || !res->ok)
   {
     db_result_free(res);
     cmd_reply(ctx, "error: database unavailable");
@@ -1322,10 +1325,14 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name)
 
   for(uint32_t r = 0; r < total; r++)
   {
-    llm_show_offer_t *o = &rows[n++];
-    const char       *v;
+    llm_show_offer_t *o;
+    const char       *v     = db_result_get(res, r, 5);
     bool              first = true;
 
+    if(v == NULL || v[0] != 't')
+      continue;
+
+    o  = &rows[n++];
     *o = zero;
     strlcpy(o->model_id, db_result_get(res, r, 0), sizeof o->model_id);
 
@@ -1367,8 +1374,22 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name)
 
   snprintf(left, sizeof(left), CLR_BOLD "%s" CLR_RESET "  ·  models offered",
       name);
-  snprintf(cell, sizeof(cell), "%u listed", total);
+
+  if(match[0] != '\0')
+    snprintf(cell, sizeof(cell), "%u of %u listed", n, total);
+  else
+    snprintf(cell, sizeof(cell), "%u listed", total);
+
   llm_show_title(ctx, left, cell);
+
+  if(total > 0 && n == 0)
+  {
+    snprintf(line, sizeof(line), "  " CLR_GRAY "no model id contains"
+        CLR_RESET " %s", match);
+    cmd_reply(ctx, line);
+    mem_free(rows);
+    return;
+  }
 
   if(n == 0)
   {
@@ -1469,11 +1490,12 @@ cmd_show_llm_service(const cmd_ctx_t *ctx)
   {
     if(strcmp(ctx->parsed->argv[1], "models") != 0)
     {
-      cmd_reply(ctx, "usage: show llm service [<name> [models]]");
+      cmd_reply(ctx, "usage: show llm service [<name> [models [text]]]");
       return;
     }
 
-    llm_show_service_models(ctx, ctx->parsed->argv[0]);
+    llm_show_service_models(ctx, ctx->parsed->argv[0],
+        ctx->parsed->argc >= 3 ? ctx->parsed->argv[2] : "");
     return;
   }
 

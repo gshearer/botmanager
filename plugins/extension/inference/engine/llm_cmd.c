@@ -1855,6 +1855,7 @@ static const cmd_arg_desc_t ad_show_model[] = {
 static const cmd_arg_desc_t ad_show_service[] = {
   { "name",   CMD_ARG_NONE, CMD_ARG_OPTIONAL, LLM_MODEL_NAME_SZ - 1, NULL },
   { "action", CMD_ARG_NONE, CMD_ARG_OPTIONAL, 16,                    NULL },
+  { "text",   CMD_ARG_NONE, CMD_ARG_OPTIONAL, LLM_MODEL_ID_SZ - 1,   NULL },
 };
 
 static void
@@ -2251,7 +2252,7 @@ static const cmd_decl_t show_llm_model_decl = {
 static const cmd_decl_t show_llm_service_decl = {
   .module      = "llm",
   .name        = "service",
-  .usage       = "show llm service [<name> [models]]",
+  .usage       = "show llm service [<name> [models [text]]]",
   .description = "Show LLM services: all, one, or the models one offers",
   .help_long   =
       "  show llm service                every service in a table\n"
@@ -2259,9 +2260,13 @@ static const cmd_decl_t show_llm_service_decl = {
       "  show llm service <name> models  what the service offers, and which\n"
       "                                  of those are registered as models\n"
       "\n"
+      "Add [text] after models to list only the ids that contain it,\n"
+      "upper or lower case alike. It is plain text, not a pattern.\n"
+      "\n"
       "Examples:\n"
       "  show llm service\n"
-      "  show llm service gemini models",
+      "  show llm service gemini models\n"
+      "  show llm service gemini models neon",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
