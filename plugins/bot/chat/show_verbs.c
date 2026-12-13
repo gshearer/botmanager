@@ -5,6 +5,7 @@
 #include "chatbot.h"
 #include "colors.h"
 #include "db.h"
+#include "display.h"
 #include "dispatch.h"
 #include "inference.h"
 
@@ -633,185 +634,340 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   }
 }
 
-// ---- /show bot <name> llm interests -----------------------------------
-// List the bot's registered acquisition topics with per-topic runtime
-// stats from acquire_topic_stats. Snapshot comes from the acquire
-// engine (no direct registry access); stats come from a single JOIN-
-// shaped SELECT keyed on bot_name.
+// ---- /show bot <name> interests ---------------------------------------
+//
+// What the bot's personality asked for: each topic, how much of the bot's
+// own curiosity it gets, who it is for, and every name that starts a
+// lookup. What the engine has done with them is `show acquire topics
+// <bot>`, which is why nothing is counted here.
+//
+// The rows come from the bot's own cache and not from the engine. The
+// cache is what an inbound line is scanned against, and it stands even
+// when the engine refused the registration.
 
-// Stack-resident row of acquire_topic_stats columns collected for the
-// bot. `found` distinguishes "row exists in DB" from "no stats row yet"
-// so we can render "-" where the topic has never fired.
+#define VERB_INTERESTS_LABEL  9     // the `label : value` column
+#define VERB_INTERESTS_WRAP   24    // the names column never wraps tighter
+#define VERB_INTERESTS_NONE   CLR_GRAY "—" CLR_RESET
+
 typedef struct
 {
-  char      topic_name[ACQUIRE_TOPIC_NAME_SZ];
-  bool      found;
-  char      last_proactive[16];   // "MM-DD HH:MMZ" or "-"
-  char      last_reactive [16];
-  uint64_t  total_queries;
-  uint64_t  total_ingested;
-} verb_interests_stats_t;
+  char     name [ACQUIRE_TOPIC_NAME_SZ];
+  char     who  [ACQUIRE_INTERESTED_MAX * (ACQUIRE_NICK_SZ + 2)];
+  char     names[ACQUIRE_KEYWORDS_MAX][ACQUIRE_KEYWORD_SZ];
+  size_t   n_names;       // its other names; the topic's own is `name`
+  size_t   n_feeds;
+  uint32_t attention;
+} verb_interest_t;
 
-static void
-verb_interests_load_stats(const char *bot_name,
-    verb_interests_stats_t *out, size_t n_out)
+// Fills `rows`, which holds CHATBOT_TOPIC_CACHE_MAX, and names the
+// personality the topics were read from.
+static size_t
+verb_interests_snapshot(chatbot_state_t *st, verb_interest_t *rows,
+    char *persona, size_t cap)
 {
-  db_result_t *r;
-  char sql[512];
-  char *bot_esc;
+  size_t n;
 
-  if(n_out == 0)
-    return;
+  pthread_rwlock_rdlock(&st->lock);
 
-  bot_esc = db_escape(bot_name);
+  n = st->n_topics;
 
-  if(bot_esc == NULL)
-    return;
+  strlcpy(persona, st->registered_persona[0] != '\0'
+      ? st->registered_persona : st->active_name, cap);
 
-  snprintf(sql, sizeof(sql),
-      "SELECT topic_name,"
-      " COALESCE(to_char(last_proactive AT TIME ZONE 'UTC',"
-      "   'MM-DD HH24:MI\"Z\"'), '-'),"
-      " COALESCE(to_char(last_reactive  AT TIME ZONE 'UTC',"
-      "   'MM-DD HH24:MI\"Z\"'), '-'),"
-      " total_queries, total_ingested"
-      " FROM acquire_topic_stats WHERE bot_name = '%s'",
-      bot_esc);
-
-  mem_free(bot_esc);
-
-  r = db_result_alloc();
-
-  if(db_query(sql, r) != SUCCESS || !r->ok)
+  for(size_t i = 0; i < n; i++)
   {
-    db_result_free(r);
-    return;
-  }
+    const acquire_topic_t *t = &st->topics[i];
+    verb_interest_t       *r = &rows[i];
 
-  for(uint32_t i = 0; i < r->rows; i++)
-  {
-    const char *tn = db_result_get(r, i, 0);
+    strlcpy(r->name, t->name, sizeof r->name);
 
-    if(tn == NULL)
-      continue;
+    r->attention = t->proactive_weight;
+    r->n_feeds   = t->n_feeds;
+    r->n_names   = 0;
+    r->who[0]    = '\0';
 
-    // Linear scan: n_out is tiny (personality-capped handful).
-    for(size_t j = 0; j < n_out; j++)
+    for(size_t k = 0; k < t->n_interested; k++)
     {
-      const char *lp;
-      const char *lr;
-      const char *tq;
-      const char *tin;
+      if(k > 0)
+        strlcat(r->who, ", ", sizeof r->who);
 
-      if(strcmp(out[j].topic_name, tn) != 0)
-        continue;
-
-      lp = db_result_get(r, i, 1);
-      lr = db_result_get(r, i, 2);
-      tq = db_result_get(r, i, 3);
-      tin = db_result_get(r, i, 4);
-
-      snprintf(out[j].last_proactive, sizeof(out[j].last_proactive),
-          "%s", lp != NULL ? lp : "-");
-      snprintf(out[j].last_reactive,  sizeof(out[j].last_reactive),
-          "%s", lr != NULL ? lr : "-");
-      out[j].total_queries  = (tq  != NULL) ? strtoull(tq,  NULL, 10) : 0;
-      out[j].total_ingested = (tin != NULL) ? strtoull(tin, NULL, 10) : 0;
-      out[j].found          = true;
-      break;
+      strlcat(r->who, t->interested[k], sizeof r->who);
     }
+
+    // Slot 0 is the topic's own name (interests.c).
+    for(size_t k = 1; k < t->n_keywords; k++)
+      strlcpy(r->names[r->n_names++], t->keywords[k], sizeof r->names[0]);
   }
 
-  db_result_free(r);
+  pthread_rwlock_unlock(&st->lock);
+
+  return(n);
 }
 
 static void
-verb_llm_interests(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
+verb_interests_title(const cmd_ctx_t *ctx, const char *bot,
+    const char *right)
 {
-  enum { VERB_INTERESTS_CAP = 32 };
+  char   line[512];
+  size_t used;
+  size_t rlen = display_vis_len(right);
+  int    pad  = 1;
 
-  char line[512];
-  char header[256];
-  verb_interests_stats_t stats[VERB_INTERESTS_CAP];
-  const char *name;
-  acquire_topic_t *topics;
-  size_t n;
+  snprintf(line, sizeof(line), CLR_BOLD "%s" CLR_RESET "  ·  interests",
+      bot);
 
-  (void)rest;
+  used = display_vis_len(line);
 
-  name = bot_inst_name(bot);
+  if(used + rlen + 1 < DISPLAY_COLS)
+    pad = (int)(DISPLAY_COLS - used - rlen);
 
-  // A generous but bounded snapshot buffer; acquire topics are
-  // personality-capped to a handful per bot. It lives on the heap
-  // because one acquire_topic_t is ~11 KB and a command runs on a
-  // pool worker, whose stack is nothing like a main thread's.
-  topics = mem_alloc("chatbot", "interests_snapshot",
-      sizeof(*topics) * VERB_INTERESTS_CAP);
-
-  n = acquire_get_topic_snapshot(name, topics, VERB_INTERESTS_CAP);
-
-  if(n == 0)
+  if(right[0] != '\0')
   {
-    mem_free(topics);
-    cmd_reply(ctx, "no acquisition topics registered");
+    char note[256];
+
+    snprintf(note, sizeof(note), "%*s" CLR_GRAY "%s" CLR_RESET, pad, "",
+        right);
+    display_cat(line, sizeof(line), note);
+  }
+
+  cmd_reply(ctx, line);
+}
+
+static void
+verb_interests_cell(char *line, size_t cap, const char *text, int width,
+    bool right)
+{
+  char cell[512];
+
+  strlcpy(cell, text, sizeof cell);
+
+  if(right)
+    display_align_right(cell, sizeof cell, width);
+  else
+    display_align_left(cell, sizeof cell, width);
+
+  display_cat(line, cap, cell);
+  display_cat(line, cap, "  ");
+}
+
+// `attention` as a personality writes it: the word where there is one
+// (mp_attention_from_obj).
+static void
+verb_interests_attention(uint32_t w, char *out, size_t cap)
+{
+  switch(w)
+  {
+    case 0:   strlcpy(out, CLR_GRAY "off" CLR_RESET, cap); break;
+    case 25:  strlcpy(out, "low",    cap);                 break;
+    case 50:  strlcpy(out, "normal", cap);                 break;
+    case 100: strlcpy(out, "high",   cap);                 break;
+    default:  snprintf(out, cap, "%u", w);                 break;
+  }
+}
+
+// Ends the row. The names are what this view is read for — any of them
+// inside a chat line starts a lookup — so none is cut: a list too long
+// for the line carries on under its own column.
+static void
+verb_interests_names(const cmd_ctx_t *ctx, char *line, size_t cap,
+    const verb_interest_t *r)
+{
+  int col    = (int)display_vis_len(line);
+  int budget = DISPLAY_COLS - col;
+  int used   = 0;
+
+  if(budget < VERB_INTERESTS_WRAP)
+    budget = VERB_INTERESTS_WRAP;
+
+  if(r->n_names == 0)
+    display_cat(line, cap, VERB_INTERESTS_NONE);
+
+  for(size_t k = 0; k < r->n_names; k++)
+  {
+    bool last = k + 1 == r->n_names;
+    int  need = (int)display_vis_len(r->names[k]) + (last ? 0 : 1);
+
+    if(used > 0 && used + 1 + need > budget)
+    {
+      cmd_reply(ctx, line);
+      snprintf(line, cap, "%*s", col, "");
+      used = 0;
+    }
+
+    if(used > 0)
+    {
+      display_cat(line, cap, " ");
+      used++;
+    }
+
+    display_cat(line, cap, r->names[k]);
+
+    if(!last)
+      display_cat(line, cap, ",");
+
+    used += need;
+  }
+
+  cmd_reply(ctx, line);
+}
+
+// Why a bot follows nothing, asked in the order the registration pass
+// gives up in (chatbot_register_interests).
+static void
+verb_interests_none(const cmd_ctx_t *ctx, const char *bot,
+    const char *persona)
+{
+  chatbot_personality_t p;
+  const char           *corpus = kv_get_bot_str(bot, "acquired_corpus");
+  char                  line[512];
+  bool                  declared;
+
+  if(corpus == NULL || corpus[0] == '\0')
+  {
+    snprintf(line, sizeof(line), "  follows nothing: bot.%s.acquired_corpus"
+        " is not set, so it has nowhere to keep what it finds", bot);
+    cmd_reply(ctx, line);
     return;
   }
 
-  memset(stats, 0, sizeof(stats));
-
-  for(size_t i = 0; i < n; i++)
+  if(persona[0] == '\0')
   {
-    // The snapshot crosses a plugin boundary; bound the read to the field
-    // it came from rather than trusting it to be terminated.
-    snprintf(stats[i].topic_name, sizeof(stats[i].topic_name),
-        "%.*s", (int)sizeof(topics[i].name) - 1, topics[i].name);
-    snprintf(stats[i].last_proactive, sizeof(stats[i].last_proactive),
-        "%s", "-");
-    snprintf(stats[i].last_reactive,  sizeof(stats[i].last_reactive),
-        "%s", "-");
+    cmd_reply(ctx, "  follows nothing: no personality is bound to it");
+    return;
   }
 
-  verb_interests_load_stats(name, stats, n);
+  if(chatbot_personality_read(persona, &p) != SUCCESS)
+  {
+    snprintf(line, sizeof(line), "  " CLR_RED "follows nothing" CLR_RESET
+        ": personality '%s' could not be read", persona);
+    cmd_reply(ctx, line);
+    return;
+  }
 
-  snprintf(header, sizeof(header),
-      CLR_BOLD "interests" CLR_RESET " (%zu topic%s)",
-      n, (n == 1) ? "" : "s");
-  cmd_reply(ctx, header);
+  declared = p.interests_json != NULL && p.interests_json[0] != '\0';
+
+  chatbot_personality_free(&p);
+
+  if(declared)
+    snprintf(line, sizeof(line), "  " CLR_RED "follows nothing" CLR_RESET
+        ": personality '%s' declares interests and none are in force — "
+        CLR_CYAN "bot %s refresh_prompts" CLR_RESET " says why", persona,
+        bot);
+  else
+    snprintf(line, sizeof(line), "  follows nothing: personality '%s'"
+        " declares no interests", persona);
+
+  cmd_reply(ctx, line);
+}
+
+static void
+verb_interests(const cmd_ctx_t *ctx)
+{
+  chatbot_state_t *st      = bot_get_handle(ctx->bot);
+  const char      *bot     = bot_inst_name(ctx->bot);
+  int              w_topic = (int)strlen("topic");
+  int              w_who   = (int)strlen("for");
+  bool             col_who = false;
+  bool             col_fed = false;
+  verb_interest_t *rows;
+  size_t           n;
+  char             persona[CHATBOT_PERSONALITY_NAME_SZ];
+  char             line[1024];
+  char             cell[512];
+
+  if(st == NULL)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "bot has no chatbot state");
+    return;
+  }
+
+  // On the heap: thirty-two rows of names is more than a pool worker's
+  // stack should be asked for.
+  rows = mem_alloc("chatbot", "interests_rows",
+      sizeof(*rows) * CHATBOT_TOPIC_CACHE_MAX);
+
+  n = verb_interests_snapshot(st, rows, persona, sizeof persona);
+
+  if(n == 0)
+  {
+    mem_free(rows);
+    verb_interests_title(ctx, bot, "");
+    verb_interests_none(ctx, bot, persona);
+    return;
+  }
 
   for(size_t i = 0; i < n; i++)
   {
-    char care[ACQUIRE_INTERESTED_MAX * (ACQUIRE_NICK_SZ + 1) + 8] = {0};
+    if((int)display_vis_len(rows[i].name) > w_topic)
+      w_topic = (int)display_vis_len(rows[i].name);
 
-    // `for=` only appears on a topic that declares one — most do not,
-    // and an empty column on every row would cost width the two
-    // timestamps already spent.
-    if(topics[i].n_interested > 0)
+    if((int)display_vis_len(rows[i].who) > w_who)
+      w_who = (int)display_vis_len(rows[i].who);
+
+    col_who = col_who || rows[i].who[0] != '\0';
+    col_fed = col_fed || rows[i].n_feeds > 0;
+  }
+
+  snprintf(cell, sizeof(cell), "%zu topic%s from personality %s", n,
+      n == 1 ? "" : "s", persona);
+  verb_interests_title(ctx, bot, cell);
+
+  // A column no topic uses says nothing, and is not drawn
+  // (include/display.h).
+  strlcpy(line, "  " CLR_BOLD, sizeof line);
+  verb_interests_cell(line, sizeof(line), "topic",     w_topic, false);
+  verb_interests_cell(line, sizeof(line), "attention", 9,       false);
+
+  if(col_who)
+    verb_interests_cell(line, sizeof(line), "for", w_who, false);
+
+  if(col_fed)
+    verb_interests_cell(line, sizeof(line), "feeds", 5, true);
+
+  display_cat(line, sizeof(line), "also called" CLR_RESET);
+  cmd_reply_table_head(ctx, line);
+
+  for(size_t i = 0; i < n; i++)
+  {
+    const verb_interest_t *r = &rows[i];
+
+    strlcpy(line, "  ", sizeof line);
+
+    snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, r->name);
+    verb_interests_cell(line, sizeof(line), cell, w_topic, false);
+
+    verb_interests_attention(r->attention, cell, sizeof cell);
+    verb_interests_cell(line, sizeof(line), cell, 9, false);
+
+    if(col_who)
+      verb_interests_cell(line, sizeof(line),
+          r->who[0] != '\0' ? r->who : VERB_INTERESTS_NONE, w_who, false);
+
+    if(col_fed)
     {
-      size_t w = (size_t)snprintf(care, sizeof(care), "  for=");
+      if(r->n_feeds > 0)
+        snprintf(cell, sizeof(cell), "%zu", r->n_feeds);
+      else
+        strlcpy(cell, VERB_INTERESTS_NONE, sizeof cell);
 
-      for(size_t k = 0; k < topics[i].n_interested && w < sizeof(care); k++)
-        w += (size_t)snprintf(care + w, sizeof(care) - w, "%s%.*s",
-            k > 0 ? "," : "",
-            (int)sizeof(topics[i].interested[k]) - 1,
-            topics[i].interested[k]);
+      verb_interests_cell(line, sizeof(line), cell, 5, true);
     }
 
-    snprintf(line, sizeof(line),
-        "  %-26.*s attention=%-3u names=%-2zu"
-        "  q=%-4" PRIu64 " ing=%-4" PRIu64
-        "  proactive=%-12s reactive=%s%s",
-        (int)sizeof(topics[i].name) - 1, topics[i].name,
-        topics[i].proactive_weight,
-        topics[i].n_keywords,
-        stats[i].total_queries,
-        stats[i].total_ingested,
-        stats[i].last_proactive,
-        stats[i].last_reactive,
-        care);
-    cmd_reply(ctx, line);
+    verb_interests_names(ctx, line, sizeof(line), r);
   }
 
-  mem_free(topics);
+  mem_free(rows);
+
+  snprintf(line, sizeof(line), "  %-*s : " CLR_CYAN "show acquire topics %s"
+      "%s%s" CLR_RESET, VERB_INTERESTS_LABEL, "activity", bot,
+      col_fed ? "  ·  show acquire feeds " : "", col_fed ? bot : "");
+  cmd_reply(ctx, line);
+
+  snprintf(line, sizeof(line), "  %-*s : " CLR_CYAN "bot %s refresh_prompts"
+      CLR_RESET CLR_GRAY " · after an edit to the personality's interests"
+      CLR_RESET, VERB_INTERESTS_LABEL, "re-read", bot);
+  cmd_reply(ctx, line);
 }
 
 // ---- /show extract {root,stats} ---------------------------------------
@@ -887,12 +1043,6 @@ static void
 verb_llm_knowledge_wrapper(const cmd_ctx_t *ctx)
 {
   verb_llm_knowledge(ctx, ctx->bot, ctx->args);
-}
-
-static void
-verb_llm_interests_wrapper(const cmd_ctx_t *ctx)
-{
-  verb_llm_interests(ctx, ctx->bot, ctx->args);
 }
 
 static void
@@ -1043,20 +1193,38 @@ static const cmd_decl_t show_bot_interests_decl = {
   .module      = "llm",
   .name        = "interests",
   .usage       = "show bot <name> interests",
-  .description = "List registered acquisition topics with per-topic runtime"
-                 " stats",
+  .description = "What a bot follows, for whom, and what sets it off",
   .help_long   =
-      "The news topics the bot's persona declares under 'interests:',\n"
-      "one row each: how much attention it gets, how many search names\n"
-      "it has, searches run (q) and items gathered (ing), when it last\n"
-      "searched on its own and in reaction to chat (UTC), and who it is\n"
-      "for when the topic names people. After editing the interests\n"
-      "block, 'bot <name> refresh_prompts' re-reads it.",
+      "The topics the bot's personality declares under interests:, as\n"
+      "the bot read them, in the order they were written.\n"
+      "\n"
+      "  topic        what it follows. This is also what the bot searches\n"
+      "               for when it goes looking of its own accord.\n"
+      "  attention    how much of that looking the topic gets: off, low,\n"
+      "               normal, high, or a number from 0 to 100. off only\n"
+      "               stops the bot going looking - a mention in chat\n"
+      "               still has the topic looked up.\n"
+      "  for          the people it is for. When something new turns up\n"
+      "               the bot prefers a room one of them is in, and is\n"
+      "               asked to address them. A topic that names nobody\n"
+      "               is for the room.\n"
+      "  feeds        feeds it watches (show acquire feeds <name>)\n"
+      "  also called  its other names, from aka. The topic or any of\n"
+      "               these anywhere in a chat line - inside a longer\n"
+      "               word too - has it looked up.\n"
+      "\n"
+      "A column no topic uses is not drawn. This is what the personality\n"
+      "asked for; what has been found is show acquire topics <name>.\n"
+      "After an edit to the block, bot <name> refresh_prompts re-reads\n"
+      "it and says what it parsed.\n"
+      "\n"
+      "Example:\n"
+      "  show bot hedgehogg interests",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = verb_llm_interests_wrapper,
+  .cb          = verb_interests,
   .parent_path = "show/bot",
 };
 
