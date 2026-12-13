@@ -906,6 +906,64 @@ cmd_llm_service(const cmd_ctx_t *ctx)
   cmd_reply(ctx, "usage: llm service <name> refresh");
 }
 
+// The context window `service`'s cached /models listing publishes for
+// `model_id`, or 0 when it publishes none. An id the listing does not
+// carry is remarked on, never refused: a listing can be stale or partial.
+//
+// A miss means one of two very different things, and saying "warning"
+// for both taught operators to read a benign one as a rejection. A
+// service's listing is fetched asynchronously when it is added, so
+// naming a model in the first seconds of a new service's life always
+// misses — there was nothing to check against. Only a miss against a
+// listing we actually hold says anything about the id.
+static uint32_t
+llm_listing_window(const cmd_ctx_t *ctx, const char *service,
+    const char *model_id)
+{
+  const char  *params[2]    = { service, model_id };
+  db_result_t *res          = db_result_alloc();
+  uint32_t     window       = 0;
+  bool         listed       = false;
+  bool         have_listing = false;
+
+  if(db_query_params("SELECT max_model_len FROM llm_service_models"
+      " WHERE service_name = $1 AND model_id = $2", params, 2, res) == SUCCESS
+      && res->ok && res->rows > 0)
+  {
+    const char *ml = db_result_get(res, 0, 0);
+
+    listed = true;
+
+    if(ml != NULL && ml[0] != '\0')
+      window = (uint32_t)strtoul(ml, NULL, 10);
+  }
+
+  db_result_free(res);
+
+  if(listed)
+    return(window);
+
+  res = db_result_alloc();
+
+  if(db_query_params("SELECT 1 FROM llm_service_models"
+      " WHERE service_name = $1 LIMIT 1", params, 1, res) == SUCCESS
+      && res->ok && res->rows > 0)
+    have_listing = true;
+
+  db_result_free(res);
+
+  if(have_listing)
+    cmd_reply(ctx, "warning: this service's /models list does not advertise "
+        "that model_id — using it anyway (check the spelling against "
+        "`show llm service <name> models`)");
+  else
+    cmd_reply(ctx, "note: this service has no cached /models list yet, so "
+        "the model_id could not be verified — it is fetched in the "
+        "background when a service is added (`llm service <name> refresh`)");
+
+  return(0);
+}
+
 // -----------------------------------------------------------------------
 // Model CRUD
 // -----------------------------------------------------------------------
@@ -923,7 +981,6 @@ cmd_llm_add_model(const cmd_ctx_t *ctx)
   char        *e_mid;
   db_result_t *res;
   uint32_t     max_ctx;
-  bool         in_cache;
   char         sql[2048];
   if(ctx->parsed == NULL || ctx->parsed->argc < 4)
   {
@@ -966,11 +1023,7 @@ cmd_llm_add_model(const cmd_ctx_t *ctx)
 
   db_result_free(res);
 
-  // Seed max_context from the cached /models entry when present; warn
-  // (non-fatal) if the model_id isn't in the service's cache yet.
-  e_mid    = db_escape(model_id);
-  max_ctx  = llm_cfg.max_context_tokens;
-  in_cache = false;
+  e_mid = db_escape(model_id);
 
   if(e_mid == NULL)
   {
@@ -979,51 +1032,10 @@ cmd_llm_add_model(const cmd_ctx_t *ctx)
     return;
   }
 
-  snprintf(sql, sizeof(sql),
-      "SELECT max_model_len FROM llm_service_models "
-      "WHERE service_name='%s' AND model_id='%s'", e_svc, e_mid);
-  res = db_result_alloc();
+  max_ctx = llm_listing_window(ctx, service, model_id);
 
-  if(db_query(sql, res) == SUCCESS && res->ok && res->rows > 0)
-  {
-    const char *ml = db_result_get(res, 0, 0);
-    in_cache = true;
-
-    if(ml != NULL && ml[0] != '\0')
-      max_ctx = (uint32_t)strtoul(ml, NULL, 10);
-  }
-
-  db_result_free(res);
-
-  // A miss means one of two very different things, and saying "warning"
-  // for both taught operators to read a benign one as a rejection. A
-  // service's listing is fetched asynchronously when it is added, so
-  // registering a model in the first seconds of a new service's life
-  // always misses — there was nothing to check against. Only a miss
-  // against a listing we actually hold says anything about the id.
-  if(!in_cache)
-  {
-    bool have_listing = false;
-
-    snprintf(sql, sizeof(sql),
-        "SELECT 1 FROM llm_service_models WHERE service_name='%s' LIMIT 1",
-        e_svc);
-    res = db_result_alloc();
-
-    if(db_query(sql, res) == SUCCESS && res->ok && res->rows > 0)
-      have_listing = true;
-
-    db_result_free(res);
-
-    if(have_listing)
-      cmd_reply(ctx, "warning: this service's /models list does not advertise "
-          "that model_id — adding anyway (check the spelling against "
-          "`show llm service <name> models`)");
-    else
-      cmd_reply(ctx, "note: this service has no cached /models list yet, so "
-          "the model_id could not be verified — it is fetched in the "
-          "background when a service is added (`llm service <name> refresh`)");
-  }
+  if(max_ctx == 0)
+    max_ctx = llm_cfg.max_context_tokens;
 
   e_name = db_escape(name);
 
@@ -1133,7 +1145,7 @@ llm_model_update(const cmd_ctx_t *ctx, const char *name, const char *assign)
 {
   char        *e_name;
   db_result_t *res;
-  char         sql[256];
+  char         sql[1024];
   char         msg[512];
 
   e_name = db_escape(name);
@@ -1171,10 +1183,96 @@ llm_model_update(const cmd_ctx_t *ctx, const char *name, const char *assign)
   return(true);
 }
 
+// /llm set model <name> id <model_id>
+//
+// The registry name is what people type and what every KV and list names
+// (plugin.ask.models, llm.model.<name>.*), so a vendor's next model
+// arrives behind the same name. What the engine learned about the old id
+// stays with the old id: directives are keyed by (service, model_id).
+//
+// max_context belongs to the id, not the name, so it moves too when the
+// service publishes one. Where it does not, the old figure stands and the
+// reply says so -- a guess would size prompts against a number nobody gave.
+//
+// An embed model is refused. Its stored vectors are only comparable with
+// vectors from the same model, and a name that silently changed model
+// would leave every recall comparing the two.
+static void
+llm_model_set_id(const cmd_ctx_t *ctx, const char *name, const char *value)
+{
+  const char  *model_id = llm_model_id_canon(value);
+  llm_model_t  m;
+  char        *e_mid;
+  uint32_t     window;
+  char         assign[LLM_MODEL_ID_SZ * 2 + 64];
+  char         msg[1024];
+
+  if(llm_models_snapshot(name, &m) != SUCCESS)
+  {
+    snprintf(msg, sizeof(msg), "no such model: %s", name);
+    cmd_reply(ctx, msg);
+    return;
+  }
+
+  if(m.kind == LLM_KIND_EMBED)
+  {
+    cmd_reply(ctx, "error: an embed model cannot be repointed — vectors"
+        " already stored came from the old model and do not compare with"
+        " the new one's. Register the new model under its own name.");
+    return;
+  }
+
+  if(model_id[0] == '\0')
+  {
+    cmd_reply(ctx, "error: id must be the provider's model id");
+    return;
+  }
+
+  if(strcmp(m.model_id, model_id) == 0)
+  {
+    snprintf(msg, sizeof(msg), "%s is already %s", name, model_id);
+    cmd_reply(ctx, msg);
+    return;
+  }
+
+  e_mid = db_escape(model_id);
+
+  if(e_mid == NULL)
+  {
+    cmd_reply(ctx, "error: database unavailable");
+    return;
+  }
+
+  window = llm_listing_window(ctx, m.service_name, model_id);
+
+  if(window > 0)
+  {
+    snprintf(assign, sizeof(assign), "model_id='%s', max_context=%u",
+        e_mid, window);
+    snprintf(msg, sizeof(msg), "%s is now %s (was %s); max_context = %u"
+        " tokens, from the service's list", name, model_id, m.model_id,
+        window);
+  }
+
+  else
+  {
+    snprintf(assign, sizeof(assign), "model_id='%s'", e_mid);
+    snprintf(msg, sizeof(msg), "%s is now %s (was %s); max_context is still"
+        " %u tokens — no published figure to take, so check it", name,
+        model_id, m.model_id, m.max_context);
+  }
+
+  mem_free(e_mid);
+
+  if(llm_model_update(ctx, name, assign))
+    cmd_reply(ctx, msg);
+}
+
+// /llm set model <name> id <model_id>
 // /llm set model <name> max_context <tokens>
 // /llm set model <name> enabled <on|off>
 //
-// max_context is otherwise seeded once, at `llm add model`, from the
+// max_context is otherwise seeded at `llm add model` or by `id`, from the
 // service's cached /models entry — and only a vLLM-style service
 // publishes max_model_len there. Gemini and OpenAI rows therefore land
 // on the llm.max_context_tokens placeholder and had no way off it,
@@ -1201,14 +1299,20 @@ cmd_llm_set_model(const cmd_ctx_t *ctx)
 
   if(ctx->parsed == NULL || ctx->parsed->argc < 3)
   {
-    cmd_reply(ctx, "usage: llm set model <name> max_context <tokens>"
-        "  |  enabled <on|off>");
+    cmd_reply(ctx, "usage: llm set model <name> id <model_id>"
+        "  |  max_context <tokens>  |  enabled <on|off>");
     return;
   }
 
   name  = ctx->parsed->argv[0];
   field = ctx->parsed->argv[1];
   value = ctx->parsed->argv[2];
+
+  if(strcasecmp(field, "id") == 0)
+  {
+    llm_model_set_id(ctx, name, value);
+    return;
+  }
 
   if(strcasecmp(field, "max_context") == 0)
   {
@@ -1242,7 +1346,8 @@ cmd_llm_set_model(const cmd_ctx_t *ctx)
 
   else
   {
-    cmd_reply(ctx, "error: settable fields are 'max_context' and 'enabled'");
+    cmd_reply(ctx, "error: settable fields are 'id', 'max_context' and"
+        " 'enabled'");
     return;
   }
 
@@ -1716,7 +1821,7 @@ static const cmd_arg_desc_t ad_del_one[] = {
 static const cmd_arg_desc_t ad_set_model[] = {
   { "name",  CMD_ARG_NONE, CMD_ARG_REQUIRED, LLM_MODEL_NAME_SZ - 1, NULL },
   { "field", CMD_ARG_NONE, CMD_ARG_REQUIRED, 32,                    NULL },
-  { "value", CMD_ARG_NONE, CMD_ARG_REQUIRED, 20,                    NULL },
+  { "value", CMD_ARG_NONE, CMD_ARG_REQUIRED, LLM_MODEL_ID_SZ - 1,   NULL },
 };
 
 static const cmd_arg_desc_t ad_set_service[] = {
@@ -1774,7 +1879,8 @@ cmd_llm_del_usage(const cmd_ctx_t *ctx)
 static void
 cmd_llm_set_usage(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: llm set model <name> max_context <tokens>");
+  cmd_reply(ctx, "usage: llm set model <name> id <model_id>");
+  cmd_reply(ctx, "       llm set model <name> max_context <tokens>");
   cmd_reply(ctx, "       llm set model <name> enabled <on|off>");
   cmd_reply(ctx, "       llm set service <name> url <base_url>");
   cmd_reply(ctx, "       llm set service <name> api <openai|anthropic|google>");
@@ -1858,7 +1964,7 @@ static const cmd_decl_t llm_add_model_decl = {
       "a warning, not a refusal. The context window is taken from that list\n"
       "when the provider publishes one, otherwise a placeholder you can set\n"
       "with llm set model. An embed model has its output size probed once.\n"
-      "There is no update: to repoint a name, delete it and add it again.\n"
+      "To move a name to a newer model later, use llm set model <name> id.\n"
       "\n"
       "Examples:\n"
       "  llm add model chat grok grok grok-4.7\n"
@@ -1905,17 +2011,23 @@ static const cmd_decl_t llm_set_decl = {
 static const cmd_decl_t llm_set_model_decl = {
   .module      = "llm",
   .name        = "model",
-  .usage       = "llm set model <name> <max_context <tokens>|enabled <on|off>>",
-  .description = "Declare a model's context window, or switch it off",
+  .usage       = "llm set model <name> <id <model_id>|max_context <tokens>|"
+                 "enabled <on|off>>",
+  .description = "Repoint a model, declare its context window, or switch it off",
   .help_long   =
       "Change one declared property of a registered model.\n"
       "\n"
+      "  id <model_id>         move the name to another of the service's\n"
+      "                        models. Lists and settings that use the name\n"
+      "                        are kept; max_context follows when the service\n"
+      "                        publishes one. Not for embed models\n"
       "  max_context <tokens>  the model's context window, from the\n"
       "                        provider's published figure (nothing probes it)\n"
       "  enabled <on|off>      off keeps the model registered, with its\n"
       "                        settings, but every request to it is refused\n"
       "\n"
       "Examples:\n"
+      "  llm set model claude-opus id claude-opus-5-5\n"
       "  llm set model claude-opus max_context 200000\n"
       "  llm set model noctq4 enabled off",
   .group       = USERNS_GROUP_ADMIN,

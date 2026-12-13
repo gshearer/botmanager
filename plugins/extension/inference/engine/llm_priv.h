@@ -466,6 +466,9 @@ void        cmd_show_llm_service(const cmd_ctx_t *ctx);
 // Canonical wire id: Google's "models/" listing prefix stripped (llm_cmd.c).
 const char *llm_model_id_canon(const char *model_id);
 
+// Copy the registry row called `name` into `out`. FAIL when there is none.
+bool llm_models_snapshot(const char *name, llm_model_t *out);
+
 // Attach the credential headers `api` expects. A NULL or empty key sends
 // no credential; an Anthropic request still gets its version header,
 // without which even /models answers 400, and a Google one its revision.

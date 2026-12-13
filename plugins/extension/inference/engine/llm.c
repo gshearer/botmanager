@@ -658,8 +658,7 @@ llm_models_upsert(const llm_model_t *src)
   pthread_rwlock_unlock(&llm_models_lock);
 }
 
-// Snapshot a model by name into out. Returns SUCCESS or FAIL.
-static bool
+bool
 llm_models_snapshot(const char *name, llm_model_t *out)
 {
   bool ok = FAIL;
