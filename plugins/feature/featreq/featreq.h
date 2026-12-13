@@ -126,6 +126,11 @@ void fr_status_tokens(char *out, size_t cap);
 void fr_type_syntax  (char *out, size_t cap);
 void fr_status_syntax(char *out, size_t cap);
 
+// `feature`'s usage line: both vocabularies plus the three forms around
+// them. Core relays a usage line of any length, so CMD_USAGE_SZ, which
+// this one outgrows, is not its bound.
+#define FR_USAGE_SZ   320
+
 // `CASE status WHEN … END`, yielding each status's ordinal — the ORDER
 // BY for FR_SORT_STATUS, built from the same table the words come from
 // so the two can never disagree. Returns `out`.

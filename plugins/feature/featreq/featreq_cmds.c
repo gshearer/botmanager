@@ -92,13 +92,16 @@ fr_no_such(const cmd_ctx_t *ctx, int64_t id)
 // feature                                                             //
 // ------------------------------------------------------------------ //
 
-// `feature`'s usage line, rendered from the type vocabulary at
-// registration (see below) so that renaming a type cannot leave a stale
-// copy of the old word in a help string. `bug` names no vocabulary and
-// so is a literal.
+// `feature`'s usage line, rendered from both vocabularies at
+// registration (see below) so that renaming a word cannot leave a stale
+// copy of it in a help string. It spells out all three forms because
+// anything that is not `status` or `note` is filed as a description: a
+// line showing only the filing form is how `feature 64 cancel` came to
+// put a new request on the board. `bug` names no vocabulary and so is a
+// literal.
 #define FR_BUG_USAGE  "bug <description>"
 
-static char fr_feature_usage[CMD_USAGE_SZ];
+static char fr_feature_usage[FR_USAGE_SZ];
 
 // Who filed it, as we know them. `feature` is gated on the `user`
 // group, so an authenticated username is the normal case.
@@ -187,9 +190,8 @@ fr_file(const cmd_ctx_t *ctx, fr_type_t type)
 
   if(*p == '\0')
   {
-    snprintf(line, sizeof(line), "usage: %s",
+    cmd_reply_usage(ctx,
         (type == FR_TYPE_BUG) ? FR_BUG_USAGE : fr_feature_usage);
-    cmd_reply(ctx, line);
     return;
   }
 
@@ -418,28 +420,40 @@ static const cmd_decl_t feature_decl = {
   .module      = "featreq",
   .name        = "feature",
   .usage       = fr_feature_usage,
-  .description = "Ask for a feature, or report a bug",
+  .description = "File a request, or (owner) move or answer one",
   .help_long   =
-      "File a request on the board the bot's maintainers work from. The\n"
+      "Files a request on the board the bot's maintainers work from. The\n"
       "board is shared by every bot and every channel. You must be\n"
-      "identified.\n"
+      "identified. feat is short for feature in every form below.\n"
       "\n"
+      "File a new request (anyone):\n"
       "  feature <description>               ask for a feature\n"
       "  feature --type bug <description>    report something broken\n"
       "  feature --type change <description> ask for a behaviour change\n"
       "  bug <description>                   same as --type bug\n"
-      "  feat ...                            short form of feature\n"
+      "\n"
+      "Update request number <id> (owner only):\n"
+      "  feature status <id> <status>        move it: new, in-prog,\n"
+      "                                      on-hold, completed, canceled\n"
+      "  feature note <id> <text>            write the answer onto it\n"
+      "  feature note <id> --clear           remove the answer\n"
+      "\n"
+      "Read the board:\n"
+      "  show feature                        every open request\n"
+      "  show feature <id>                   one request in full\n"
+      "\n"
+      "Unless its first word is status or note, the line is filed as a\n"
+      "NEW request. To cancel request 42, type feature status 42\n"
+      "canceled; feature 42 canceled would file a request that says\n"
+      "\"42 canceled\". --type only counts before the description.\n"
       "\n"
       "A description longer than 250 characters (the operator can change\n"
-      "this) is refused, not cut. The reply gives the request's number;\n"
-      "show feature lists the board and show feature <id> shows one\n"
-      "request. A description may not begin with the word status or note,\n"
-      "which are the owner's subcommands.\n"
+      "this) is refused, not cut. The reply gives the request's number.\n"
       "\n"
       "Examples:\n"
       "  feature let weather show the UV index\n"
       "  feature --type change make dice default to a d6\n"
-      "  bug quote add cuts off long lines",
+      "  feature status 42 completed",
   .group       = USERNS_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -520,15 +534,17 @@ static const cmd_decl_t feature_note_decl = {
 bool
 fr_commands_register(void)
 {
-  char values[FR_SYNTAX_SZ];
+  char types[FR_SYNTAX_SZ];
+  char statuses[FR_SYNTAX_SZ];
 
-  fr_type_syntax(values, sizeof(values));
-  snprintf(fr_feature_usage, sizeof(fr_feature_usage),
-      "feature [--type %s] <description>", values);
+  fr_type_syntax(types, sizeof(types));
+  fr_status_syntax(statuses, sizeof(statuses));
 
-  fr_status_syntax(values, sizeof(values));
   snprintf(fr_status_usage, sizeof(fr_status_usage),
-      "feature status <id> %s", values);
+      "feature status <id> %s", statuses);
+  snprintf(fr_feature_usage, sizeof(fr_feature_usage),
+      "feature [--type %s] <description> | %s | %s",
+      types, fr_status_usage, FR_NOTE_USAGE);
 
   if(cmd_register(&feature_decl) != SUCCESS)
     return(FAIL);
