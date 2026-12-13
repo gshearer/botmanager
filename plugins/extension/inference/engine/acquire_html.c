@@ -315,8 +315,9 @@ acq_extract_attr(const char *tag_start, const char *tag_end,
       vs = v;
       ve = v;
 
+      // A slash is part of an unquoted value: src=https://host/x.png.
       while(ve < tag_end && *ve != ' ' && *ve != '\t'
-          && *ve != '\n' && *ve != '\r' && *ve != '/')
+          && *ve != '\n' && *ve != '\r')
         ve++;
     }
 
@@ -354,8 +355,10 @@ acq_extract_attr_int(const char *tag_start, const char *tag_end,
   return((int)v);
 }
 
-// Resolve `src` against `page_url`:
+// Resolve `src`, less any whitespace around it, against `page_url`:
 //   - "data:*"       → dropped (returns false)
+//   - "{{image}}"    → dropped: a template nobody filled in. The bytes
+//                      tested for are ones no URL may carry unescaped.
 //   - "http*://*"    → copied as-is
 //   - "//host/path"  → prefix with "https:"
 //   - "/path..."     → attach to scheme+host of page_url
@@ -369,6 +372,7 @@ acq_resolve_image_url(const char *src, const char *page_url,
   const char *proto_end;
   const char *host_start;
   size_t scheme_len;
+  size_t src_len;
   const char *path_end;
   const char *last_slash;
   size_t dir_len;
@@ -376,24 +380,30 @@ acq_resolve_image_url(const char *src, const char *page_url,
   size_t host_len;
   const char *walk;
   char root[512];
-  if(src == NULL || src[0] == '\0' || out_cap == 0)
+  if(src == NULL || out_cap == 0)
     return(false);
 
   out[0] = '\0';
+  src += strspn(src, " \t\r\n");
+  src_len = strlen(src);
 
-  if(strncasecmp(src, "data:", 5) == 0)
+  while(src_len > 0 && strchr(" \t\r\n", src[src_len - 1]) != NULL)
+    src_len--;
+
+  if(src_len == 0 || strncasecmp(src, "data:", 5) == 0
+      || strcspn(src, "{}<>\"\\`") < src_len)
     return(false);
 
   if(strncasecmp(src, "http://",  7) == 0
       || strncasecmp(src, "https://", 8) == 0)
   {
-    snprintf(out, out_cap, "%s", src);
+    snprintf(out, out_cap, "%.*s", (int)src_len, src);
     return(true);
   }
 
   if(src[0] == '/' && src[1] == '/')
   {
-    snprintf(out, out_cap, "https:%s", src);
+    snprintf(out, out_cap, "https:%.*s", (int)src_len, src);
     return(true);
   }
 
@@ -405,7 +415,7 @@ acq_resolve_image_url(const char *src, const char *page_url,
   {
     // Can't resolve — copy the raw src and let the skiplist / downstream
     // filters drop it if pathological.
-    snprintf(out, out_cap, "%s", src);
+    snprintf(out, out_cap, "%.*s", (int)src_len, src);
     return(true);
   }
 
@@ -432,7 +442,7 @@ acq_resolve_image_url(const char *src, const char *page_url,
 
   if(src[0] == '/')
   {
-    snprintf(out, out_cap, "%s%s", root, src);
+    snprintf(out, out_cap, "%s%.*s", root, (int)src_len, src);
     return(true);
   }
 
@@ -454,13 +464,13 @@ acq_resolve_image_url(const char *src, const char *page_url,
     walk++;
   }
 
-  dir_len = (size_t)(last_slash - host_start);
+  dir_len = (size_t)(last_slash - host_end);
 
-  if(host_len + dir_len + strlen(src) + 8 >= out_cap)
+  if(strlen(root) + dir_len + src_len + 2 > out_cap)
     return(false);
 
-  snprintf(out, out_cap, "%s%.*s/%s",
-      root, (int)dir_len, host_start, src);
+  snprintf(out, out_cap, "%s%.*s/%.*s",
+      root, (int)dir_len, host_end, (int)src_len, src);
 
   return(true);
 }
@@ -735,12 +745,17 @@ acq_image_accept(const acq_image_cfg_t *cfg, const char *url,
 // Main scanner. Walks the HTML body once, harvesting OpenGraph first,
 // Twitter-card second, then in-body <img> tags until the cap is hit.
 // Caption fallback chain for OG/Twitter: og:title → <title> → empty.
+//
+// Both passes step over <script>: an <img> in there is a string some
+// program assembles, not an image on the page. <noscript> is scanned,
+// because it holds the real image where the visible one loads lazily.
 size_t
 acq_extract_images(const char *html, size_t html_len,
     const char *page_url, acq_image_extract_t *out, size_t cap)
 {
   acq_image_cfg_t cfg;
   size_t runtime_cap;
+  size_t script_end;
   size_t n;
   const char *end;
   const char *meta_caption;
@@ -780,6 +795,13 @@ acq_extract_images(const char *html, size_t html_len,
     if(*p != '<')
     {
       p++;
+      continue;
+    }
+
+    if(acq_raw_text_span(html, html_len, (size_t)(p - html), "script",
+          &script_end))
+    {
+      p = html + script_end + 1;
       continue;
     }
 
@@ -853,6 +875,13 @@ acq_extract_images(const char *html, size_t html_len,
     if(*p != '<')
     {
       p++;
+      continue;
+    }
+
+    if(acq_raw_text_span(html, html_len, (size_t)(p - html), "script",
+          &script_end))
+    {
+      p = html + script_end + 1;
       continue;
     }
 

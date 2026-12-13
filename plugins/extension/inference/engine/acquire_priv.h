@@ -477,6 +477,13 @@ bool acq_is_stale(time_t published, time_t now, uint32_t max_age_days);
 size_t acq_strip_html(const char *in, size_t in_len,
     char *out, size_t out_cap);
 
+// When `pos` opens a <`tag`> element whose content is raw text, set `*end`
+// to the index of the '>' closing its end tag and return true, so the
+// caller can step past it. An unterminated element returns false: read as
+// an ordinary tag, it costs one tag rather than every byte after it.
+bool acq_raw_text_span(const char *in, size_t in_len, size_t pos,
+    const char *tag, size_t *end);
+
 void acq_parse_skiplist(const char *raw,
     char out[][ACQUIRE_IMAGE_SKIPLIST_ENTRY_SZ], size_t *n_out);
 

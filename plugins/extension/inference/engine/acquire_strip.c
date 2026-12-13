@@ -25,55 +25,54 @@ static const char *const acq_raw_text_tags[] = {
   "script", "style", "noscript"
 };
 
-// If `pos` opens one of those elements, set `*end` to the index of the
-// '>' closing its end tag and return true — the caller's loop steps past
-// it. An unterminated element returns false and is then elided as an
-// ordinary tag, so malformed markup costs one tag rather than every byte
-// after it.
+bool
+acq_raw_text_span(const char *in, size_t in_len, size_t pos,
+    const char *tag, size_t *end)
+{
+  const size_t len = strlen(tag);
+  char         after;
+
+  if(pos + 1 + len >= in_len
+      || strncasecmp(in + pos + 1, tag, len) != 0)
+    return(false);
+
+  // A name boundary, so <scriptable> is not <script>.
+  after = in[pos + 1 + len];
+
+  if(after != '>' && after != '/' && after != ' ' && after != '\t'
+      && after != '\r' && after != '\n')
+    return(false);
+
+  // HTML ends a raw-text element at its first end tag, so there is no
+  // nesting to track.
+  for(size_t j = pos + 1 + len; j + len + 2 <= in_len; j++)
+  {
+    if(in[j] != '<' || in[j + 1] != '/'
+        || strncasecmp(in + j + 2, tag, len) != 0)
+      continue;
+
+    j += 2 + len;
+
+    while(j < in_len && in[j] != '>')
+      j++;
+
+    if(j >= in_len)
+      return(false);
+
+    *end = j;
+    return(true);
+  }
+
+  return(false);
+}
+
 static bool
-acq_raw_text_span(const char *in, size_t in_len, size_t pos, size_t *end)
+acq_raw_text_any(const char *in, size_t in_len, size_t pos, size_t *end)
 {
   for(size_t t = 0; t < sizeof(acq_raw_text_tags)
       / sizeof(acq_raw_text_tags[0]); t++)
-  {
-    const char  *tag = acq_raw_text_tags[t];
-    const size_t len = strlen(tag);
-    char         after;
-    size_t       j;
-
-    if(pos + 1 + len >= in_len
-        || strncasecmp(in + pos + 1, tag, len) != 0)
-      continue;
-
-    // A name boundary, so <scriptable> is not <script>.
-    after = in[pos + 1 + len];
-
-    if(after != '>' && after != '/' && after != ' ' && after != '\t'
-        && after != '\r' && after != '\n')
-      continue;
-
-    // HTML ends a raw-text element at its first end tag, so there is no
-    // nesting to track.
-    for(j = pos + 1 + len; j + len + 2 <= in_len; j++)
-    {
-      if(in[j] != '<' || in[j + 1] != '/'
-          || strncasecmp(in + j + 2, tag, len) != 0)
-        continue;
-
-      j += 2 + len;
-
-      while(j < in_len && in[j] != '>')
-        j++;
-
-      if(j >= in_len)
-        return(false);
-
-      *end = j;
+    if(acq_raw_text_span(in, in_len, pos, acq_raw_text_tags[t], end))
       return(true);
-    }
-
-    return(false);
-  }
 
   return(false);
 }
@@ -167,7 +166,7 @@ acq_strip_html(const char *in, size_t in_len, char *out, size_t out_cap)
       size_t span_end;
       bool   breaks;
 
-      if(acq_raw_text_span(in, in_len, i, &span_end))
+      if(acq_raw_text_any(in, in_len, i, &span_end))
       {
         i      = span_end;          // the loop's i++ steps past the '>'
         breaks = true;              // raw text is never inline prose
