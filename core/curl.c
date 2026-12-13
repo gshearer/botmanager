@@ -1127,7 +1127,6 @@ curl_drain_queue(void)
     curl_request_t *req;
     CURL           *easy;
     uint32_t        timeout;
-    const char     *ua;
     CURLMcode       mc;
 
     // Capacity gate: respect max_active. The per-prio in-flight
@@ -1144,6 +1143,10 @@ curl_drain_queue(void)
     req = curl_submit_pop_ready();
     if(req == NULL)
       break;
+
+    // Copied while the lock keeps curl_load_config() from rewriting it.
+    if(req->user_agent[0] == '\0')
+      strlcpy(req->user_agent, curl_cfg.user_agent, sizeof(req->user_agent));
 
     pthread_mutex_unlock(&curl_submit_mutex);
 
@@ -1273,11 +1276,7 @@ curl_drain_queue(void)
     if(curl_cfg.verbose)
       curl_easy_setopt(easy, CURLOPT_VERBOSE, 1L);
 
-    // User-Agent: per-request override, or global default.
-    ua = req->user_agent[0] != '\0'
-        ? req->user_agent : curl_cfg.user_agent;
-
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, ua);
+    curl_easy_setopt(easy, CURLOPT_USERAGENT, req->user_agent);
 
     // Add to multi handle.
     mc = curl_multi_add_handle(curl_multi_handle, easy);
@@ -1785,11 +1784,12 @@ curl_load_config(void)
 
   ua = kv_get_str("core.curl.user_agent");
 
-  if(ua != NULL && ua[0] != '\0')
-    snprintf(curl_cfg.user_agent, sizeof(curl_cfg.user_agent), "%s", ua);
-  else
-    snprintf(curl_cfg.user_agent, sizeof(curl_cfg.user_agent),
-        "%s", CURL_DEF_USER_AGENT);
+  if(ua == NULL || ua[0] == '\0')
+    ua = CURL_DEF_USER_AGENT;
+
+  pthread_mutex_lock(&curl_submit_mutex);
+  strlcpy(curl_cfg.user_agent, ua, sizeof(curl_cfg.user_agent));
+  pthread_mutex_unlock(&curl_submit_mutex);
 
   // Hand the connection limits to the loop that owns the multi handle
   // rather than setting them from this thread.

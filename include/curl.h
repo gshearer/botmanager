@@ -436,8 +436,7 @@ struct curl_request
 // _Atomic for the same reason as sock_cfg_t: curl_load_config() runs on
 // a command thread and every reader here is the multi loop or a drain
 // (measured, TSan 2026-08-15). user_agent is not a scalar and cannot be
-// covered this way — it is rewritten in place while the drain reads it,
-// an unmeasured sibling of the same race.
+// covered this way: it is written and read under curl_submit_mutex.
 typedef struct
 {
   _Atomic uint32_t timeout;           // default request timeout (seconds)
