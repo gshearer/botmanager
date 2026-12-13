@@ -164,6 +164,20 @@ bool util_ip_is_public(const char *ip);
 // truncated URL is a different URL.
 const char *util_url_canon(const char *url, char *out, size_t out_cap);
 
+// Decode the HTML character reference at s[0] == '&', one level, to UTF-8.
+// Returns the source bytes it took and puts the result in `out` with its
+// length in `*out_len`; returns 0 when those bytes are not a reference this
+// knows (every numeric form and the common names), and the '&' is then just
+// an '&'. A control character comes out as a space: the text is a
+// stranger's, and `&#10;` must not become a line break in a reply.
+size_t util_html_entity(const char *s, size_t len, char out[4],
+    size_t *out_len);
+
+// Decode every reference in `s` in place, for text that is wanted as plain
+// text or as a URL. What is not a reference stays as written, so a bare
+// `?a=1&b=2` survives. Markup is not touched.
+void util_html_decode(char *s);
+
 // Bump an eventfd's counter so the loop polling it runs a turn now rather
 // than when its poll expires. Best-effort by design — a lost wake costs one
 // poll timeout and nothing else — but every way it can fail is a defect: a

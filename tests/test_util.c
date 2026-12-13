@@ -123,6 +123,31 @@ static const struct
     "https://192.168.1.1.nip.io/i.png", true },
 };
 
+// util_html_decode: what an attribute or title means once it leaves the
+// page. Failing here is silent -- a link that fetches the wrong size.
+static const struct
+{
+  const char *name;
+  const char *in;
+  const char *want;
+} html_cases[] = {
+  { "query separators", "https://x/i?w=1&amp;h=2&#038;q=3&#x26;z&#x3D;4",
+    "https://x/i?w=1&h=2&q=3&z=4" },
+  { "a bare & is not a reference", "https://x/i?w=1&h=2&copy=3&",
+    "https://x/i?w=1&h=2&copy=3&" },
+  { "one level only", "&amp;#039;", "&#039;" },
+  { "numeric to UTF-8", "Barr&#8217;s &#x1F600;",
+    "Barr\xE2\x80\x99s \xF0\x9F\x98\x80" },
+  { "named to UTF-8", "a&mdash;b", "a\xE2\x80\x94" "b" },
+  { "an unknown name stays", "&bogus; x", "&bogus; x" },
+  { "a control character is a space", "a&#10;b&#x7f;c", "a b c" },
+  { "NUL, C1, surrogate and out of range stay",
+    "&#0;&#x85;&#xD800;&#x110000;", "&#0;&#x85;&#xD800;&#x110000;" },
+  { "trailing garbage is not a number", "&#12z;&#;&#x;&#-5;&;",
+    "&#12z;&#;&#x;&#-5;&;" },
+  { "unterminated at the end", "x&amp", "x&amp" },
+};
+
 // util_url_canon: the identity a knowledge row is stored under, and
 // what knowledge_page_supersede() DELETEs by. Over-collapsing destroys
 // a page; under-collapsing keeps the duplicate this exists to stop.
@@ -339,6 +364,13 @@ main(void)
       i < sizeof(ip_public_cases) / sizeof(ip_public_cases[0]); i++)
     test_check_bool("ip_is_public", ip_public_cases[i].name,
         ip_public_cases[i].want, util_ip_is_public(ip_public_cases[i].ip));
+
+  for(size_t i = 0; i < sizeof(html_cases) / sizeof(html_cases[0]); i++)
+  {
+    strlcpy(out, html_cases[i].in, sizeof(out));
+    util_html_decode(out);
+    test_check_str("html_decode", html_cases[i].name, html_cases[i].want, out);
+  }
 
   for(size_t i = 0; i < sizeof(canon_cases) / sizeof(canon_cases[0]); i++)
   {

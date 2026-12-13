@@ -3,6 +3,7 @@
 
 #include "acquire_priv.h"
 #include "knowledge_priv.h"
+#include "util.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -834,6 +835,11 @@ acq_extract_images(const char *html, size_t html_len,
     p = tag_end + 1;
   }
 
+  util_html_decode(page_title);
+  util_html_decode(og_title);
+  util_html_decode(og_image);
+  util_html_decode(twitter_image);
+
   // Settle on the page-level caption for meta-image rows.
   meta_caption = og_title[0]   != '\0' ? og_title   :
       page_title[0] != '\0' ? page_title : "";
@@ -907,6 +913,8 @@ acq_extract_images(const char *html, size_t html_len,
     }
 
     acq_extract_attr(p, tag_end, "alt", alt, sizeof(alt));
+    util_html_decode(src);
+    util_html_decode(alt);
 
     wbuf[0] = '\0';
     hbuf[0] = '\0';

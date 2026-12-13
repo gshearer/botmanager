@@ -973,6 +973,139 @@ util_url_canon(const char *url, char *out, size_t out_cap)
   return(out);
 }
 
+// HTML character references
+
+// Encode a Unicode code point as UTF-8 into buf (up to 4 bytes). Returns
+// the byte count, or 0 for an out-of-range point.
+static size_t
+util_utf8_encode(long cp, char *buf)
+{
+  if(cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+    return(0);
+
+  if(cp < 0x80)
+  {
+    buf[0] = (char)cp;
+    return(1);
+  }
+
+  if(cp < 0x800)
+  {
+    buf[0] = (char)(0xC0 | (cp >> 6));
+    buf[1] = (char)(0x80 | (cp & 0x3F));
+    return(2);
+  }
+
+  if(cp < 0x10000)
+  {
+    buf[0] = (char)(0xE0 | (cp >> 12));
+    buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    buf[2] = (char)(0x80 | (cp & 0x3F));
+    return(3);
+  }
+
+  buf[0] = (char)(0xF0 | (cp >> 18));
+  buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+  buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  buf[3] = (char)(0x80 | (cp & 0x3F));
+  return(4);
+}
+
+size_t
+util_html_entity(const char *s, size_t len, char out[4], size_t *out_len)
+{
+  static const struct
+  {
+    const char *name;
+    const char *utf8;
+  } named[] = {
+    { "amp", "&" }, { "lt", "<" }, { "gt", ">" }, { "quot", "\"" },
+    { "apos", "'" }, { "nbsp", " " }, { "hellip", "\xE2\x80\xA6" },
+    { "mdash", "\xE2\x80\x94" }, { "ndash", "\xE2\x80\x93" },
+    { "lsquo", "\xE2\x80\x98" }, { "rsquo", "\xE2\x80\x99" },
+    { "ldquo", "\xE2\x80\x9C" }, { "rdquo", "\xE2\x80\x9D" },
+    { "copy", "\xC2\xA9" }, { "reg", "\xC2\xAE" },
+    { "trade", "\xE2\x84\xA2" }, { "deg", "\xC2\xB0" },
+    { "middot", "\xC2\xB7" }, { "bull", "\xE2\x80\xA2" },
+    { "eacute", "\xC3\xA9" }, { "egrave", "\xC3\xA8" },
+  };
+
+  char   body[12];
+  size_t n = 0;
+
+  // The longest reference known here has ten bytes between '&' and ';'.
+  while(n + 1 < len && n + 1 < sizeof(body) && s[n + 1] != ';'
+      && s[n + 1] != '\0')
+  {
+    body[n] = s[n + 1];
+    n++;
+  }
+
+  if(n == 0 || n + 1 >= len || s[n + 1] != ';')
+    return(0);
+
+  body[n] = '\0';
+
+  if(body[0] == '#')
+  {
+    const bool  hex    = body[1] == 'x' || body[1] == 'X';
+    const char *digits = body + (hex ? 2 : 1);
+    char       *end;
+    long        cp;
+
+    // strtol would take a sign or a leading space.
+    if(!isxdigit((unsigned char)digits[0]))
+      return(0);
+
+    cp = strtol(digits, &end, hex ? 16 : 10);
+
+    // NUL and the C1 controls name no character.
+    if(*end != '\0' || cp == 0 || (cp >= 0x80 && cp < 0xA0))
+      return(0);
+
+    *out_len = util_utf8_encode(cp < 0x20 || cp == 0x7F ? ' ' : cp, out);
+    return(*out_len > 0 ? n + 2 : 0);
+  }
+
+  for(size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++)
+    if(strcmp(body, named[i].name) == 0)
+    {
+      *out_len = strlen(named[i].utf8);
+      memcpy(out, named[i].utf8, *out_len);
+      return(n + 2);
+    }
+
+  return(0);
+}
+
+// In place because a reference is never shorter than what it decodes to.
+void
+util_html_decode(char *s)
+{
+  size_t len = strlen(s);
+  size_t w   = 0;
+
+  for(size_t r = 0; r < len; )
+  {
+    char   glyph[4];
+    size_t glen = 0;
+    size_t took = s[r] == '&'
+        ? util_html_entity(s + r, len - r, glyph, &glen) : 0;
+
+    if(took == 0)
+    {
+      s[w++] = s[r++];
+      continue;
+    }
+
+    memcpy(s + w, glyph, glen);
+    w += glen;
+    r += took;
+  }
+
+  s[w] = '\0';
+}
+
 // eventfd wake / drain
 
 void

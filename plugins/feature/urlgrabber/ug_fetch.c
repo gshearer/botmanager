@@ -61,39 +61,6 @@ ug_memcasefind(const char *hay, size_t hlen, const char *needle)
   return(NULL);
 }
 
-// Encode a Unicode code point as UTF-8 into buf (up to 4 bytes). Returns
-// the byte count, or 0 for an out-of-range point.
-static size_t
-ug_utf8_encode(long cp, char *buf)
-{
-  if(cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-    return(0);
-
-  if(cp < 0x80)
-  {
-    buf[0] = (char)cp;
-    return(1);
-  }
-  if(cp < 0x800)
-  {
-    buf[0] = (char)(0xC0 | (cp >> 6));
-    buf[1] = (char)(0x80 | (cp & 0x3F));
-    return(2);
-  }
-  if(cp < 0x10000)
-  {
-    buf[0] = (char)(0xE0 | (cp >> 12));
-    buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    buf[2] = (char)(0x80 | (cp & 0x3F));
-    return(3);
-  }
-  buf[0] = (char)(0xF0 | (cp >> 18));
-  buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-  buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-  buf[3] = (char)(0x80 | (cp & 0x3F));
-  return(4);
-}
-
 // ------------------------------------------------------------------ //
 // Host inspection (light SSRF guard)                                  //
 // ------------------------------------------------------------------ //
@@ -300,71 +267,6 @@ ug_find_url(const char *text, char *out, size_t cap)
 // Title extraction                                                    //
 // ------------------------------------------------------------------ //
 
-// Decode one HTML entity beginning at s[0] == '&'. On success, writes the
-// UTF-8 bytes to buf (>= 4 bytes) / *blen and returns the source bytes
-// consumed. Returns 0 when there is no recognisable, ';'-terminated
-// entity, leaving the caller to emit the '&' literally.
-static size_t
-ug_decode_entity(const char *s, size_t max, char *buf, size_t *blen)
-{
-  static const struct { const char *name; const char *utf8; } named[] = {
-    { "amp", "&" }, { "lt", "<" }, { "gt", ">" }, { "quot", "\"" },
-    { "apos", "'" }, { "nbsp", " " }, { "hellip", "\xE2\x80\xA6" },
-    { "mdash", "\xE2\x80\x94" }, { "ndash", "\xE2\x80\x93" },
-    { "lsquo", "\xE2\x80\x98" }, { "rsquo", "\xE2\x80\x99" },
-    { "ldquo", "\xE2\x80\x9C" }, { "rdquo", "\xE2\x80\x9D" },
-    { "copy", "\xC2\xA9" }, { "reg", "\xC2\xAE" },
-    { "trade", "\xE2\x84\xA2" }, { "deg", "\xC2\xB0" },
-    { "middot", "\xC2\xB7" }, { "bull", "\xE2\x80\xA2" },
-    { "eacute", "\xC3\xA9" }, { "egrave", "\xC3\xA8" }, { NULL, NULL }
-  };
-
-  size_t semi = 1;
-
-  while(semi < max && semi <= 12 && s[semi] != ';' && s[semi] != '&')
-    semi++;
-
-  if(semi >= max || s[semi] != ';' || semi < 2)
-    return(0);
-
-  if(s[1] == '#')                                  // numeric reference
-  {
-    char   digits[16];
-    size_t dlen = 0;
-    long   cp;
-    int    base = 10;
-    size_t i    = 2;
-
-    if(i < semi && (s[i] == 'x' || s[i] == 'X'))
-    {
-      base = 16;
-      i++;
-    }
-
-    for(; i < semi && dlen < sizeof(digits) - 1; i++)
-      digits[dlen++] = s[i];
-    digits[dlen] = '\0';
-
-    if(dlen == 0)
-      return(0);
-
-    cp    = strtol(digits, NULL, base);
-    *blen = ug_utf8_encode(cp, buf);
-    return(*blen > 0 ? semi + 1 : 0);
-  }
-
-  for(int k = 0; named[k].name != NULL; k++)        // named reference
-    if(strlen(named[k].name) == semi - 1 &&
-        strncmp(s + 1, named[k].name, semi - 1) == 0)
-    {
-      *blen = strlen(named[k].utf8);
-      memcpy(buf, named[k].utf8, *blen);
-      return(semi + 1);
-    }
-
-  return(0);
-}
-
 // Render decoded, whitespace-collapsed, edge-trimmed title text from a raw
 // title-element body into `out`. Returns true when anything survives.
 static bool
@@ -391,7 +293,7 @@ ug_render_title(const char *src, size_t slen, char *out, size_t cap)
 
     if(c == '&')
     {
-      size_t adv = ug_decode_entity(src + i, slen - i, glyph, &glen);
+      size_t adv = util_html_entity(src + i, slen - i, glyph, &glen);
 
       if(adv > 0)
         i += adv;
