@@ -10,6 +10,7 @@
 
 #include "common.h"
 #include "clam.h"
+#include "cmd.h"
 #include "alloc.h"
 #include "kv.h"
 #include "knowledge_priv.h"
@@ -30,6 +31,10 @@
 
 typedef struct
 {
+  // When this window of counters opened: every one below is process
+  // state, zeroed by a reload of the plugin.
+  time_t   since;
+
   uint64_t total_ticks;
   uint64_t total_queries;
   uint64_t total_summaries_ok;
@@ -57,12 +62,24 @@ typedef struct
   uint64_t total_skip_rule;
   uint64_t total_skip_learned;
   uint64_t total_fetch_unusable;
+
+  // Pages and feed items refused by the two gates: published longer ago
+  // than acquire.max_age_days, digested and scored under
+  // acquire.relevance_threshold.
+  uint64_t total_skip_stale;
+  uint64_t total_low_relevance;
 } acquire_stats_t;
 
 // Lifecycle.
 void acquire_init(void);
 void acquire_register_config(void);
 void acquire_register_commands(void);
+
+// The /show acquire views (acquire_show.c); acquire_cmd.c registers them.
+void cmd_show_acquire(const cmd_ctx_t *ctx);
+void cmd_show_acquire_topics(const cmd_ctx_t *ctx);
+void cmd_show_acquire_feeds(const cmd_ctx_t *ctx);
+void cmd_show_acquire_hosts(const cmd_ctx_t *ctx);
 
 // PLIFE-5: cancel every periodic tick — the engine-global sweep and one
 // per registered bot — and latch the engine closed so a re-register
@@ -104,6 +121,11 @@ bool acquire_digest_submit(const char *topic_name,
     const char *topic_keywords_csv,
     const char *body, size_t body_len,
     acquire_digest_cb_t cb, void *user_data);
+
+// The chat model a digest is sent to, and in *key the KV key that named
+// it: acquire.digest_model, else llm.default_chat_model. The name may be
+// empty, or name no registered model — the caller asks.
+const char *acquire_digest_model(const char **key);
 
 void acquire_get_stats(acquire_stats_t *out);
 

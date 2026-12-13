@@ -5,9 +5,7 @@
 #include "knowledge_priv.h"
 
 #include "cmd.h"
-#include "colors.h"
 #include "db.h"
-#include "display.h"
 #include "method.h"
 #include "userns.h"
 #include "util.h"
@@ -148,140 +146,6 @@ acquire_cmd_digest_test(const cmd_ctx_t *ctx)
         " llm.default_chat_model)");
     mem_free(tc);
   }
-}
-
-// /show acquire  — engine-wide stats + config snapshot
-
-static const char *
-acq_yn(bool v)
-{
-  return(v ? "yes" : "no");
-}
-
-static size_t
-acq_count_registered_bots(void)
-{
-  size_t n = 0;
-
-  pthread_rwlock_rdlock(&acquire_entries_lock);
-
-  for(acquire_bot_entry_t *e = acquire_entries; e != NULL; e = e->next)
-    if(e->active)
-      n++;
-
-  pthread_rwlock_unlock(&acquire_entries_lock);
-  return(n);
-}
-
-static void
-acq_cmd_show_acquire(const cmd_ctx_t *ctx)
-{
-  acquire_stats_t s;
-  acquire_cfg_t cfg;
-  size_t n_bots;
-  char line[256];
-  acquire_get_stats(&s);
-
-  pthread_mutex_lock(&acquire_cfg_mutex);
-  cfg = acquire_cfg;
-  pthread_mutex_unlock(&acquire_cfg_mutex);
-
-  n_bots = acq_count_registered_bots();
-
-
-  snprintf(line, sizeof(line),
-      "acquire: enabled=%s registered_bots=%zu"
-      "  tick_cadence_secs=%u  max_reactive_per_tick=%u"
-      "  sweep_interval_secs=%u",
-      acq_yn(cfg.enabled), n_bots,
-      cfg.tick_cadence_secs, cfg.max_reactive_per_tick,
-      cfg.sweep_interval_secs);
-  cmd_reply(ctx, line);
-
-  snprintf(line, sizeof(line),
-      "  ticks=%llu  queries=%llu  ingested=%llu",
-      (unsigned long long)s.total_ticks,
-      (unsigned long long)s.total_queries,
-      (unsigned long long)s.total_ingested);
-  cmd_reply(ctx, line);
-
-  snprintf(line, sizeof(line),
-      "  summaries_ok=%llu  summaries_fail=%llu",
-      (unsigned long long)s.total_summaries_ok,
-      (unsigned long long)s.total_summaries_fail);
-  cmd_reply(ctx, line);
-
-  snprintf(line, sizeof(line),
-      "  relevance_threshold=%u  max_sources_per_query=%u"
-      "  digest_body_truncate_chars=%u",
-      cfg.relevance_threshold, cfg.max_sources_per_query,
-      cfg.digest_body_truncate_chars);
-  cmd_reply(ctx, line);
-
-  snprintf(line, sizeof(line),
-      "  max_reactive_per_hour=%u  dedup_lru_size=%u"
-      "  dedup_ttl_secs=%u",
-      cfg.max_reactive_per_hour, cfg.reactive_dedup_lru_size,
-      cfg.reactive_dedup_ttl_secs);
-  cmd_reply(ctx, line);
-
-  // A6R — reactive-path counters. Matches the two-space indent and
-  // underscore_case used by the lines above; kept under 120 chars so
-  // botmanctl doesn't wrap.
-  snprintf(line, sizeof(line),
-      "  reactive: enq=%llu  kick=%llu  drain=%llu"
-      "  dedup_drop=%llu  rate_drop=%llu",
-      (unsigned long long)s.total_reactive_enqueued,
-      (unsigned long long)s.total_reactive_kicks,
-      (unsigned long long)s.total_reactive_drained,
-      (unsigned long long)s.total_reactive_dedup_drops,
-      (unsigned long long)s.total_reactive_rate_drops);
-  cmd_reply(ctx, line);
-
-  // Personality-declared feed counters. Distinct from the SXNG-backed
-  // reactive/proactive counters above: these track the dispatcher
-  // owned by acquire_feed.c.
-  snprintf(line, sizeof(line),
-      "  feeds: fetches=%llu  304=%llu  new_items=%llu  errors=%llu"
-      "  sources_enabled=%s",
-      (unsigned long long)s.total_feed_fetches,
-      (unsigned long long)s.total_feed_304,
-      (unsigned long long)s.total_feed_new_items,
-      (unsigned long long)s.total_feed_errors,
-      acq_yn(cfg.sources_enabled));
-  cmd_reply(ctx, line);
-
-  snprintf(line, sizeof(line),
-      "  page skip: stored=%llu  rule=%llu  learned=%llu  unreadable=%llu"
-      "  hosts_skipped=%zu  (show acquire hosts)",
-      (unsigned long long)s.total_skip_stored,
-      (unsigned long long)s.total_skip_rule,
-      (unsigned long long)s.total_skip_learned,
-      (unsigned long long)s.total_fetch_unusable,
-      acq_skip_armed_count());
-  cmd_reply(ctx, line);
-
-  // Per-bot snapshot: ring depth, kick-pending, live rate slots.
-  // Single rdlock held across the walk; each bot produces one line.
-  pthread_rwlock_rdlock(&acquire_entries_lock);
-
-  for(acquire_bot_entry_t *e = acquire_entries; e != NULL; e = e->next)
-  {
-    uint32_t ring_depth;
-    if(!e->active)
-      continue;
-
-    pthread_mutex_lock(&e->ring_mutex);
-    ring_depth = e->ring_count;
-    pthread_mutex_unlock(&e->ring_mutex);
-
-    snprintf(line, sizeof(line),
-        "  bot=%s  ring_depth=%u  kick_pending=%s  rate_slots=%zu",
-        e->name, ring_depth, acq_yn(e->kick_pending), e->n_rate);
-    cmd_reply(ctx, line);
-  }
-
-  pthread_rwlock_unlock(&acquire_entries_lock);
 }
 
 // acquire trigger <bot> <topic>  — manual proactive fire
@@ -823,120 +687,6 @@ acquire_cmd_source_trigger(const cmd_ctx_t *ctx)
   cmd_reply(ctx, reply);
 }
 
-// /show acquire hosts — hosts acquisition is failing to read, and the
-// ones it has stopped fetching. A host whose last fetch succeeded has
-// nothing to say and is left out.
-
-#define ACQ_HOSTS_COL_HOST   36
-#define ACQ_HOSTS_COLS       (2 + ACQ_HOSTS_COL_HOST + 6 + 6 + 13 + 13)
-#define ACQ_HOSTS_RULE_COLS  200
-
-static void
-acq_fmt_when(int64_t epoch, char *out, size_t cap)
-{
-  time_t    t = (time_t)epoch;
-  struct tm tm;
-
-  if(epoch <= 0 || localtime_r(&t, &tm) == NULL
-      || strftime(out, cap, "%m-%d %H:%M", &tm) == 0)
-    strlcpy(out, "-", cap);
-}
-
-static void
-acq_cmd_show_hosts(const cmd_ctx_t *ctx)
-{
-  db_result_t *res;
-  const char  *rx;
-  uint32_t     n_fail;
-  uint32_t     n_days;
-  char         line[ACQ_HOSTS_RULE_COLS * 4 + 64];
-  char         host[ACQ_HOSTS_COL_HOST * 4 + 8];
-  char         until[24];
-  char         last[24];
-  char         rule[DISPLAY_RULE_SZ(ACQ_HOSTS_COLS)];
-  char         rx_fit[ACQ_HOSTS_RULE_COLS * 4 + 8];
-
-  res = db_result_alloc();
-
-  if(db_query(
-      "SELECT host, cardinality(fail_urls), COALESCE(last_status, 0),"
-      " CASE WHEN skip_until > NOW()"
-      "  THEN EXTRACT(EPOCH FROM skip_until)::bigint ELSE 0 END,"
-      " COALESCE(EXTRACT(EPOCH FROM last_fail_at)::bigint, 0)"
-      " FROM acquire_host_skip"
-      " WHERE cardinality(fail_urls) > 0 OR skip_until > NOW()"
-      " ORDER BY (skip_until > NOW()) DESC NULLS LAST,"
-      "  last_fail_at DESC NULLS LAST"
-      " LIMIT 40", res) != SUCCESS || !res->ok)
-  {
-    cmd_reply(ctx, "error: query failed");
-    db_result_free(res);
-    return;
-  }
-
-  pthread_mutex_lock(&acquire_cfg_mutex);
-  n_fail = acquire_cfg.host_skip_failures;
-  n_days = acquire_cfg.host_skip_days;
-  pthread_mutex_unlock(&acquire_cfg_mutex);
-
-  if(res->rows == 0)
-    cmd_reply(ctx, "No host is failing or skipped.");
-
-  else
-  {
-    strlcpy(host, "HOST", sizeof(host));
-    display_align_left(host, sizeof(host), ACQ_HOSTS_COL_HOST);
-    snprintf(line, sizeof(line),
-        "  " CLR_BOLD "%s %5s %5s  %-11s  %-11s" CLR_RESET,
-        host, "PAGES", "HTTP", "SKIPPED TO", "LAST FAIL");
-    cmd_reply(ctx, line);
-
-    strlcpy(rule, "  ", sizeof(rule));
-    display_rule(rule, sizeof(rule), ACQ_HOSTS_COLS - 2);
-    cmd_reply(ctx, rule);
-
-    for(uint32_t r = 0; r < res->rows; r++)
-    {
-      char raw[ACQUIRE_HOST_SZ];
-
-      db_result_copy(raw, sizeof(raw), res, r, 0);
-      display_fit(raw, ACQ_HOSTS_COL_HOST - 1, host, sizeof(host), "…");
-      display_align_left(host, sizeof(host), ACQ_HOSTS_COL_HOST);
-      acq_fmt_when(db_result_get_i64(res, r, 3, 0), until, sizeof(until));
-      acq_fmt_when(db_result_get_i64(res, r, 4, 0), last, sizeof(last));
-
-      snprintf(line, sizeof(line), "  %s %5" PRId64 " %5" PRId64
-          "  %-11s  %-11s", host,
-          db_result_get_i64(res, r, 1, 0),
-          db_result_get_i64(res, r, 2, 0), until, last);
-      cmd_reply(ctx, line);
-    }
-  }
-
-  db_result_free(res);
-
-  if(n_fail == 0)
-    strlcpy(line,
-        CLR_GRAY "  learning is off (acquire.host_skip_failures=0)" CLR_RESET,
-        sizeof(line));
-
-  else
-    snprintf(line, sizeof(line),
-        CLR_GRAY "  a host is skipped after %u unreadable pages, for %u"
-        " days — acquire unskip <host> clears one" CLR_RESET,
-        n_fail, n_days);
-
-  cmd_reply(ctx, line);
-
-  // Fitted, so a long pattern cannot push CLR_RESET off the end of the
-  // line and bleed gray into the replies after it.
-  rx = kv_get_str("acquire.page_url_skip_regex");
-  display_fit(rx != NULL && rx[0] != '\0' ? rx : "(none)",
-      ACQ_HOSTS_RULE_COLS, rx_fit, sizeof(rx_fit), "…");
-  snprintf(line, sizeof(line), CLR_GRAY "  rule: %s" CLR_RESET, rx_fit);
-  cmd_reply(ctx, line);
-}
-
 // /acquire unskip <host>
 
 static const cmd_arg_desc_t ad_acq_unskip[] = {
@@ -966,9 +716,7 @@ acquire_cmd_unskip(const cmd_ctx_t *ctx)
   cmd_reply(ctx, line);
 }
 
-// Commands — /show acquire, /acquire trigger, /acquire fire,
-// /acquire source trigger, /acquire digest-test. A2 shipped only the
-// /acquire root stub.
+// Command declarations.
 
 static const cmd_decl_t cmd_decl = {
   .module      = ACQUIRE_CTX,
@@ -982,18 +730,136 @@ static const cmd_decl_t cmd_decl = {
   .cb          = acquire_cmd_root,
 };
 
+// The /show acquire views are drawn in acquire_show.c. Their help names
+// every label and column, because a count is only as clear as the word
+// over it.
+
+static const cmd_arg_desc_t ad_show_acq_bot[] = {
+  { "bot", CMD_ARG_NONE, CMD_ARG_OPTIONAL, ACQUIRE_BOT_NAME_SZ - 1, NULL },
+};
+
 static const cmd_decl_t show_acquire_decl = {
   .module      = ACQUIRE_CTX,
   .name        = "acquire",
   .usage       = "show acquire",
-  .description = "Show acquisition engine state and lifetime counters",
+  .description = "Acquisition at a glance: state, counts and bots",
+  .help_long   =
+      "What acquisition is doing: it searches the web and reads feeds for\n"
+      "the topics a bot follows, has a model digest each page, and stores\n"
+      "the digests that are relevant in that bot's corpus.\n"
+      "\n"
+      "  status    on or off, and how often each bot takes a pass. A pass\n"
+      "            runs one search of the bot's own and checks one feed\n"
+      "            that is due; a mention is looked up as it arrives.\n"
+      "  digest    the model that writes the digests, and the key naming it\n"
+      "  keeps     what a page must pass to be stored: a relevance score\n"
+      "            and a publication date. A page with no date passes.\n"
+      "\n"
+      "The counts follow pages through the pipeline since the time in the\n"
+      "title, and start again when the plugin is reloaded.\n"
+      "\n"
+      "  searches  searches run: the bot's own, and those a mention started\n"
+      "  mentions  chat lines that named a topic and queued a lookup;\n"
+      "            repeats and those over the hourly limit are dropped\n"
+      "  feeds     times a feed was checked\n"
+      "  skipped   pages passed over undigested: already in the corpus,\n"
+      "            matched by the rule, on a skipped host, or too old\n"
+      "  blocked   pages a site refused, or served with nothing to read\n"
+      "  digests   pages handed to the model\n"
+      "  stored    digests relevant enough to keep\n"
+      "\n"
+      "The table lists each bot, the corpus its digests go to, and how\n"
+      "much that corpus holds against its size cap. Every setting is a\n"
+      "key under acquire. in show kv.\n"
+      "\n"
+      "See also:\n"
+      "  show acquire topics\n"
+      "  show acquire feeds\n"
+      "  show acquire hosts",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = acq_cmd_show_acquire,
+  .cb          = cmd_show_acquire,
   .parent_path = "show",
   .abbrev      = "acq",
+};
+
+static const cmd_decl_t show_acquire_topics_decl = {
+  .module      = ACQUIRE_CTX,
+  .name        = "topics",
+  .usage       = "show acquire topics [bot]",
+  .description = "The topics each bot follows, and what they found",
+  .help_long   =
+      "One row for each topic a personality declares under interests:,\n"
+      "for every bot or only [bot].\n"
+      "\n"
+      "  attention  how much of the bot's own searching the topic gets, as\n"
+      "             the personality wrote it. off means it is looked up\n"
+      "             only when somebody mentions it.\n"
+      "  source     where its searches look: web, news or another search\n"
+      "             category, after Wikipedia (\"wiki, web\") when the topic\n"
+      "             asks for the encyclopedia first. When every topic\n"
+      "             shares one it is named in the title instead.\n"
+      "  feeds      feeds it watches (show acquire feeds)\n"
+      "  searches   searches run for it, ever\n"
+      "  stored     digests those searches put in the corpus\n"
+      "  searched   when the bot last searched it of its own accord\n"
+      "  mentioned  when a mention in chat last had it looked up\n"
+      "\n"
+      "The totals are kept in the database, so they survive a restart.\n"
+      "What a feed brings in is not in them: show acquire feeds has that.\n"
+      "\n"
+      "Examples:\n"
+      "  show acquire topics\n"
+      "  show acquire topics hedgehogg",
+  .group       = USERNS_GROUP_ADMIN,
+  .level       = 100,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_show_acquire_topics,
+  .parent_path = "show/acquire",
+  .abbrev      = "t",
+  .arg_desc    = ad_show_acq_bot,
+  .arg_count   = (uint8_t)(sizeof(ad_show_acq_bot)
+                           / sizeof(ad_show_acq_bot[0])),
+};
+
+static const cmd_decl_t show_acquire_feeds_decl = {
+  .module      = ACQUIRE_CTX,
+  .name        = "feeds",
+  .usage       = "show acquire feeds [bot]",
+  .description = "The feeds each bot watches, and how they are doing",
+  .help_long   =
+      "One row for each feed a personality declares with watch: on a\n"
+      "topic, for every bot or only [bot]. A bot checks at most one feed\n"
+      "that is due on each pass.\n"
+      "\n"
+      "  kind     rss for an RSS or Atom feed, read item by item; page\n"
+      "           for a web page, read whole whenever it has changed\n"
+      "  every    how often it is due\n"
+      "  checked  when it was last fetched\n"
+      "  checks   times it has been fetched\n"
+      "  new      items it turned up that had not been seen before\n"
+      "  errors   fetches that failed, or brought back nothing readable\n"
+      "  address  the feed's URL, as acquire source trigger wants it\n"
+      "\n"
+      "The counts start again when the plugin is reloaded, at the time in\n"
+      "the title.\n"
+      "\n"
+      "Examples:\n"
+      "  show acquire feeds\n"
+      "  show acquire feeds hedgehogg",
+  .group       = USERNS_GROUP_ADMIN,
+  .level       = 100,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_show_acquire_feeds,
+  .parent_path = "show/acquire",
+  .abbrev      = "f",
+  .arg_desc    = ad_show_acq_bot,
+  .arg_count   = (uint8_t)(sizeof(ad_show_acq_bot)
+                           / sizeof(ad_show_acq_bot[0])),
 };
 
 static const cmd_decl_t show_acquire_hosts_decl = {
@@ -1002,19 +868,32 @@ static const cmd_decl_t show_acquire_hosts_decl = {
   .usage       = "show acquire hosts",
   .description = "Hosts acquisition cannot read, and the ones it skips",
   .help_long   =
-      "Sites whose pages acquisition has failed to read since their last\n"
-      "success (refused with HTTP 401, 403 or 451, or a page shorter than\n"
-      "acquire.page_min_usable_bytes), and when each skip expires. Also\n"
-      "prints the operator's rule, acquire.page_url_skip_regex, which skips\n"
-      "matching links without learning anything. Both apply to acquisition\n"
-      "only; the search and news commands are untouched.\n"
-      "acquire unskip <host> clears one.",
+      "Sites whose pages acquisition could not read: the hosts it has\n"
+      "stopped fetching first, then the most recent failures. A host it\n"
+      "has read successfully since is not listed.\n"
+      "\n"
+      "  state   skipped: its search results are not fetched, for the time\n"
+      "          shown. on trial: a skip has run out and the next page\n"
+      "          decides - a failure skips the host again, a success\n"
+      "          clears it. failing: still counting toward a skip.\n"
+      "  pages   different pages that could not be read since the last\n"
+      "          one that could, of the number that skips the host\n"
+      "  answer  what the site said last: a refusal (401, 403 or 451), or\n"
+      "          a page with nothing on it to read\n"
+      "  failed  when that was\n"
+      "\n"
+      "Under the table: how a host comes to be skipped\n"
+      "(acquire.host_skip_failures, acquire.host_skip_days), and the rule,\n"
+      "acquire.page_url_skip_regex - a link it matches is never fetched\n"
+      "at all. Both apply to acquisition only; the search and news\n"
+      "commands are untouched. acquire unskip <host> forgets one host.",
   .group       = USERNS_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = acq_cmd_show_hosts,
+  .cb          = cmd_show_acquire_hosts,
   .parent_path = "show/acquire",
+  .abbrev      = "h",
 };
 
 static const cmd_decl_t unskip_decl = {
@@ -1155,11 +1034,11 @@ acquire_register_commands(void)
 {
   cmd_register(&cmd_decl);
 
-  // /show acquire — subsystem state. Shares the "acquire" name with
-  // the /acquire root above; tree position (parent "show" vs parent
-  // NULL) keeps them distinct at dispatch time. Mirrors the
-  // /show knowledge pattern.
+  // /show acquire shares its name with the /acquire root above; the
+  // parent path keeps the two apart at dispatch.
   cmd_register(&show_acquire_decl);
+  cmd_register(&show_acquire_topics_decl);
+  cmd_register(&show_acquire_feeds_decl);
   cmd_register(&show_acquire_hosts_decl);
   cmd_register(&trigger_decl);
   cmd_register(&unskip_decl);

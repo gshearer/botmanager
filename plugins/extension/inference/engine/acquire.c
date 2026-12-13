@@ -931,6 +931,7 @@ acquire_init(void)
   acquire_cfg.sources_enabled            = true;
 
   memset(&acquire_stats, 0, sizeof(acquire_stats));
+  acquire_stats.since = time(NULL);
   memset(acquire_dedup, 0, sizeof(acquire_dedup));
   acquire_dedup_cap  = ACQUIRE_DEF_REACTIVE_DEDUP_LRU_SIZE;
   acquire_dedup_next = 0;

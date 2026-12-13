@@ -435,6 +435,11 @@ acq_wiki_digest_done(const acquire_digest_response_t *resp)
         " article='%s'",
         resp->relevance, threshold, job->bot_name, job->topic_name,
         w->title);
+
+    pthread_mutex_lock(&acquire_stat_mutex);
+    acquire_stats.total_low_relevance++;
+    pthread_mutex_unlock(&acquire_stat_mutex);
+
     acq_wiki_finish(w);
     return;
   }

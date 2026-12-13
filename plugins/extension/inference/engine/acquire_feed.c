@@ -873,6 +873,11 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
     clam(CLAM_DEBUG, ACQUIRE_CTX,
         "feed item skipped reason=stale age=%lldd url='%s' title='%s'",
         (long long)((now - published) / 86400), f->url, title);
+
+    pthread_mutex_lock(&acquire_stat_mutex);
+    acquire_stats.total_skip_stale++;
+    pthread_mutex_unlock(&acquire_stat_mutex);
+
     return;
   }
 
@@ -1179,6 +1184,11 @@ acq_feed_digest_done(const acquire_digest_response_t *resp)
         "feed digest below threshold bot=%s topic=%s"
         " relevance=%u threshold=%u",
         emit->bot_name, emit->topic_name, resp->relevance, threshold);
+
+    pthread_mutex_lock(&acquire_stat_mutex);
+    acquire_stats.total_low_relevance++;
+    pthread_mutex_unlock(&acquire_stat_mutex);
+
     mem_free(emit);
     return;
   }

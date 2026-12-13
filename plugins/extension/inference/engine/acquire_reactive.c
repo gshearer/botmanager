@@ -422,6 +422,11 @@ acq_reactive_curl_done(const curl_response_t *cresp)
         "%s page skipped reason=stale age=%lldd bot=%s topic=%s url='%s'",
         acq_ctx_mode(ctx), (long long)((now - src->published) / 86400),
         ctx->bot_name, ctx->topic_name, src->page_url);
+
+    pthread_mutex_lock(&acquire_stat_mutex);
+    acquire_stats.total_skip_stale++;
+    pthread_mutex_unlock(&acquire_stat_mutex);
+
     acq_source_release(src);
     return;
   }
@@ -711,6 +716,11 @@ acq_reactive_digest_done(const acquire_digest_response_t *resp)
         "%s relevance=%u below threshold=%u bot=%s topic=%s",
         acq_ctx_mode(ctx), resp->relevance, threshold, ctx->bot_name,
         ctx->topic_name);
+
+    pthread_mutex_lock(&acquire_stat_mutex);
+    acquire_stats.total_low_relevance++;
+    pthread_mutex_unlock(&acquire_stat_mutex);
+
     acq_source_release(src);
     return;
   }

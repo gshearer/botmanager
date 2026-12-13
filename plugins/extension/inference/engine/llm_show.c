@@ -3,6 +3,7 @@
 // model's card, the service table, one service's card and its /models list.
 
 #include "llm_priv.h"
+#include "show_priv.h"
 
 #include "cmd.h"
 #include "colors.h"
@@ -23,9 +24,7 @@
 // every column after it out of line.
 
 #define LLM_SHOW_ROWS      64     // the registry is ~15; a cut is announced
-#define LLM_SHOW_LABEL     9      // "max reply", the widest card label
 #define LLM_SHOW_NUM       10     // "99,999,999" — a token column
-#define LLM_SHOW_LINE      1024
 
 // One registered model, copied out of the registry walk.
 typedef struct
@@ -140,131 +139,6 @@ llm_show_kind_clr(llm_kind_t k)
   return("");
 }
 
-// 1234567 → "1,234,567".
-static void
-llm_show_num(uint64_t v, char *out, size_t cap)
-{
-  char   raw[24];
-  size_t len;
-  size_t o = 0;
-
-  snprintf(raw, sizeof(raw), "%" PRIu64, v);
-  len = strlen(raw);
-
-  for(size_t i = 0; i < len && o + 1 < cap; i++)
-  {
-    if(i > 0 && (len - i) % 3 == 0 && o + 2 < cap)
-      out[o++] = ',';
-
-    out[o++] = raw[i];
-  }
-
-  out[o] = '\0';
-}
-
-// Milliseconds below a second — an embed round trip is tens of them — and
-// one decimal of seconds above.
-static void
-llm_show_ms(uint64_t ms, char *out, size_t cap)
-{
-  if(ms < 1000)
-    snprintf(out, cap, "%" PRIu64 "ms", ms);
-  else
-    snprintf(out, cap, "%.1fs", (double)ms / 1000.0);
-}
-
-// The counter window. Every number on these views is process state that a
-// /plugin reload inference zeroes, so each title says where it starts; a
-// window that began on another day says which.
-static void
-llm_show_since(time_t since, char *out, size_t cap)
-{
-  struct tm tm;
-  struct tm now_tm;
-  time_t    now = time(NULL);
-
-  out[0] = '\0';
-
-  if(since <= 0 || localtime_r(&since, &tm) == NULL
-      || localtime_r(&now, &now_tm) == NULL)
-    return;
-
-  if(tm.tm_yday == now_tm.tm_yday && tm.tm_year == now_tm.tm_year)
-    strftime(out, cap, "counters since %H:%M", &tm);
-  else
-    strftime(out, cap, "counters since %b %d %H:%M", &tm);
-}
-
-// `left` in bold-led title form, `right` in gray against the right margin.
-static void
-llm_show_title(const cmd_ctx_t *ctx, const char *left, const char *right)
-{
-  char   line[LLM_SHOW_LINE];
-  size_t used = display_vis_len(left);
-  size_t rlen = display_vis_len(right);
-  int    pad  = 1;
-
-  if(right[0] == '\0')
-  {
-    cmd_reply(ctx, left);
-    return;
-  }
-
-  if(used + rlen + 1 < DISPLAY_COLS)
-    pad = (int)(DISPLAY_COLS - used - rlen);
-
-  snprintf(line, sizeof(line), "%s%*s" CLR_GRAY "%s" CLR_RESET,
-      left, pad, "", right);
-  cmd_reply(ctx, line);
-}
-
-// One card line: "  label      : value". The value arrives coloured.
-static void
-llm_show_kv(const cmd_ctx_t *ctx, const char *label, const char *value)
-{
-  char line[LLM_SHOW_LINE];
-
-  // An empty label continues the line above, under its value.
-  snprintf(line, sizeof(line), "  %-*s %s ", LLM_SHOW_LABEL, label,
-      label[0] != '\0' ? ":" : " ");
-  display_cat(line, sizeof(line), value);
-  cmd_reply(ctx, line);
-}
-
-// One fixed-width cell plus the grid's two-space separator. Colour markers
-// count no columns, so the padding sees through them (include/display.h).
-static void
-llm_show_cell(char *line, size_t cap, const char *text, int width,
-    bool right)
-{
-  char cell[512];
-
-  strlcpy(cell, text, sizeof cell);
-
-  if(right)
-    display_align_right(cell, sizeof cell, width);
-  else
-    display_align_left(cell, sizeof cell, width);
-
-  display_cat(line, cap, cell);
-  display_cat(line, cap, "  ");
-}
-
-// A table's last, elastic cell: whatever DISPLAY_COLS leaves, in `clr`.
-// One column off the budget for the ellipsis display_fit may add
-// (include/display.h).
-static void
-llm_show_tail(char *line, size_t cap, const char *text, const char *clr)
-{
-  char cell[512];
-  int  left = DISPLAY_COLS - (int)display_vis_len(line) - 1;
-
-  display_fit(text, left > 1 ? left : 1, cell, sizeof(cell), "…");
-  display_cat(line, cap, clr);
-  display_cat(line, cap, cell);
-  display_cat(line, cap, CLR_RESET);
-}
-
 // "170 requests · 9 errors (5.3%) · avg 21.3s" for one stats row. The mean
 // excludes failures — a failure's elapsed time is a timeout, not a speed —
 // which is also the guard for a model that has only ever failed.
@@ -275,7 +149,7 @@ llm_show_traffic(const llm_model_stats_t *s, char *out, size_t cap)
   char err[96];
   char avg[48];
 
-  llm_show_num(s->requests, req, sizeof req);
+  inf_show_num(s->requests, req, sizeof req);
 
   if(s->errors > 0)
     snprintf(err, sizeof(err), " · " CLR_RED "%" PRIu64 " error%s"
@@ -290,7 +164,7 @@ llm_show_traffic(const llm_model_stats_t *s, char *out, size_t cap)
   {
     char ms[24];
 
-    llm_show_ms(s->ok_latency_ms / (s->requests - s->errors), ms, sizeof ms);
+    inf_show_ms(s->ok_latency_ms / (s->requests - s->errors), ms, sizeof ms);
     snprintf(avg, sizeof(avg), " · avg %s", ms);
   }
 
@@ -305,24 +179,12 @@ llm_show_tokens(uint64_t in, uint64_t out_n, char *out, size_t cap)
   char b[32];
   char t[32];
 
-  llm_show_num(in,         a, sizeof a);
-  llm_show_num(out_n,      b, sizeof b);
-  llm_show_num(in + out_n, t, sizeof t);
+  inf_show_num(in,         a, sizeof a);
+  inf_show_num(out_n,      b, sizeof b);
+  inf_show_num(in + out_n, t, sizeof t);
 
   snprintf(out, cap, "%s in · %s out · " CLR_BOLD "%s" CLR_RESET " total",
       a, b, t);
-}
-
-// Append "<sep><text>" to a list being built in `line`.
-static void
-llm_show_join(char *line, size_t cap, bool *first, const char *sep,
-    const char *text)
-{
-  if(!*first)
-    display_cat(line, cap, sep);
-
-  display_cat(line, cap, text);
-  *first = false;
 }
 
 // The engine's own default for a kind, or NULL. Only chat and embed have
@@ -354,7 +216,7 @@ llm_show_active_cb(const char *model_name, llm_kind_t kind, bool streaming,
       "  %s  %us", model_name, llm_show_kind_clr(kind),
       llm_kind_to_str(kind), streaming ? "streaming" : "buffered",
       elapsed_secs);
-  llm_show_kv(ctx, "in flight", val);
+  inf_show_kv(ctx, "in flight", val);
 }
 
 static uint32_t
@@ -389,7 +251,7 @@ cmd_show_llm(const cmd_ctx_t *ctx)
   uint32_t          n_top             = 0;
   char              left[256];
   char              when[48];
-  char              val[LLM_SHOW_LINE];
+  char              val[INF_SHOW_LINE];
   char              part[160];
   bool              first;
 
@@ -438,8 +300,8 @@ cmd_show_llm(const cmd_ctx_t *ctx)
 
   snprintf(left, sizeof(left), CLR_BOLD "llm" CLR_RESET "  ·  %u services"
       " · %u models", llm_show_service_count(), st.count);
-  llm_show_since(s.since, when, sizeof when);
-  llm_show_title(ctx, left, when);
+  inf_show_since(s.since, when, sizeof when);
+  inf_show_title(ctx, left, when);
 
   // models : 8 chat · 1 embed · 4 image · …
   val[0] = '\0';
@@ -452,10 +314,10 @@ cmd_show_llm(const cmd_ctx_t *ctx)
 
     snprintf(part, sizeof(part), "%u %s%s" CLR_RESET, per_kind[k],
         llm_show_kind_clr(kinds[k]), llm_kind_to_str(kinds[k]));
-    llm_show_join(val, sizeof(val), &first, " · ", part);
+    inf_show_join(val, sizeof(val), &first, " · ", part);
   }
 
-  llm_show_kv(ctx, "models", first ? CLR_GRAY "none registered" CLR_RESET
+  inf_show_kv(ctx, "models", first ? CLR_GRAY "none registered" CLR_RESET
       : val);
 
   // defaults : chat q38q4 · embed qwen3
@@ -471,15 +333,15 @@ cmd_show_llm(const cmd_ctx_t *ctx)
 
     snprintf(part, sizeof(part), "%s%s" CLR_RESET " " CLR_WHITE "%s"
         CLR_RESET, llm_show_kind_clr(kinds[k]), llm_kind_to_str(kinds[k]), d);
-    llm_show_join(val, sizeof(val), &first, " · ", part);
+    inf_show_join(val, sizeof(val), &first, " · ", part);
   }
 
   if(!first)
-    llm_show_kv(ctx, "defaults", val);
+    inf_show_kv(ctx, "defaults", val);
 
   if(s.total_requests == 0)
   {
-    llm_show_kv(ctx, "requests", CLR_GRAY "none yet" CLR_RESET);
+    inf_show_kv(ctx, "requests", CLR_GRAY "none yet" CLR_RESET);
   }
 
   else
@@ -490,8 +352,8 @@ cmd_show_llm(const cmd_ctx_t *ctx)
     // The global mean is over every delivery, failures included — the
     // engine keeps no ok-only total — so it is drawn here, not by
     // llm_show_traffic, which would take it for an ok-only sum.
-    llm_show_num(s.total_requests, req, sizeof req);
-    llm_show_ms(s.total_latency_ms / s.total_requests, avg, sizeof avg);
+    inf_show_num(s.total_requests, req, sizeof req);
+    inf_show_ms(s.total_latency_ms / s.total_requests, avg, sizeof avg);
 
     if(s.total_errors > 0)
       snprintf(part, sizeof(part), CLR_RED "%" PRIu64 " error%s" CLR_RESET
@@ -502,7 +364,7 @@ cmd_show_llm(const cmd_ctx_t *ctx)
 
     snprintf(val, sizeof(val), "%s · %s · %" PRIu64 " retries · avg %s"
         " · %u in flight", req, part, s.total_retries, avg, s.active);
-    llm_show_kv(ctx, "requests", val);
+    inf_show_kv(ctx, "requests", val);
 
     // by kind : chat 174 · embed 150 · image 2
     val[0] = '\0';
@@ -515,14 +377,14 @@ cmd_show_llm(const cmd_ctx_t *ctx)
       if(req_kind[k] == 0)
         continue;
 
-      llm_show_num(req_kind[k], n, sizeof n);
+      inf_show_num(req_kind[k], n, sizeof n);
       snprintf(part, sizeof(part), "%s%s" CLR_RESET " %s",
           llm_show_kind_clr(kinds[k]), llm_kind_to_str(kinds[k]), n);
-      llm_show_join(val, sizeof(val), &first, " · ", part);
+      inf_show_join(val, sizeof(val), &first, " · ", part);
     }
 
     if(!first)
-      llm_show_kv(ctx, "by kind", val);
+      inf_show_kv(ctx, "by kind", val);
 
     // busiest : q38q4 170 · qwen3 150 · ds41 4
     val[0] = '\0';
@@ -532,18 +394,18 @@ cmd_show_llm(const cmd_ctx_t *ctx)
     {
       char n[32];
 
-      llm_show_num(top_req[t], n, sizeof n);
+      inf_show_num(top_req[t], n, sizeof n);
       snprintf(part, sizeof(part), CLR_WHITE "%s" CLR_RESET " %s",
           st.rows[top[t]].name, n);
-      llm_show_join(val, sizeof(val), &first, " · ", part);
+      inf_show_join(val, sizeof(val), &first, " · ", part);
     }
 
     if(!first)
-      llm_show_kv(ctx, "busiest", val);
+      inf_show_kv(ctx, "busiest", val);
 
     llm_show_tokens(s.total_prompt_tokens, s.total_completion_tokens,
         val, sizeof val);
-    llm_show_kv(ctx, "tokens", val);
+    inf_show_kv(ctx, "tokens", val);
   }
 
   if(s.active > 0)
@@ -589,7 +451,7 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
   bool              col_cap  = false;
   char              left[128];
   char              right[48];
-  char              line[LLM_SHOW_LINE];
+  char              line[INF_SHOW_LINE];
   char              cell[256];
 
   if(ctx->parsed != NULL && ctx->parsed->argc > 0)
@@ -655,7 +517,7 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
     strlcpy(left, CLR_BOLD "llm" CLR_RESET "  ·  models", sizeof left);
 
   snprintf(right, sizeof(right), "%u registered", shown);
-  llm_show_title(ctx, left, right);
+  inf_show_title(ctx, left, right);
 
   if(shown == 0)
   {
@@ -667,19 +529,19 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
   // off the head with strspn, and a leading marker would hide it. The
   // two-column margin is the gutter a disabled row's ✗ sits in.
   strlcpy(line, "  " CLR_BOLD, sizeof line);
-  llm_show_cell(line, sizeof(line), "model",   w_name, false);
-  llm_show_cell(line, sizeof(line), "service", w_svc,  false);
+  inf_show_cell(line, sizeof(line), "model",   w_name, false);
+  inf_show_cell(line, sizeof(line), "service", w_svc,  false);
 
   // A filtered table drops `kind`: every row would say the same thing,
   // and the title already does.
   if(!filtered)
-    llm_show_cell(line, sizeof(line), "kind", w_kind, false);
+    inf_show_cell(line, sizeof(line), "kind", w_kind, false);
 
   if(col_eff)
-    llm_show_cell(line, sizeof(line), "effort", w_eff, false);
+    inf_show_cell(line, sizeof(line), "effort", w_eff, false);
 
   if(col_cap)
-    llm_show_cell(line, sizeof(line), "max reply", 9, true);
+    inf_show_cell(line, sizeof(line), "max reply", 9, true);
 
   if(col_cap)
     display_cat(line, sizeof(line), "  ");
@@ -699,16 +561,16 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
 
     snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
         m->enabled ? CLR_WHITE : CLR_RED, m->name);
-    llm_show_cell(line, sizeof(line), cell, w_name, false);
+    inf_show_cell(line, sizeof(line), cell, w_name, false);
 
     snprintf(cell, sizeof(cell), CLR_CYAN "%s" CLR_RESET, m->service);
-    llm_show_cell(line, sizeof(line), cell, w_svc, false);
+    inf_show_cell(line, sizeof(line), cell, w_svc, false);
 
     if(!filtered)
     {
       snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
           llm_show_kind_clr(m->kind), llm_kind_to_str(m->kind));
-      llm_show_cell(line, sizeof(line), cell, w_kind, false);
+      inf_show_cell(line, sizeof(line), cell, w_kind, false);
     }
 
     if(col_eff)
@@ -716,21 +578,21 @@ cmd_show_llm_models(const cmd_ctx_t *ctx)
       snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
           m->effort[0] != '\0' ? CLR_WHITE : CLR_GRAY,
           m->effort[0] != '\0' ? m->effort : "—");
-      llm_show_cell(line, sizeof(line), cell, w_eff, false);
+      inf_show_cell(line, sizeof(line), cell, w_eff, false);
     }
 
     if(col_cap)
     {
       if(m->max_tokens > 0)
-        llm_show_num(m->max_tokens, cell, sizeof cell);
+        inf_show_num(m->max_tokens, cell, sizeof cell);
       else
         strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
 
-      llm_show_cell(line, sizeof(line), cell, 9, true);
+      inf_show_cell(line, sizeof(line), cell, 9, true);
       display_cat(line, sizeof(line), "  ");
     }
 
-    llm_show_tail(line, sizeof(line), m->model_id, CLR_GRAY);
+    inf_show_tail(line, sizeof(line), m->model_id, CLR_GRAY);
     cmd_reply(ctx, line);
   }
 
@@ -753,7 +615,7 @@ llm_show_model_effort(const cmd_ctx_t *ctx, const llm_show_model_t *m)
 {
   char        key[LLM_KV_KEY_SZ];
   char        set[128];
-  char        val[LLM_SHOW_LINE];
+  char        val[INF_SHOW_LINE];
   const char *eff = m->effort;
   const char *csv;
   llm_effort_t e;
@@ -776,20 +638,20 @@ llm_show_model_effort(const cmd_ctx_t *ctx, const llm_show_model_t *m)
       eff[0] != '\0' ? " (unless the caller sets one)" : "",
       csv != NULL && csv[0] != '\0' ? "" : CLR_GRAY,
       csv != NULL && csv[0] != '\0' ? set : "anything (undeclared)");
-  llm_show_kv(ctx, "effort", val);
+  inf_show_kv(ctx, "effort", val);
 
   // The default is sent on every request that names none, so one the
   // model refuses — or that is no effort at all — fails all of them.
   if(eff[0] != '\0' && (llm_effort_from_str(eff, &e) != SUCCESS
       || (csv != NULL && csv[0] != '\0' && !llm_effort_set_admits(csv, e))))
-    llm_show_kv(ctx, "", CLR_RED "✗ the default is not one this model"
+    inf_show_kv(ctx, "", CLR_RED "✗ the default is not one this model"
         " accepts: a request that relies on it is refused" CLR_RESET);
 
   // An empty set says nothing about `none`; a populated one that refuses
   // it means omitting the field gets the 200-with-empty-content answer.
   if(csv != NULL && csv[0] != '\0'
       && !llm_effort_set_admits(csv, LLM_EFFORT_NONE))
-    llm_show_kv(ctx, "", CLR_YELLOW "⚠ thinking-only: a reply that omits"
+    inf_show_kv(ctx, "", CLR_YELLOW "⚠ thinking-only: a reply that omits"
         " effort comes back empty" CLR_RESET);
 }
 
@@ -798,7 +660,7 @@ llm_show_model_dialect(const cmd_ctx_t *ctx, const llm_show_model_t *m)
 {
   llm_directive_t d[LLM_MAX_DIRECTIVES];
   uint32_t        n;
-  char            val[LLM_SHOW_LINE];
+  char            val[INF_SHOW_LINE];
   char            part[2 * LLM_DIR_FIELD_SZ + 64];
   bool            first = true;
 
@@ -807,7 +669,7 @@ llm_show_model_dialect(const cmd_ctx_t *ctx, const llm_show_model_t *m)
 
   if(n == 0)
   {
-    llm_show_kv(ctx, "dialect", CLR_GRAY "standard — nothing learned"
+    inf_show_kv(ctx, "dialect", CLR_GRAY "standard — nothing learned"
         CLR_RESET);
     return;
   }
@@ -826,10 +688,10 @@ llm_show_model_dialect(const cmd_ctx_t *ctx, const llm_show_model_t *m)
     else
       continue;
 
-    llm_show_join(val, sizeof(val), &first, " · ", part);
+    inf_show_join(val, sizeof(val), &first, " · ", part);
   }
 
-  llm_show_kv(ctx, "dialect", val);
+  inf_show_kv(ctx, "dialect", val);
 }
 
 void
@@ -843,7 +705,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
   const char             *name = ctx->parsed->argv[0];
   char                    left[256];
   char                    when[48];
-  char                    val[LLM_SHOW_LINE];
+  char                    val[INF_SHOW_LINE];
   char                    num[32];
   llm_api_t               api = LLM_API_OPENAI;
 
@@ -865,17 +727,17 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
 
   snprintf(left, sizeof(left), CLR_BOLD "%s" CLR_RESET "  ·  %s%s" CLR_RESET
       " model", m->name, llm_show_kind_clr(m->kind), llm_kind_to_str(m->kind));
-  llm_show_since(s.since, when, sizeof when);
-  llm_show_title(ctx, left, when);
+  inf_show_since(s.since, when, sizeof when);
+  inf_show_title(ctx, left, when);
 
-  llm_show_kv(ctx, "model id", m->model_id);
+  inf_show_kv(ctx, "model id", m->model_id);
 
   // The protocol is shown only when it is not the house default.
   llm_service_api(m->service, &api);
   snprintf(val, sizeof(val), CLR_CYAN "%s" CLR_RESET "%s%s", m->service,
       api != LLM_API_OPENAI ? " · " : "",
       api != LLM_API_OPENAI ? llm_api_to_str(api) : "");
-  llm_show_kv(ctx, "service", val);
+  inf_show_kv(ctx, "service", val);
 
   def = llm_show_default_for(m->kind);
   snprintf(val, sizeof(val), "%s%s",
@@ -884,17 +746,17 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
       def != NULL && strcmp(def, m->name) == 0
       ? " · " CLR_YELLOW "★" CLR_RESET " the engine's default for its kind"
       : "");
-  llm_show_kv(ctx, "status", val);
+  inf_show_kv(ctx, "status", val);
 
   if(m->kind == LLM_KIND_CHAT)
   {
-    llm_show_num(m->max_context, num, sizeof num);
+    inf_show_num(m->max_context, num, sizeof num);
     snprintf(val, sizeof(val), "%s tokens", num);
-    llm_show_kv(ctx, "context", val);
+    inf_show_kv(ctx, "context", val);
 
     if(m->max_tokens > 0)
     {
-      llm_show_num(m->max_tokens, num, sizeof num);
+      inf_show_num(m->max_tokens, num, sizeof num);
       snprintf(val, sizeof(val), "%s tokens (unless the caller sets one)",
           num);
     }
@@ -904,7 +766,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
     // temperature, which that dialect never sends.
     else if(api == LLM_API_ANTHROPIC)
     {
-      llm_show_num(LLM_ANTH_MAX_TOKENS, num, sizeof num);
+      inf_show_num(LLM_ANTH_MAX_TOKENS, num, sizeof num);
       snprintf(val, sizeof(val), "%s tokens (the engine's floor — the"
           " protocol requires one)", num);
     }
@@ -912,7 +774,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
     else
       strlcpy(val, CLR_GRAY "the provider's default" CLR_RESET, sizeof val);
 
-    llm_show_kv(ctx, "max reply", val);
+    inf_show_kv(ctx, "max reply", val);
 
     if(api == LLM_API_ANTHROPIC)
       strlcpy(val, CLR_GRAY "not sent — the protocol refuses it" CLR_RESET,
@@ -920,7 +782,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
     else
       snprintf(val, sizeof(val), "%.2g", (double)m->temp);
 
-    llm_show_kv(ctx, "temp", val);
+    inf_show_kv(ctx, "temp", val);
 
     llm_show_model_effort(ctx, m);
   }
@@ -928,7 +790,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
   else if(m->kind == LLM_KIND_EMBED)
   {
     snprintf(val, sizeof(val), "%u dimensions", m->embed_dim);
-    llm_show_kv(ctx, "vector", val);
+    inf_show_kv(ctx, "vector", val);
   }
 
   // The limit !imagine holds renders of this model to (llm.c registers
@@ -946,24 +808,24 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
     else
       strlcpy(val, CLR_GRAY "no limit of its own" CLR_RESET, sizeof val);
 
-    llm_show_kv(ctx, "at once", val);
+    inf_show_kv(ctx, "at once", val);
   }
 
   llm_show_model_dialect(ctx, m);
 
   if(!has_stats || s.requests == 0)
   {
-    llm_show_kv(ctx, "traffic", CLR_GRAY "no requests yet" CLR_RESET);
+    inf_show_kv(ctx, "traffic", CLR_GRAY "no requests yet" CLR_RESET);
     return;
   }
 
   llm_show_traffic(&s, val, sizeof val);
-  llm_show_kv(ctx, "traffic", val);
+  inf_show_kv(ctx, "traffic", val);
 
   if(s.prompt_tokens + s.completion_tokens > 0)
   {
     llm_show_tokens(s.prompt_tokens, s.completion_tokens, val, sizeof val);
-    llm_show_kv(ctx, "tokens", val);
+    inf_show_kv(ctx, "tokens", val);
   }
 }
 
@@ -1058,7 +920,7 @@ llm_show_service_table(const cmd_ctx_t *ctx)
   llm_stats_t       g;
   int               w_name = (int)strlen("service");
   char              when[48];
-  char              line[LLM_SHOW_LINE];
+  char              line[INF_SHOW_LINE];
   char              cell[192];
   char              left[128];
 
@@ -1073,9 +935,9 @@ llm_show_service_table(const cmd_ctx_t *ctx)
       w_name = (int)strlen(sv.rows[i].name);
 
   llm_get_stats(&g);
-  llm_show_since(g.since, when, sizeof when);
+  inf_show_since(g.since, when, sizeof when);
   snprintf(left, sizeof(left), CLR_BOLD "llm" CLR_RESET "  ·  services");
-  llm_show_title(ctx, left, when);
+  inf_show_title(ctx, left, when);
 
   if(sv.n == 0)
   {
@@ -1085,11 +947,11 @@ llm_show_service_table(const cmd_ctx_t *ctx)
   }
 
   strlcpy(line, "  " CLR_BOLD, sizeof line);
-  llm_show_cell(line, sizeof(line), "service",    w_name,       false);
-  llm_show_cell(line, sizeof(line), "offered",    7,            true);
-  llm_show_cell(line, sizeof(line), "defined",    7,            true);
-  llm_show_cell(line, sizeof(line), "tokens in",  LLM_SHOW_NUM, true);
-  llm_show_cell(line, sizeof(line), "tokens out", LLM_SHOW_NUM, true);
+  inf_show_cell(line, sizeof(line), "service",    w_name,       false);
+  inf_show_cell(line, sizeof(line), "offered",    7,            true);
+  inf_show_cell(line, sizeof(line), "defined",    7,            true);
+  inf_show_cell(line, sizeof(line), "tokens in",  LLM_SHOW_NUM, true);
+  inf_show_cell(line, sizeof(line), "tokens out", LLM_SHOW_NUM, true);
   strlcpy(cell, "total", sizeof cell);
   display_align_right(cell, sizeof cell, LLM_SHOW_NUM);
   display_cat(line, sizeof(line), cell);
@@ -1107,36 +969,36 @@ llm_show_service_table(const cmd_ctx_t *ctx)
         ? CLR_YELLOW "⚠" CLR_RESET " " : "  ", sizeof line);
 
     snprintf(cell, sizeof(cell), CLR_CYAN "%s" CLR_RESET, s->name);
-    llm_show_cell(line, sizeof(line), cell, w_name, false);
+    inf_show_cell(line, sizeof(line), cell, w_name, false);
 
     if(s->offered > 0)
       snprintf(cell, sizeof(cell), "%u", s->offered);
     else
       strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
 
-    llm_show_cell(line, sizeof(line), cell, 7, true);
+    inf_show_cell(line, sizeof(line), cell, 7, true);
 
     snprintf(cell, sizeof(cell), "%u", s->defined);
-    llm_show_cell(line, sizeof(line), cell, 7, true);
+    inf_show_cell(line, sizeof(line), cell, 7, true);
 
     if(has && st.prompt_tokens + st.completion_tokens > 0)
     {
-      llm_show_num(st.prompt_tokens, cell, sizeof cell);
-      llm_show_cell(line, sizeof(line), cell, LLM_SHOW_NUM, true);
+      inf_show_num(st.prompt_tokens, cell, sizeof cell);
+      inf_show_cell(line, sizeof(line), cell, LLM_SHOW_NUM, true);
 
-      llm_show_num(st.completion_tokens, cell, sizeof cell);
-      llm_show_cell(line, sizeof(line), cell, LLM_SHOW_NUM, true);
+      inf_show_num(st.completion_tokens, cell, sizeof cell);
+      inf_show_cell(line, sizeof(line), cell, LLM_SHOW_NUM, true);
 
-      llm_show_num(st.prompt_tokens + st.completion_tokens, left,
+      inf_show_num(st.prompt_tokens + st.completion_tokens, left,
           sizeof left);
       snprintf(cell, sizeof(cell), CLR_BOLD "%s" CLR_RESET, left);
     }
 
     else
     {
-      llm_show_cell(line, sizeof(line), CLR_GRAY "—" CLR_RESET,
+      inf_show_cell(line, sizeof(line), CLR_GRAY "—" CLR_RESET,
           LLM_SHOW_NUM, true);
-      llm_show_cell(line, sizeof(line), CLR_GRAY "—" CLR_RESET,
+      inf_show_cell(line, sizeof(line), CLR_GRAY "—" CLR_RESET,
           LLM_SHOW_NUM, true);
       strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
     }
@@ -1159,7 +1021,7 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
   char              key[LLM_KV_KEY_SZ];
   char              left[256];
   char              when[48];
-  char              val[LLM_SHOW_LINE];
+  char              val[INF_SHOW_LINE];
   char              part[160];
   bool              first = true;
   int64_t           prio;
@@ -1181,20 +1043,20 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
   svc = &sv.rows[0];
 
   llm_get_stats(&g);
-  llm_show_since(g.since, when, sizeof when);
+  inf_show_since(g.since, when, sizeof when);
   snprintf(left, sizeof(left), CLR_BOLD "%s" CLR_RESET "  ·  service",
       svc->name);
-  llm_show_title(ctx, left, when);
+  inf_show_title(ctx, left, when);
 
-  llm_show_kv(ctx, "url", svc->base_url);
+  inf_show_kv(ctx, "url", svc->base_url);
 
   snprintf(val, sizeof(val), "%s", svc->api[0] != '\0' ? svc->api : "openai");
-  llm_show_kv(ctx, "protocol", val);
+  inf_show_kv(ctx, "protocol", val);
 
   // Presence only. The value is never read into anything that prints.
   snprintf(key, sizeof(key), "llm.service.%s.creds.apikey", svc->name);
   token = kv_get_str(key);
-  llm_show_kv(ctx, "api key", token != NULL && token[0] != '\0'
+  inf_show_kv(ctx, "api key", token != NULL && token[0] != '\0'
       ? CLR_GREEN "set" CLR_RESET : CLR_GRAY "not set" CLR_RESET);
 
   // Absent is 0 and means "no opinion"; only a set value is worth a line.
@@ -1204,7 +1066,7 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
   if(prio != 0)
   {
     snprintf(val, sizeof(val), "%" PRId64 " (lower is served first)", prio);
-    llm_show_kv(ctx, "priority", val);
+    inf_show_kv(ctx, "priority", val);
   }
 
   // models : 67 offered · defined gemini-neon, gemini-nano-banana-pro
@@ -1222,10 +1084,10 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
     if(first)
       display_cat(val, sizeof(val), ": ");
 
-    llm_show_join(val, sizeof(val), &first, ", ", part);
+    inf_show_join(val, sizeof(val), &first, ", ", part);
   }
 
-  llm_show_kv(ctx, "models", val);
+  inf_show_kv(ctx, "models", val);
 
   if(svc->refreshed[0] == '\0')
     strlcpy(val, CLR_GRAY "never listed" CLR_RESET, sizeof val);
@@ -1253,21 +1115,21 @@ llm_show_service_card(const cmd_ctx_t *ctx, const char *name)
     display_cat(val, sizeof(val), part);
   }
 
-  llm_show_kv(ctx, "listing", val);
+  inf_show_kv(ctx, "listing", val);
 
   if(llm_service_stats(svc->name, &s) != SUCCESS || s.requests == 0)
   {
-    llm_show_kv(ctx, "traffic", CLR_GRAY "no requests yet" CLR_RESET);
+    inf_show_kv(ctx, "traffic", CLR_GRAY "no requests yet" CLR_RESET);
     return;
   }
 
   llm_show_traffic(&s, val, sizeof val);
-  llm_show_kv(ctx, "traffic", val);
+  inf_show_kv(ctx, "traffic", val);
 
   if(s.prompt_tokens + s.completion_tokens > 0)
   {
     llm_show_tokens(s.prompt_tokens, s.completion_tokens, val, sizeof val);
-    llm_show_kv(ctx, "tokens", val);
+    inf_show_kv(ctx, "tokens", val);
   }
 }
 
@@ -1302,7 +1164,7 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
   int               w_id      = (int)strlen("model id");
   int               fixed;
   char              left[256];
-  char              line[LLM_SHOW_LINE];
+  char              line[INF_SHOW_LINE];
   char              cell[256];
 
   res = db_result_alloc();
@@ -1338,13 +1200,13 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
 
     if((v = db_result_get(res, r, 1)) != NULL && v[0] != '\0')
     {
-      llm_show_num(strtoull(v, NULL, 10), o->ctx, sizeof o->ctx);
+      inf_show_num(strtoull(v, NULL, 10), o->ctx, sizeof o->ctx);
       has_ctx = true;
     }
 
     if((v = db_result_get(res, r, 2)) != NULL && v[0] != '\0')
     {
-      llm_show_num(strtoull(v, NULL, 10), o->output, sizeof o->output);
+      inf_show_num(strtoull(v, NULL, 10), o->output, sizeof o->output);
       has_out = true;
     }
 
@@ -1363,7 +1225,7 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
     for(uint32_t i = 0; i < st.n; i++)
       if(strcmp(st.rows[i].service, name) == 0
           && strcmp(st.rows[i].model_id, o->model_id) == 0)
-        llm_show_join(o->defined, sizeof o->defined, &first, ", ",
+        inf_show_join(o->defined, sizeof o->defined, &first, ", ",
             st.rows[i].name);
 
     if((int)display_vis_len(o->model_id) > w_id)
@@ -1380,7 +1242,7 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
   else
     snprintf(cell, sizeof(cell), "%u listed", total);
 
-  llm_show_title(ctx, left, cell);
+  inf_show_title(ctx, left, cell);
 
   if(total > 0 && n == 0)
   {
@@ -1411,19 +1273,19 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
     w_id = DISPLAY_COLS - fixed - 2;
 
   strlcpy(line, "  " CLR_BOLD, sizeof line);
-  llm_show_cell(line, sizeof(line), "model id", w_id, false);
+  inf_show_cell(line, sizeof(line), "model id", w_id, false);
 
   if(has_ctx)
-    llm_show_cell(line, sizeof(line), "context", 9, true);
+    inf_show_cell(line, sizeof(line), "context", 9, true);
 
   if(has_out)
-    llm_show_cell(line, sizeof(line), "output", 7, true);
+    inf_show_cell(line, sizeof(line), "output", 7, true);
 
   if(has_made)
-    llm_show_cell(line, sizeof(line), "created", 10, false);
+    inf_show_cell(line, sizeof(line), "created", 10, false);
 
   if(has_ret)
-    llm_show_cell(line, sizeof(line), "retires", 10, false);
+    inf_show_cell(line, sizeof(line), "retires", 10, false);
 
   display_cat(line, sizeof(line), "defined as" CLR_RESET);
   cmd_reply_table_head(ctx, line);
@@ -1444,25 +1306,25 @@ llm_show_service_models(const cmd_ctx_t *ctx, const char *name,
 
     snprintf(cell, sizeof(cell), "%s%s" CLR_RESET,
         defined ? CLR_CYAN : CLR_GRAY, id);
-    llm_show_cell(line, sizeof(line), cell, w_id, false);
+    inf_show_cell(line, sizeof(line), cell, w_id, false);
 
     if(has_ctx)
-      llm_show_cell(line, sizeof(line), o->ctx, 9, true);
+      inf_show_cell(line, sizeof(line), o->ctx, 9, true);
 
     if(has_out)
-      llm_show_cell(line, sizeof(line), o->output, 7, true);
+      inf_show_cell(line, sizeof(line), o->output, 7, true);
 
     if(has_made)
-      llm_show_cell(line, sizeof(line), o->created, 10, false);
+      inf_show_cell(line, sizeof(line), o->created, 10, false);
 
     if(has_ret)
     {
       snprintf(cell, sizeof(cell), CLR_YELLOW "%s" CLR_RESET, o->retires);
-      llm_show_cell(line, sizeof(line), cell, 10, false);
+      inf_show_cell(line, sizeof(line), cell, 10, false);
     }
 
     if(defined)
-      llm_show_tail(line, sizeof(line), o->defined, CLR_WHITE);
+      inf_show_tail(line, sizeof(line), o->defined, CLR_WHITE);
 
     cmd_reply(ctx, line);
   }

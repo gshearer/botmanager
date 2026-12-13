@@ -253,11 +253,29 @@ acquire_digest_done_cb(const llm_chat_response_t *r)
   mem_free(ctx);
 }
 
+const char *
+acquire_digest_model(const char **key)
+{
+  const char *model;
+
+  *key  = "acquire.digest_model";
+  model = kv_get_str(*key);
+
+  if(model[0] == '\0')
+  {
+    *key  = "llm.default_chat_model";
+    model = kv_get_str(*key);
+  }
+
+  return(model);
+}
+
 bool
 acquire_digest_submit(const char *topic_name,
     const char *topic_keywords_csv, const char *body, size_t body_len,
     acquire_digest_cb_t cb, void *user_data)
 {
+  const char *key;
   const char *model;
   const char *effort;
   uint32_t truncate_chars;
@@ -275,12 +293,9 @@ acquire_digest_submit(const char *topic_name,
   if(body == NULL || body_len == 0)
     return(FAIL);
 
-  model = kv_get_str("acquire.digest_model");
+  model = acquire_digest_model(&key);
 
-  if(model == NULL || model[0] == '\0')
-    model = kv_get_str("llm.default_chat_model");
-
-  if(model == NULL || model[0] == '\0' || !llm_model_exists(model))
+  if(model[0] == '\0' || !llm_model_exists(model))
   {
     clam(CLAM_WARN, ACQUIRE_CTX,
         "digest topic='%s': neither acquire.digest_model nor"
