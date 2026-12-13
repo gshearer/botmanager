@@ -129,7 +129,10 @@ uint32_t knowledge_page_supersede(const char *corpus,
 // Does `corpus` hold a digest of this page, under `topic`, that still
 // stands? A dated page's always does. An undated one is often a front page,
 // so its digest stands for a day. False when the query fails: the page is
-// then read again, which costs a digest and loses nothing.
+// then read again, which costs a digest and loses nothing, and for
+// KNOWLEDGE_PAGE_ASK_RETRY_SECS the database is not asked.
+#define KNOWLEDGE_PAGE_ASK_RETRY_SECS 60
+
 bool knowledge_page_current(const char *corpus, const char *source_url,
     const char *topic);
 

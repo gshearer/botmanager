@@ -1385,11 +1385,17 @@ bool
 knowledge_page_current(const char *corpus, const char *source_url,
     const char *topic)
 {
+  // A feed asks this a hundred times in a row on the curl worker, which
+  // every other request waits for. One database that does not answer must
+  // cost that thread one timeout, not a hundred.
+  static _Atomic time_t ask_after = 0;
+
   const char  *params[] = { corpus, source_url, topic };
   db_result_t *res;
   bool         current;
 
-  if(!knowledge_ready || corpus[0] == '\0' || source_url[0] == '\0')
+  if(!knowledge_ready || corpus[0] == '\0' || source_url[0] == '\0'
+      || time(NULL) < ask_after)
     return(false);
 
   res = db_result_alloc();
@@ -1403,8 +1409,11 @@ knowledge_page_current(const char *corpus, const char *source_url,
       "   AND (published IS NOT NULL OR created > NOW() - INTERVAL '1 day')"
       " LIMIT 1", params, 3, res) == SUCCESS && res->ok && res->rows > 0;
 
-  if(!res->ok && res->error[0] != '\0')
+  if(!res->ok)
+  {
+    ask_after = time(NULL) + KNOWLEDGE_PAGE_ASK_RETRY_SECS;
     clam(CLAM_WARN, "knowledge", "page_current: %s", res->error);
+  }
 
   db_result_free(res);
   return(current);
