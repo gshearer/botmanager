@@ -480,8 +480,9 @@ typedef struct
   uint32_t        proactive_weight;
 
   // Per-topic override for acquire.max_sources_per_query. 0 means
-  // "inherit global"; nonzero values are clamped to the global cap at
-  // dispatch time, so a personality can ask for fewer but not more.
+  // "inherit global"; a nonzero value replaces it, up or down, so one
+  // topic can read more pages without every topic on every bot doing so.
+  // The ceiling is the search service's own (plugin.searxng.max_results).
   uint32_t        max_sources;
 
   // Reach for an encyclopedia before reaching for a search engine.

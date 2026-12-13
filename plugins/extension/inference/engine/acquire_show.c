@@ -136,6 +136,7 @@ typedef struct
   size_t         n;
   size_t         topics;
   size_t         feeds;
+  size_t         own_pages;   // topics that set their own page limit
   uint32_t       waiting;     // mentions queued and not yet looked up
   acq_show_bot_t rows[ACQ_SHOW_BOTS];
 } acq_show_bots_t;
@@ -149,8 +150,10 @@ acq_show_bot_cmp(const void *a, const void *b)
   return(strcmp(x->name, y->name));
 }
 
+// A topic's own page limit replaces the engine's, up or down
+// (acq_reactive_submit), so `pages` is not one number for every search.
 static void
-acq_show_bots_snapshot(acq_show_bots_t *st)
+acq_show_bots_snapshot(acq_show_bots_t *st, uint32_t pages)
 {
   memset(st, 0, sizeof(*st));
 
@@ -170,6 +173,10 @@ acq_show_bots_snapshot(acq_show_bots_t *st)
     st->count++;
     st->topics += e->n_topics;
     st->feeds  += e->n_feeds_total;
+
+    for(size_t i = 0; i < e->n_topics; i++)
+      st->own_pages += e->topics[i].max_sources > 0
+          && e->topics[i].max_sources != pages;
 
     if(st->n >= ACQ_SHOW_BOTS)
       continue;
@@ -375,17 +382,25 @@ acq_show_trouble(uint64_t v, const char *noun, char *out, size_t cap)
 
 static void
 acq_show_pipeline(const cmd_ctx_t *ctx, const acquire_cfg_t *cfg,
-    const acquire_stats_t *s, uint32_t waiting)
+    const acquire_stats_t *s, const acq_show_bots_t *st)
 {
   char note[INF_SHOW_LINE];
   char a[32];
   char b[32];
   char c[32];
-  char d[32];
+  char d[64];
   char bad[64];
 
   snprintf(note, sizeof(note), "up to %u pages each",
       cfg->max_sources_per_query);
+
+  if(st->own_pages > 0)
+  {
+    snprintf(d, sizeof(d), " · %zu topic%s", st->own_pages,
+        st->own_pages == 1 ? " sets its own" : "s set their own");
+    display_cat(note, sizeof(note), d);
+  }
+
   acq_show_count(ctx, "searches", s->total_queries, "", note);
 
   inf_show_num(s->total_reactive_drained,     a, sizeof a);
@@ -394,9 +409,10 @@ acq_show_pipeline(const cmd_ctx_t *ctx, const acquire_cfg_t *cfg,
   snprintf(note, sizeof(note), "%s looked up · %s repeats · %s over %u an"
       " hour", a, b, c, cfg->max_reactive_per_hour);
 
-  if(waiting > 0)
+  if(st->waiting > 0)
   {
-    snprintf(d, sizeof(d), " · " CLR_ORANGE "%u waiting" CLR_GRAY, waiting);
+    snprintf(d, sizeof(d), " · " CLR_ORANGE "%u waiting" CLR_GRAY,
+        st->waiting);
     display_cat(note, sizeof(note), d);
   }
 
@@ -535,7 +551,7 @@ cmd_show_acquire(const cmd_ctx_t *ctx)
   cfg = acquire_cfg;
   pthread_mutex_unlock(&acquire_cfg_mutex);
 
-  acq_show_bots_snapshot(&st);
+  acq_show_bots_snapshot(&st, cfg.max_sources_per_query);
   acq_show_bots_holdings(&st);
 
   snprintf(left, sizeof(left), CLR_BOLD "acquire" CLR_RESET "  ·  %zu bot%s"
@@ -549,7 +565,7 @@ cmd_show_acquire(const cmd_ctx_t *ctx)
   acq_show_status(ctx, &cfg, &s);
   acq_show_digest(ctx);
   acq_show_keeps(ctx, &cfg);
-  acq_show_pipeline(ctx, &cfg, &s, st.waiting);
+  acq_show_pipeline(ctx, &cfg, &s, &st);
   acq_show_bots(ctx, &st);
 
   inf_show_kv(ctx, "others", CLR_CYAN "show acquire topics  ·  show acquire"
@@ -567,6 +583,7 @@ typedef struct
   char     source[ACQUIRE_TOPIC_CATEGORY_SZ + 8];
   uint32_t order;           // as the personality declared them
   uint32_t attention;
+  uint32_t pages;           // the most one of its searches reads
   size_t   n_feeds;
   bool     counted;         // it has a row in acquire_topic_stats
   uint64_t searches;
@@ -581,6 +598,7 @@ typedef struct
   size_t           bots;    // of those, the ones with a topic to draw
   size_t           count;   // topics matched, including rows not kept
   size_t           n;
+  bool             own_pages; // some topic sets its own page limit
   acq_show_topic_t rows[ACQ_SHOW_ROWS];
 } acq_show_topics_t;
 
@@ -612,7 +630,13 @@ acq_show_topic_source(const acquire_topic_t *t, char *out, size_t cap)
 static void
 acq_show_topics_snapshot(const char *only, acq_show_topics_t *st)
 {
+  uint32_t pages;
+
   memset(st, 0, sizeof(*st));
+
+  pthread_mutex_lock(&acquire_cfg_mutex);
+  pages = acquire_cfg.max_sources_per_query;
+  pthread_mutex_unlock(&acquire_cfg_mutex);
 
   pthread_rwlock_rdlock(&acquire_entries_lock);
 
@@ -642,7 +666,10 @@ acq_show_topics_snapshot(const char *only, acq_show_topics_t *st)
 
       r->order     = (uint32_t)i;
       r->attention = t->proactive_weight;
+      r->pages     = t->max_sources > 0 ? t->max_sources : pages;
       r->n_feeds   = t->n_feeds;
+
+      st->own_pages = st->own_pages || r->pages != pages;
     }
   }
 
@@ -785,6 +812,11 @@ cmd_show_acquire_topics(const cmd_ctx_t *ctx)
   if(col_src)
     inf_show_cell(line, sizeof(line), "source", w_source, false);
 
+  // The summary card states the engine's page limit. The column is for
+  // the bots where that is not the whole story.
+  if(st.own_pages)
+    inf_show_cell(line, sizeof(line), "pages", 5, true);
+
   inf_show_cell(line, sizeof(line), "feeds",     5,        true);
   inf_show_cell(line, sizeof(line), "searches",  8,        true);
   inf_show_cell(line, sizeof(line), "stored",    ACQ_SHOW_NUM, true);
@@ -812,6 +844,12 @@ cmd_show_acquire_topics(const cmd_ctx_t *ctx)
 
     if(col_src)
       inf_show_cell(line, sizeof(line), t->source, w_source, false);
+
+    if(st.own_pages)
+    {
+      snprintf(cell, sizeof(cell), "%u", t->pages);
+      inf_show_cell(line, sizeof(line), cell, 5, true);
+    }
 
     acq_show_count_cell(t->n_feeds, t->n_feeds > 0, cell, sizeof cell);
     inf_show_cell(line, sizeof(line), cell, 5, true);
