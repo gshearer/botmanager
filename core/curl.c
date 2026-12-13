@@ -54,6 +54,30 @@ curl_host_full(const curl_request_t *req)
   return(cap != 0 && n >= cap);
 }
 
+// Are core.curl.max_active transfers already running? Multi loop only: no
+// other thread writes the in-flight counters.
+static bool
+curl_at_capacity(void)
+{
+  uint32_t total = 0;
+
+  for(uint32_t i = 0; i < CURL_PRIO__COUNT; i++)
+    total += curl_active_qs[i];
+
+  return(total >= curl_cfg.max_active);
+}
+
+// Has the submit queue no room for this request? Must be called with
+// curl_submit_mutex held. TRANSACTIONAL always has room: a backlog of other
+// work must not refuse an order, and the exchange limiter bounds how many
+// of those there are.
+static bool
+curl_queue_full(const curl_request_t *req)
+{
+  return(req->prio != CURL_PRIO_TRANSACTIONAL
+      && curl_submit_total >= curl_cfg.max_queued);
+}
+
 // Pop the first request that may start now, highest priority first and
 // in order within one. Must be called with curl_submit_mutex held, on the
 // multi loop. Returns NULL when nothing may.
@@ -66,6 +90,8 @@ curl_host_full(const curl_request_t *req)
 static curl_request_t *
 curl_submit_pop_ready(void)
 {
+  const bool full = curl_at_capacity();
+
   for(uint32_t i = 0; i < CURL_PRIO__COUNT; i++)
   {
     curl_submit_q_t *q    = &curl_submit_qs[i];
@@ -73,7 +99,7 @@ curl_submit_pop_ready(void)
 
     for(curl_request_t *r = q->head; r != NULL; prev = r, r = r->next)
     {
-      if(r->prio != CURL_PRIO_TRANSACTIONAL && curl_host_full(r))
+      if(r->prio != CURL_PRIO_TRANSACTIONAL && (full || curl_host_full(r)))
         continue;
 
       if(prev == NULL)
@@ -731,7 +757,7 @@ curl_request_submit(curl_request_t *req)
 
   pthread_mutex_lock(&curl_submit_mutex);
 
-  if(curl_submit_total >= curl_cfg.max_queued)
+  if(curl_queue_full(req))
   {
     curl_submit_rejected++;
     pthread_mutex_unlock(&curl_submit_mutex);
@@ -878,8 +904,7 @@ curl_request_submit_wait(curl_request_t *req, uint32_t wait_ms)
 
   pthread_mutex_lock(&curl_submit_mutex);
 
-  while(curl_ready && !curl_shutting_down &&
-        curl_submit_total >= curl_cfg.max_queued)
+  while(curl_ready && !curl_shutting_down && curl_queue_full(req))
   {
     if(pthread_cond_timedwait(&curl_slot_cond, &curl_submit_mutex,
         &deadline) == ETIMEDOUT)
@@ -1113,10 +1138,10 @@ curl_finish_cancelled(curl_request_t *req)
 }
 
 // Drain the submit queue: pop pending requests highest-priority-first
-// and add them to the multi handle. Stops on capacity (max_active) or
-// when nothing queued may start. Holds curl_submit_mutex between pops; releases it
-// during per-request setup so submitters on other threads aren't
-// blocked behind the multi-handle prep.
+// and add them to the multi handle. Stops when nothing queued may start.
+// Holds curl_submit_mutex between pops; releases it during per-request
+// setup so submitters on other threads aren't blocked behind the
+// multi-handle prep.
 static void
 curl_drain_queue(void)
 {
@@ -1128,17 +1153,6 @@ curl_drain_queue(void)
     CURL           *easy;
     uint32_t        timeout;
     CURLMcode       mc;
-
-    // Capacity gate: respect max_active. The per-prio in-flight
-    // counters are only mutated on this (multi-loop) thread, so
-    // summing them under the submit lock is conservative but harmless.
-    {
-      uint32_t total = 0;
-      for(uint32_t i = 0; i < CURL_PRIO__COUNT; i++)
-        total += curl_active_qs[i];
-      if(total >= curl_cfg.max_active)
-        break;
-    }
 
     req = curl_submit_pop_ready();
     if(req == NULL)
@@ -1721,9 +1735,11 @@ curl_register_kv(void)
   kv_register("core.curl.connect_timeout", KV_UINT32, "10",
       curl_kv_changed, NULL, "HTTP connect timeout in seconds");
   kv_register("core.curl.max_active",      KV_UINT32, "32",
-      curl_kv_changed, NULL, "Maximum concurrent HTTP transfers");
+      curl_kv_changed, NULL, "Maximum concurrent HTTP transfers"
+      " (exchange orders are exempt)");
   kv_register("core.curl.max_queued",      KV_UINT32, "256",
-      curl_kv_changed, NULL, "Maximum queued HTTP requests");
+      curl_kv_changed, NULL, "Maximum queued HTTP requests"
+      " (exchange orders are exempt)");
   kv_register("core.curl.max_response_sz", KV_UINT32, "4194304",
       curl_kv_changed, NULL, "Maximum HTTP response body size in bytes");
   kv_register("core.curl.poll_timeout",    KV_UINT32, "500",

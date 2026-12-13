@@ -160,6 +160,36 @@ count_cb(const curl_response_t *resp)
   atomic_fetch_add((atomic_uint *)resp->user_data, 1);
 }
 
+// Nothing may start and the queue has no room, as under a backlog of slow
+// requests. An order is taken and sent all the same; anything else is refused.
+static void
+case_backlog_does_not_stop_an_order(void)
+{
+  static atomic_uint sent;        // a late completion must find it
+  curl_request_t    *req;
+
+  kv_set("core.curl.max_queued", "1");
+
+  req = curl_request_create(CURL_METHOD_GET, NOWHERE, count_cb, &sent);
+  test_check_bool(SUITE, "a full queue refuses an ordinary request",
+      true, curl_request_submit(req) == FAIL);
+
+  req = curl_request_create(CURL_METHOD_GET, NOWHERE, count_cb, &sent);
+  curl_request_set_prio(req, CURL_PRIO_TRANSACTIONAL);
+  test_check_bool(SUITE, "and takes an order",
+      true, curl_request_submit(req) == SUCCESS);
+
+  // Port 1 refuses the connection, so an order that started is soon back.
+  for(uint32_t i = 0; i < 40 && atomic_load(&sent) == 0; i++)
+    clock_nanosleep(CLOCK_MONOTONIC, 0,
+        &(struct timespec){ .tv_nsec = 50000000L }, NULL);
+
+  test_check_bool(SUITE, "which starts with every transfer slot taken",
+      true, atomic_load(&sent) == 1);
+
+  kv_set("core.curl.max_queued", "64");
+}
+
 static void
 submit_to(const char *host, uint16_t port, uint32_t timeout, atomic_uint *n)
 {
@@ -179,10 +209,11 @@ submit_to(const char *host, uint16_t port, uint32_t timeout, atomic_uint *n)
 static void
 case_waiting_for_a_host_is_not_connecting(void)
 {
+  // The peer's close completes the held requests after this has returned.
+  static atomic_uint busy;
+  static atomic_uint idle;
   struct sockaddr_in addr = { .sin_family = AF_INET };
   socklen_t          len  = sizeof(addr);
-  atomic_uint        busy = 0;
-  atomic_uint        idle = 0;
   int                fd   = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -228,13 +259,14 @@ main(void)
   curl_register_config();
 
   // Nothing is promoted out of the submit queue until the last case raises
-  // this, so the rows before it never reach libcurl or the network.
+  // this, an order excepted, so the rows before it stay off the network.
   kv_set("core.curl.max_active", "0");
 
   case_room_is_immediate();
   case_full_queue_gives_up();
   case_zero_does_not_wait();
   case_room_ends_the_wait();
+  case_backlog_does_not_stop_an_order();
   case_waiting_for_a_host_is_not_connecting();
 
   return(test_report(SUITE));
