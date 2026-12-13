@@ -1381,6 +1381,45 @@ knowledge_page_supersede(const char *corpus, const char *source_url,
   return(removed);
 }
 
+bool
+knowledge_page_current(const char *corpus, const char *source_url,
+    const char *topic)
+{
+  const char  *params[] = { corpus, source_url, topic };
+  db_result_t *res;
+  bool         current;
+
+  if(!knowledge_ready || corpus[0] == '\0' || source_url[0] == '\0')
+    return(false);
+
+  res = db_result_alloc();
+
+  // A heading is `<topic>` or `<topic>: <page label>`. One page digested
+  // for two topics is two summaries, so the other topic's does not count.
+  current = db_query_params("SELECT 1 FROM knowledge_chunks"
+      " WHERE corpus = $1::text AND source_url = $2::text"
+      "   AND (section_heading = $3::text"
+      "        OR starts_with(section_heading, $3::text || ': '))"
+      "   AND (published IS NOT NULL OR created > NOW() - INTERVAL '1 day')"
+      " LIMIT 1", params, 3, res) == SUCCESS && res->ok && res->rows > 0;
+
+  if(!res->ok && res->error[0] != '\0')
+    clam(CLAM_WARN, "knowledge", "page_current: %s", res->error);
+
+  db_result_free(res);
+  return(current);
+}
+
+void
+knowledge_chunk_touch(int64_t id)
+{
+  char sql[96];
+
+  snprintf(sql, sizeof(sql),
+      "UPDATE knowledge_chunks SET created = NOW() WHERE id = %" PRId64, id);
+  (void)db_exec(sql, "knowledge");
+}
+
 knowledge_chunk_rc_t
 knowledge_insert_chunk(const char *corpus, const char *source_url,
     const char *section_heading, const char *text, time_t published,

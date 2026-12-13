@@ -876,6 +876,13 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
     return;
   }
 
+  // The ring is empty after every start, so this is what keeps a restart
+  // from digesting the whole feed again. An item with no link of its own
+  // would go by the feed's URL and answer for every other such item.
+  if(link[0] != '\0' && acq_page_is_stored(f->dest_corpus, f->bot_name,
+      f->topic_name, link))
+    return;
+
   // Build body = title + "\n\n" + stripped-description. Empty title
   // still hands off; the digester's relevance pass is the gate.
   body_len = 0;

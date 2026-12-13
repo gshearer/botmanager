@@ -49,6 +49,9 @@ typedef struct
   uint64_t total_feed_new_items;
   uint64_t total_feed_errors;
 
+  // Pages passed over because the corpus already holds them.
+  uint64_t total_skip_stored;
+
   // Result pages passed over before fetching, by which half of the
   // skip predicate refused them, and fetches that came back unreadable.
   uint64_t total_skip_rule;
@@ -625,6 +628,11 @@ acq_proactive_result_t acq_proactive_fire_locked(acquire_bot_entry_t *e,
 // reactive + proactive paths have had their chance. Picks at most one
 // due feed per tick per bot; async thereafter.
 void acq_feeds_tick(acquire_bot_entry_t *e);
+
+// True when `dest_corpus` already holds a digest of `url` for the topic, so
+// there is nothing new to read. Counts and logs the page as skipped.
+bool acq_page_is_stored(const char *dest_corpus, const char *bot_name,
+    const char *topic_name, const char *url);
 
 // Shared ingest seam extracted from the reactive path. Both the
 // reactive SXNG → fetch → digest chain and the feed dispatcher fan

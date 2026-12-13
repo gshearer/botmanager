@@ -252,8 +252,9 @@ acq_cmd_show_acquire(const cmd_ctx_t *ctx)
   cmd_reply(ctx, line);
 
   snprintf(line, sizeof(line),
-      "  page skip: rule=%llu  learned=%llu  unreadable=%llu"
+      "  page skip: stored=%llu  rule=%llu  learned=%llu  unreadable=%llu"
       "  hosts_skipped=%zu  (show acquire hosts)",
+      (unsigned long long)s.total_skip_stored,
       (unsigned long long)s.total_skip_rule,
       (unsigned long long)s.total_skip_learned,
       (unsigned long long)s.total_fetch_unusable,

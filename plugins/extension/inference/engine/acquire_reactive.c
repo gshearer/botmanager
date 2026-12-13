@@ -492,6 +492,29 @@ acq_reactive_curl_done(const curl_response_t *cresp)
   mem_free(stripped);
 }
 
+// Is this page already in the corpus, so that reading it again would only
+// reword it? Counts and logs the pages it answers true for. Synchronous: one
+// indexed lookup, on the curl worker that the ingest below also runs on.
+bool
+acq_page_is_stored(const char *dest_corpus, const char *bot_name,
+    const char *topic_name, const char *url)
+{
+  char canon[KNOWLEDGE_IMAGE_URL_SZ];
+
+  util_url_canon(url, canon, sizeof(canon));
+
+  if(!knowledge_page_current(dest_corpus, canon, topic_name))
+    return(false);
+
+  pthread_mutex_lock(&acquire_stat_mutex);
+  acquire_stats.total_skip_stored++;
+  pthread_mutex_unlock(&acquire_stat_mutex);
+
+  clam(CLAM_DEBUG, ACQUIRE_CTX, "skip bot=%s topic=%s reason=stored url='%s'",
+      bot_name, topic_name, url);
+  return(true);
+}
+
 // Shared ingest seam. Callers: the SXNG reactive/proactive chain
 // (acq_reactive_digest_done) and the personality-declared feed chain
 // (acq_feed_digest_done). Both land here after relevance + dest_corpus
@@ -526,6 +549,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   char                 section[KNOWLEDGE_SECTION_SZ];
   knowledge_chunk_rc_t rc;
   int64_t              id;
+  uint32_t             gone;
 
   mode = is_proactive ? "proactive" : "reactive";
 
@@ -579,15 +603,12 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   // unchanged page still supersedes whatever older wording of itself
   // the corpus is holding, which is how a corpus that has been
   // accumulating converges instead of merely stopping.
-  {
-    uint32_t gone = knowledge_page_supersede(dest_corpus, canon,
-        section, id);
+  gone = knowledge_page_supersede(dest_corpus, canon, section, id);
 
-    if(gone > 0)
-      clam(CLAM_INFO, ACQUIRE_CTX,
-          "%s superseded %u older digest%s of page '%s' (chunk=%ld)",
-          mode, gone, gone == 1 ? "" : "s", canon, (long)id);
-  }
+  if(gone > 0)
+    clam(CLAM_INFO, ACQUIRE_CTX,
+        "%s superseded %u older digest%s of page '%s' (chunk=%ld)",
+        mode, gone, gone == 1 ? "" : "s", canon, (long)id);
 
   // A digest this corpus already holds, byte for byte. Not an ingest
   // and not a failure: the images are already on the row that is
@@ -595,6 +616,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   // first time. Nothing downstream should run twice.
   if(rc != KNOWLEDGE_CHUNK_INSERTED)
   {
+    knowledge_chunk_touch(id);
     clam(CLAM_INFO, ACQUIRE_CTX,
         "%s duplicate bot=%s topic=%s subject='%s' chunk=%ld%s",
         mode, bot_name, topic_name, subject, (long)id,
@@ -632,7 +654,9 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
     }
 
     // V1 — notify the post-ingest consumer (chatbot volunteer module)
-    // after the chunk + images have landed. Snapshot the callback
+    // after the chunk + images have landed, unless this replaced an older
+    // digest of the same page: an update is not news, and telling it as
+    // news is how a bot repeats itself. Snapshot the callback
     // under its mutex so register/unregister can't race with fire;
     // invoke outside the lock so a slow consumer can't block acquire.
     pthread_mutex_lock(&acquire_ingest_cb_mutex);
@@ -640,7 +664,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
     user = acquire_ingest_user;
     pthread_mutex_unlock(&acquire_ingest_cb_mutex);
 
-    if(cb != NULL)
+    if(cb != NULL && gone == 0)
     {
       knowledge_chunk_t chunk;
 
@@ -748,9 +772,10 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
   if(ctx->topic_max_sources > 0)
     cap = ctx->topic_max_sources;
 
-  // Take the first `cap` results the skip predicate lets through. The
-  // search asked for ACQUIRE_SKIP_HEADROOM more than `cap`, so a skip
-  // hands its slot to the next result instead of costing the job one.
+  // Take the first `cap` results that are new to the corpus and that the
+  // skip predicate lets through. The search asked for
+  // ACQUIRE_SKIP_HEADROOM more than `cap`, so a skip hands its slot to
+  // the next result instead of costing the job one.
   take = 0;
 
   for(size_t i = 0; i < resp->n_results && i < SXNG_MAX_RESULTS
@@ -764,13 +789,17 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
 
     why = acq_skip_check(url);
 
-    if(why == ACQ_SKIP_NONE)
+    if(why == ACQ_SKIP_NONE && !acq_page_is_stored(ctx->dest_corpus,
+        ctx->bot_name, ctx->topic_name, url))
     {
       pick[take++] = i;
       continue;
     }
 
     n_skip++;
+
+    if(why == ACQ_SKIP_NONE)
+      continue;                   // stored: counted and logged there
 
     if(why == ACQ_SKIP_RULE)
       n_rule++;

@@ -126,6 +126,16 @@ bool knowledge_corpus_is_page_chunked(const char *corpus);
 uint32_t knowledge_page_supersede(const char *corpus,
     const char *source_url, const char *section_heading, int64_t keep_id);
 
+// Does `corpus` hold a digest of this page, under `topic`, that still
+// stands? A dated page's always does. An undated one is often a front page,
+// so its digest stands for a day. False when the query fails: the page is
+// then read again, which costs a digest and loses nothing.
+bool knowledge_page_current(const char *corpus, const char *source_url,
+    const char *topic);
+
+// Start the chunk's day again: the page was read and says the same.
+void knowledge_chunk_touch(int64_t id);
+
 bool knowledge_insert_image(int64_t chunk_id, const char *url,
     const char *page_url, const char *caption, const char *subject,
     int width_px, int height_px);
