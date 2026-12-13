@@ -18,7 +18,7 @@
 typedef struct
 {
   const char *word;    // stored in the DB, and printed
-  const char *alt;     // a second accepted spelling, or NULL
+  const char *alt[2];  // other accepted spellings; unused ones are NULL
   const char *color;
   bool        closed;  // statuses only: the request is finished with
 } fr_word_t;
@@ -26,24 +26,24 @@ typedef struct
 // Indexed by fr_type_t. `feat` rather than `new` because `new` is the
 // status every row starts in, and one word cannot mean both axes.
 static const fr_word_t fr_types[] = {
-  { "feat",   NULL,     CLR_GREEN,  false },
-  { "bug",    NULL,     CLR_RED,    false },
-  { "change", "chg",    CLR_ORANGE, false },
+  { "feat",   { NULL },  CLR_GREEN,  false },
+  { "bug",    { NULL },  CLR_RED,    false },
+  { "change", { "chg" }, CLR_ORANGE, false },
 };
 
-// Indexed by fr_status_t. `alt` is an extra spelling the parser accepts;
-// where the stored word carries a space it is also the ONLY spelling
-// the command line can use, because an argument is one token.
+// Indexed by fr_status_t. `alt` holds extra spellings the parser accepts;
+// where the stored word carries a space, the first is also the spelling
+// the command line advertises, because an argument is one token.
 //
 // `closed` is what the default board leaves out. It lives here rather
 // than in a test on the enum so that the statuses a request can END in
 // are declared exactly once, beside the words themselves.
 static const fr_word_t fr_statuses[] = {
-  { "new",         NULL,        CLR_CYAN,   false },
-  { "in progress", "in-prog",   CLR_YELLOW, false },
-  { "on hold",     "on-hold",   CLR_ORANGE, false },
-  { "completed",   "done",      CLR_GREEN,  true  },
-  { "canceled",    "cancelled", CLR_GRAY,   true  },
+  { "new",         { NULL },                  CLR_CYAN,   false },
+  { "in progress", { "in-prog" },             CLR_YELLOW, false },
+  { "on hold",     { "on-hold" },             CLR_ORANGE, false },
+  { "completed",   { "done", "complete" },    CLR_GREEN,  true  },
+  { "canceled",    { "cancelled", "cancel" }, CLR_GRAY,   true  },
 };
 
 #define FR_N_TYPES     (sizeof(fr_types)    / sizeof(fr_types[0]))
@@ -77,12 +77,12 @@ fr_status_word(fr_status_t s)
 }
 
 // How a word is written as one command-line argument: itself, unless a
-// space in it makes that impossible, in which case the alt is not an
-// extra spelling but the only one.
+// space in it makes that impossible, in which case the first alt stands
+// in for it.
 static const char *
 fr_arg_spelling(const fr_word_t *w)
 {
-  return((strchr(w->word, ' ') != NULL) ? w->alt : w->word);
+  return((strchr(w->word, ' ') != NULL) ? w->alt[0] : w->word);
 }
 
 const char *
@@ -104,18 +104,22 @@ fr_status_color(fr_status_t s)
 static bool
 fr_word_find(const fr_word_t *tab, size_t n, const char *s, size_t *out)
 {
-  size_t i;
-
   if(s == NULL || s[0] == '\0')
     return(false);
 
-  for(i = 0; i < n; i++)
-    if(strcasecmp(tab[i].word, s) == 0
-        || (tab[i].alt != NULL && strcasecmp(tab[i].alt, s) == 0))
+  for(size_t i = 0; i < n; i++)
+  {
+    bool hit = strcasecmp(tab[i].word, s) == 0;
+
+    for(size_t a = 0; !hit && a < 2 && tab[i].alt[a] != NULL; a++)
+      hit = strcasecmp(tab[i].alt[a], s) == 0;
+
+    if(hit)
     {
       *out = i;
       return(true);
     }
+  }
 
   return(false);
 }

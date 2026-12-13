@@ -489,8 +489,9 @@ static const cmd_decl_t feature_status_decl = {
   .description = "Move a request along the board (owner only)",
   .help_long   =
       "Set a request's status and stamp when it changed. The status is\n"
-      "new, in-prog, on-hold, completed or canceled (done and cancelled\n"
-      "also work). completed and canceled take it off the default board.\n"
+      "new, in-prog, on-hold, completed or canceled (done, complete,\n"
+      "cancel and cancelled also work). completed and canceled take it\n"
+      "off the default board.\n"
       "The request itself is never edited or deleted, only moved;\n"
       "feature note is where an answer goes.\n"
       "\n"
