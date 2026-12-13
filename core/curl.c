@@ -24,31 +24,73 @@ curl_prio_to_idx(curl_prio_t p)
   }
 }
 
-// Pop the head of the highest-priority non-empty sub-queue. Must be
-// called with curl_submit_mutex held. Returns NULL when every
-// sub-queue is empty.
+// Hash of a URL's authority. Two hosts that collide share a cap, which
+// costs a wait and nothing else.
+static uint32_t
+curl_host_key(const char *url)
+{
+  const char *host = strstr(url, "://");
+  char        authority[256];
+
+  host = host != NULL ? host + 3 : url;
+  snprintf(authority, sizeof(authority), "%.*s",
+      (int)strcspn(host, "/?#"), host);
+
+  return(util_fnv1a_ci(authority));
+}
+
+// Is this request's host already running all the transfers it may? Multi
+// loop only: it reads the in-flight list, which no other thread writes.
+static bool
+curl_host_full(const curl_request_t *req)
+{
+  uint32_t cap = curl_cfg.max_host_conns;
+  uint32_t n   = 0;
+
+  for(const curl_request_t *a = curl_active_head; a != NULL; a = a->next)
+    if(a->host_key == req->host_key)
+      n++;
+
+  return(cap != 0 && n >= cap);
+}
+
+// Pop the first request that may start now, highest priority first and
+// in order within one. Must be called with curl_submit_mutex held, on the
+// multi loop. Returns NULL when nothing may.
+//
+// A request whose host is full stays here. libcurl would take it and hold
+// it for a free connection, but it runs CONNECTTIMEOUT over that wait, so
+// the ninth slow request to one host failed after ten seconds without
+// having been sent. TRANSACTIONAL is never held: an order goes to libcurl
+// at once, which can put it on an HTTP/2 connection already open.
 static curl_request_t *
-curl_submit_pop_highest(void)
+curl_submit_pop_ready(void)
 {
   for(uint32_t i = 0; i < CURL_PRIO__COUNT; i++)
   {
-    curl_submit_q_t *q = &curl_submit_qs[i];
-    curl_request_t  *r;
+    curl_submit_q_t *q    = &curl_submit_qs[i];
+    curl_request_t  *prev = NULL;
 
-    if(q->head == NULL)
-      continue;
+    for(curl_request_t *r = q->head; r != NULL; prev = r, r = r->next)
+    {
+      if(r->prio != CURL_PRIO_TRANSACTIONAL && curl_host_full(r))
+        continue;
 
-    r = q->head;
-    q->head = r->next;
+      if(prev == NULL)
+        q->head = r->next;
 
-    if(q->head == NULL)
-      q->tail = NULL;
+      else
+        prev->next = r->next;
 
-    q->count--;
-    curl_submit_total--;
+      if(q->tail == r)
+        q->tail = prev;
 
-    r->next = NULL;
-    return(r);
+      q->count--;
+      curl_submit_total--;
+
+      r->next = NULL;
+      return(r);
+    }
   }
 
   return(NULL);
@@ -390,6 +432,7 @@ curl_request_create(curl_method_t method, const char *url,
   req->follow_redirects = true;
 
   snprintf(req->url, sizeof(req->url), "%s", url);
+  req->host_key = curl_host_key(req->url);
 
   {
     char safe[CURL_URL_SZ];
@@ -1071,7 +1114,7 @@ curl_finish_cancelled(curl_request_t *req)
 
 // Drain the submit queue: pop pending requests highest-priority-first
 // and add them to the multi handle. Stops on capacity (max_active) or
-// empty queue. Holds curl_submit_mutex between pops; releases it
+// when nothing queued may start. Holds curl_submit_mutex between pops; releases it
 // during per-request setup so submitters on other threads aren't
 // blocked behind the multi-handle prep.
 static void
@@ -1098,7 +1141,7 @@ curl_drain_queue(void)
         break;
     }
 
-    req = curl_submit_pop_highest();
+    req = curl_submit_pop_ready();
     if(req == NULL)
       break;
 
@@ -1689,7 +1732,8 @@ curl_register_kv(void)
   kv_register("core.curl.max_conns",       KV_UINT32, "64",
       curl_kv_changed, NULL, "Maximum total connections in the pool");
   kv_register("core.curl.max_host_conns",  KV_UINT32, "8",
-      curl_kv_changed, NULL, "Maximum connections per host");
+      curl_kv_changed, NULL, "Most requests one host runs at once; the rest wait"
+      " in the submit queue, where no timeout runs (0 = no limit)");
   kv_register("core.curl.verbose",         KV_BOOL, "false",
       curl_kv_changed, NULL, "Enable curl verbose debug output (true/false)");
   kv_register("core.curl.user_agent",      KV_STR,    CURL_DEF_USER_AGENT,

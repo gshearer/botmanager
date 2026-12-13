@@ -320,6 +320,7 @@ acquire_digest_submit(const char *topic_name,
   params.temperature = 0.2f;    // deterministic summaries
   params.max_tokens  = (uint32_t)kv_get_uint("acquire.digest_max_tokens");
   params.stream      = false;
+  params.background  = true;    // a feed can file a hundred; chat goes first
 
   effort = kv_get_str("acquire.digest_reasoning_effort");
 

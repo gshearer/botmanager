@@ -3605,6 +3605,9 @@ llm_issue_request(llm_request_t *req)
 
   curl_request_set_timeout(cr, to);
 
+  if(req->params.background)
+    curl_request_set_prio(cr, CURL_PRIO_BULK);
+
   if(req->streaming)
   {
     curl_request_set_idle_timeout(cr, llm_cfg.streaming_idle_ms / 1000 + 1);

@@ -30,7 +30,12 @@
 #include "pool.h"
 #include "task.h"
 
+#include <arpa/inet.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SUITE "curl_submit_wait"
 
@@ -149,6 +154,68 @@ case_room_ends_the_wait(void)
   test_check_bool(SUITE, "without waiting", true, took < WAIT_MS);
 }
 
+static void
+count_cb(const curl_response_t *resp)
+{
+  atomic_fetch_add((atomic_uint *)resp->user_data, 1);
+}
+
+static void
+submit_to(const char *host, uint16_t port, uint32_t timeout, atomic_uint *n)
+{
+  curl_request_t *req;
+  char            url[64];
+
+  snprintf(url, sizeof(url), "http://%s:%u/", host, port);
+  req = curl_request_create(CURL_METHOD_GET, url, count_cb, n);
+  curl_request_set_timeout(req, timeout);
+  curl_request_submit(req);
+}
+
+// The kernel completes the handshake and nobody ever answers, so a request
+// to this peer holds its connection until its own timeout. Those behind it
+// wait for the connection; handed to libcurl they waited inside the connect
+// timeout and died there, unsent.
+static void
+case_waiting_for_a_host_is_not_connecting(void)
+{
+  struct sockaddr_in addr = { .sin_family = AF_INET };
+  socklen_t          len  = sizeof(addr);
+  atomic_uint        busy = 0;
+  atomic_uint        idle = 0;
+  int                fd   = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+  if(fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0
+      || listen(fd, 16) != 0
+      || getsockname(fd, (struct sockaddr *)&addr, &len) != 0)
+  {
+    test_check_bool(SUITE, "a silent peer listens", true, false);
+    return;
+  }
+
+  kv_set("core.curl.max_host_conns", "1");
+  kv_set("core.curl.connect_timeout", "1");
+
+  for(uint32_t i = 0; i < 3; i++)
+    submit_to("127.0.0.1", ntohs(addr.sin_port), 30, &busy);
+
+  submit_to("127.0.0.2", ntohs(addr.sin_port), 1, &idle);
+
+  kv_set("core.curl.max_active", "32");
+
+  clock_nanosleep(CLOCK_MONOTONIC, 0, &(struct timespec){ .tv_sec = 3 }, NULL);
+
+  test_check_bool(SUITE, "a request waiting its turn does not time out",
+      true, atomic_load(&busy) == 0);
+
+  test_check_bool(SUITE, "and does not hold up another host",
+      true, atomic_load(&idle) == 1);
+
+  close(fd);
+}
+
 int
 main(void)
 {
@@ -160,14 +227,15 @@ main(void)
   curl_init();
   curl_register_config();
 
-  // Nothing is ever promoted out of the submit queue, so no request in
-  // this suite reaches libcurl, the network, or a completion callback.
+  // Nothing is promoted out of the submit queue until the last case raises
+  // this, so the rows before it never reach libcurl or the network.
   kv_set("core.curl.max_active", "0");
 
   case_room_is_immediate();
   case_full_queue_gives_up();
   case_zero_does_not_wait();
   case_room_ends_the_wait();
+  case_waiting_for_a_host_is_not_connecting();
 
   return(test_report(SUITE));
 }

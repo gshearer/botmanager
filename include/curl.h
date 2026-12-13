@@ -375,6 +375,7 @@ struct curl_request
   _Atomic curl_req_state_t state;
   curl_prio_t         prio;
   char                url[CURL_URL_SZ];
+  uint32_t            host_key;         // hash of the URL's authority
   uint32_t            timeout_secs;     // 0 = use default
   uint32_t            idle_secs;        // 0 = no idle bound
   char                user_agent[CURL_UA_SZ]; // empty = use default
@@ -446,7 +447,7 @@ typedef struct
   _Atomic uint32_t max_response_sz;   // max response body size (bytes)
   _Atomic uint32_t poll_timeout;      // multi poll timeout (ms)
   _Atomic uint32_t max_conns;         // max total connections in pool
-  _Atomic uint32_t max_host_conns;    // max connections per host
+  _Atomic uint32_t max_host_conns;    // max transfers (and connections) per host
   _Atomic uint32_t verbose;           // enable curl verbose logging
   _Atomic uint32_t web_server;        // IPv4, host order; 0 = none
   char             user_agent[CURL_UA_SZ]; // default User-Agent string
