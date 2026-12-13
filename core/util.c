@@ -1014,24 +1014,38 @@ util_utf8_encode(long cp, char *buf)
 size_t
 util_html_entity(const char *s, size_t len, char out[4], size_t *out_len)
 {
+  // HTML's names for U+00A0 to U+00FF, in order.
+  static const char *const latin1[] = {
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect",
+    "uml", "copy", "ordf", "laquo", "not", "shy", "reg", "macr",
+    "deg", "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot",
+    "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest",
+    "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil",
+    "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml",
+    "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times",
+    "Oslash", "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig",
+    "agrave", "aacute", "acirc", "atilde", "auml", "aring", "aelig", "ccedil",
+    "egrave", "eacute", "ecirc", "euml", "igrave", "iacute", "icirc", "iuml",
+    "eth", "ntilde", "ograve", "oacute", "ocirc", "otilde", "ouml", "divide",
+    "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute", "thorn", "yuml"
+  };
+
   static const struct
   {
     const char *name;
-    const char *utf8;
+    long        cp;
   } named[] = {
-    { "amp", "&" }, { "lt", "<" }, { "gt", ">" }, { "quot", "\"" },
-    { "apos", "'" }, { "nbsp", " " }, { "hellip", "\xE2\x80\xA6" },
-    { "mdash", "\xE2\x80\x94" }, { "ndash", "\xE2\x80\x93" },
-    { "lsquo", "\xE2\x80\x98" }, { "rsquo", "\xE2\x80\x99" },
-    { "ldquo", "\xE2\x80\x9C" }, { "rdquo", "\xE2\x80\x9D" },
-    { "copy", "\xC2\xA9" }, { "reg", "\xC2\xAE" },
-    { "trade", "\xE2\x84\xA2" }, { "deg", "\xC2\xB0" },
-    { "middot", "\xC2\xB7" }, { "bull", "\xE2\x80\xA2" },
-    { "eacute", "\xC3\xA9" }, { "egrave", "\xC3\xA8" },
+    { "amp", '&' }, { "lt", '<' }, { "gt", '>' }, { "quot", '"' },
+    { "AMP", '&' }, { "LT", '<' }, { "GT", '>' }, { "QUOT", '"' },
+    { "apos", '\'' }, { "hellip", 0x2026 }, { "mdash", 0x2014 },
+    { "ndash", 0x2013 }, { "lsquo", 0x2018 }, { "rsquo", 0x2019 },
+    { "ldquo", 0x201C }, { "rdquo", 0x201D }, { "trade", 0x2122 },
+    { "bull", 0x2022 }, { "euro", 0x20AC },
   };
 
   char   body[12];
-  size_t n = 0;
+  size_t n  = 0;
+  long   cp = 0;
 
   // The longest reference known here has ten bytes between '&' and ';'.
   while(n + 1 < len && n + 1 < sizeof(body) && s[n + 1] != ';'
@@ -1051,7 +1065,6 @@ util_html_entity(const char *s, size_t len, char out[4], size_t *out_len)
     const bool  hex    = body[1] == 'x' || body[1] == 'X';
     const char *digits = body + (hex ? 2 : 1);
     char       *end;
-    long        cp;
 
     // strtol would take a sign or a leading space.
     if(!isxdigit((unsigned char)digits[0]))
@@ -1059,23 +1072,31 @@ util_html_entity(const char *s, size_t len, char out[4], size_t *out_len)
 
     cp = strtol(digits, &end, hex ? 16 : 10);
 
-    // NUL and the C1 controls name no character.
-    if(*end != '\0' || cp == 0 || (cp >= 0x80 && cp < 0xA0))
+    // The C1 controls name no character.
+    if(*end != '\0' || (cp >= 0x80 && cp < 0xA0))
       return(0);
-
-    *out_len = util_utf8_encode(cp < 0x20 || cp == 0x7F ? ' ' : cp, out);
-    return(*out_len > 0 ? n + 2 : 0);
   }
 
-  for(size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++)
-    if(strcmp(body, named[i].name) == 0)
-    {
-      *out_len = strlen(named[i].utf8);
-      memcpy(out, named[i].utf8, *out_len);
-      return(n + 2);
-    }
+  else
+  {
+    for(size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++)
+      if(strcmp(body, named[i].name) == 0)
+        cp = named[i].cp;
 
-  return(0);
+    for(size_t i = 0; i < sizeof(latin1) / sizeof(latin1[0]); i++)
+      if(strcmp(body, latin1[i]) == 0)
+        cp = 0xA0 + (long)i;
+  }
+
+  // NUL, and a name this does not know.
+  if(cp == 0)
+    return(0);
+
+  if(cp < 0x20 || cp == 0x7F || cp == 0xA0)
+    cp = ' ';
+
+  *out_len = util_utf8_encode(cp, out);
+  return(*out_len > 0 ? n + 2 : 0);
 }
 
 // In place because a reference is never shorter than what it decodes to.

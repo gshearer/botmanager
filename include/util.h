@@ -167,9 +167,10 @@ const char *util_url_canon(const char *url, char *out, size_t out_cap);
 // Decode the HTML character reference at s[0] == '&', one level, to UTF-8.
 // Returns the source bytes it took and puts the result in `out` with its
 // length in `*out_len`; returns 0 when those bytes are not a reference this
-// knows (every numeric form and the common names), and the '&' is then just
-// an '&'. A control character comes out as a space: the text is a
-// stranger's, and `&#10;` must not become a line break in a reply.
+// knows (every numeric form, the Latin-1 names and common punctuation), and
+// the '&' is then just an '&'. A no-break space or a control character comes
+// out as a space: the text is a stranger's, and `&#10;` must not become a
+// line break in a reply.
 size_t util_html_entity(const char *s, size_t len, char out[4],
     size_t *out_len);
 

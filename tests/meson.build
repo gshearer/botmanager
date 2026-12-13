@@ -257,9 +257,10 @@ test_knowledge_rank = executable('test_knowledge_rank',
 # The acquisition engine's HTML-to-text stripper. It fed every acquired
 # chunk in the tree and spent months emitting 97-99% inline JavaScript
 # without a word — a parser whose failure is a WEAKER DIGEST, never an
-# error, which is why it needs rows. Pure, so acquire_strip.c compiles
-# straight in and no libcore comes with it; the image extractor it was
-# split out of reaches the allocator, a lock and the config.
+# error, which is why it needs rows. Pure but for core's entity decoder,
+# so acquire_strip.c compiles straight in beside libcore; the image
+# extractor it was split out of reaches the allocator, a lock and the
+# config.
 test_acq_strip = executable('test_acq_strip',
   'test_acq_strip.c',
   '../plugins/extension/inference/engine/acquire_strip.c',
@@ -267,7 +268,8 @@ test_acq_strip = executable('test_acq_strip',
                          include_directories(
                              '../plugins/extension/inference/engine'),
                          include_directories('../plugins/service/searxng')],
-  link_with : [test_harness],
+  link_with : [test_harness, libcore],
+  dependencies : core_deps,
 )
 
 # When an article was published: the RSS/Atom/ISO shapes a feed writes,

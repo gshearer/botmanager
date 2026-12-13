@@ -104,6 +104,16 @@ static const strip_case_t strip_cases[] = {
   { "entities decode",
     "a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39;",
     "a & b <c> \"d\" 'e'" },
+  { "a character outside ASCII survives",
+    "Barr&#8217;s M&uuml;ller paid &pound;20 &mdash; or &#x1F600;",
+    "Barr\xE2\x80\x99s M\xC3\xBCller paid \xC2\xA3" "20"
+    " \xE2\x80\x94 or \xF0\x9F\x98\x80" },
+  { "a space of special width is whitespace",
+    "10&#8239;000&#160;&#8201;km",
+    "10 000 km" },
+  { "a character that is only a break hint is nothing",
+    "under&shy;stand&#8203;ing",
+    "understanding" },
   { "a short unknown entity drops whole",
     "x &foo; y",
     "x y" },
@@ -135,6 +145,7 @@ strip_bound_cases(void)
     "<script>0123456789</script>abcdefghijklmnop",
     "abcdefghijklmnopqrstuvwxyz",
     "<style>xxxxxxxxxxxxxxxxxxxx</style>",
+    "a&#8217;&#8217;b&#x1F600;&eacute;",
   };
 
   for(size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++)

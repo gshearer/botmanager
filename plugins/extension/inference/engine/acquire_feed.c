@@ -4,6 +4,7 @@
 #include "acquire_priv.h"
 
 #include "curl.h"
+#include "util.h"
 
 #include <libxml/HTMLparser.h>
 #include <libxml/HTMLtree.h>
@@ -757,8 +758,10 @@ acq_feed_process_item(acq_feed_ctx_t *f, xmlNodePtr item, bool is_atom,
 
   title_n = acq_feed_xml_find_child(item, "title");
 
-  if(title_n != NULL)
-    (void)acq_feed_xml_text(title_n, title, sizeof(title));
+  // XML has been decoded once. A title in CDATA or of type html still
+  // carries HTML's own references.
+  if(title_n != NULL && acq_feed_xml_text(title_n, title, sizeof(title)))
+    util_html_decode(title);
 
   (void)acq_feed_xml_link(item, is_atom, link, sizeof(link));
 
@@ -1078,6 +1081,7 @@ acq_feed_html_process(acq_feed_ctx_t *f, const char *body, size_t len)
   // Subject: <title> when present, else topic name.
   title[0] = '\0';
   (void)acq_find_title(body, len, title, sizeof(title));
+  util_html_decode(title);
 
   if(strip_len == 0)
   {

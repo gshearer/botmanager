@@ -9,6 +9,8 @@
 
 #include "acquire_priv.h"
 
+#include "util.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
@@ -127,6 +129,32 @@ acq_tag_is_inline(const char *in, size_t in_len, size_t pos)
   return(false);
 }
 
+// What a decoded character should be in text that is searched and read: the
+// spaces of special width are a space, and the two that only hint where a
+// word may break are nothing. Returns the new length.
+static size_t
+acq_glyph_plain(char glyph[4], size_t len)
+{
+  const unsigned char last = (unsigned char)glyph[len - 1];
+
+  if(len == 2 && memcmp(glyph, "\xC2\xAD", 2) == 0)       // soft hyphen
+    return(0);
+
+  if(len != 3 || memcmp(glyph, "\xE2\x80", 2) != 0)
+    return(len);
+
+  if(last == 0x8B)                                        // U+200B
+    return(0);
+
+  if(last <= 0x8A || last == 0xAF)                        // U+2000-A, U+202F
+  {
+    glyph[0] = ' ';
+    return(1);
+  }
+
+  return(len);
+}
+
 // Minimal in-place HTML-to-text stripper for digest input. Walks the
 // input once:
 //   - Tags (<...>) are elided, and a raw-text element takes its content
@@ -137,8 +165,8 @@ acq_tag_is_inline(const char *in, size_t in_len, size_t pos)
 //     then several kilobytes of cookie parsing, and the article itself
 //     never reached it. The tell in the corpus was a digest describing
 //     the page rather than the story.
-//   - A small set of entities is decoded (&amp; &lt; &gt; &quot;
-//     &apos; &nbsp; &#38; &#039;). Unknown entities copy through.
+//   - Entities decode through core's util_html_entity(); one it does
+//     not know is dropped when short and copies through when long.
 //   - Whitespace runs collapse to single spaces.
 //   - Leading/trailing whitespace trimmed.
 //
@@ -189,67 +217,41 @@ acq_strip_html(const char *in, size_t in_len, char *out, size_t out_cap)
       continue;
     }
 
-    // Entity decode (very small table).
     if(c == '&')
     {
-      // Find the ';' within a short window.
-      size_t end = i + 1;
+      char   glyph[4];
+      size_t glen = 0;
+      size_t took = util_html_entity(in + i, in_len - i, glyph, &glen);
+      size_t end  = i + 1;
 
+      if(took > 0)
+      {
+        glen = acq_glyph_plain(glyph, glen);
+
+        if(w + glen >= out_cap)
+          break;                  // never half a character
+
+        i += took - 1;            // the loop's i++ steps past the ';'
+
+        if(glen == 0 || (glyph[0] == ' ' && last_ws))
+          continue;
+
+        memcpy(out + w, glyph, glen);
+        w      += glen;
+        last_ws = glyph[0] == ' ';
+        continue;
+      }
+
+      // A short name nobody knows is noise and goes whole. Without a ';'
+      // close by, the '&' is literal.
       while(end < in_len && end - i < 8 && in[end] != ';')
         end++;
 
       if(end < in_len && in[end] == ';')
       {
-        size_t len = end - i - 1;
-        const char *ent = in + i + 1;
-        char decoded = 0;
-
-        if(len == 3 && strncasecmp(ent, "amp", 3) == 0)   decoded = '&';
-        else if(len == 2 && strncasecmp(ent, "lt", 2) == 0)   decoded = '<';
-        else if(len == 2 && strncasecmp(ent, "gt", 2) == 0)   decoded = '>';
-        else if(len == 4 && strncasecmp(ent, "quot", 4) == 0) decoded = '"';
-        else if(len == 4 && strncasecmp(ent, "apos", 4) == 0) decoded = '\'';
-        else if(len == 4 && strncasecmp(ent, "nbsp", 4) == 0) decoded = ' ';
-        else if(len >= 2 && ent[0] == '#')
-        {
-          // Numeric entity, common subset. ⚠ The hex form is not
-          // exotic — `&#x27;` is how most CMSs write an apostrophe,
-          // and decimal-only silently DELETED it, so every possessive
-          // in the corpus read "Lipas". strtol stops at the ';'.
-          long v = (ent[1] == 'x' || ent[1] == 'X')
-              ? strtol(ent + 2, NULL, 16)
-              : strtol(ent + 1, NULL, 10);
-
-          if(v > 0 && v < 128) decoded = (char)v;
-        }
-
-        if(decoded != 0)
-        {
-          if(decoded == ' ' || decoded == '\t' || decoded == '\n')
-          {
-            if(!last_ws)
-            {
-              out[w++] = ' ';
-              last_ws = true;
-            }
-          }
-
-          else
-          {
-            out[w++] = decoded;
-            last_ws  = false;
-          }
-
-          i = end;                // jump past ';'
-          continue;
-        }
-
-        // Unknown entity — skip the whole &...; token to avoid noise.
         i = end;
         continue;
       }
-
-      // No terminator — treat '&' as literal.
     }
 
     if(c == '\r' || c == '\n' || c == '\t' || c == ' ')
