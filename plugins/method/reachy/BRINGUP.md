@@ -81,7 +81,7 @@ otherwise responding normally to register reads.
 **Reseating it is not enough — it must be FLIPPED.** Verify before proceeding:
 
 ```sh
-curl -s http://reachy.iot.hiigara.shearer.tech:8000/api/state/doa
+curl -s http://10.68.251.13:8000/api/state/doa
 # {"angle":<rad>,"speech_detected":<bool>} with angle that MOVES as you speak
 # from different directions. A permanently 0.0 angle means the ribbon.
 ```
@@ -95,7 +95,15 @@ CM4's second, unpopulated CSI port).
 
 - **Never `apt upgrade` / `dist-upgrade`.** Nothing here needs it; the daemon
   depends on a Rust GStreamer signalling plugin and specific camera overlays.
-- **Never flash the XVF3800 firmware.** 2.1.2 is correct and current for
+- ⚠ **The daemon refuses DNS names since 1.12** (400 "Untrusted Host header");
+  only an IP, `localhost` or `*.local` passes. earbridge (:8090) is ours and
+  does not care.
+- **Before a daemon upgrade:** `~/.config/reachy_mini/daemon_config.json` with
+  `{"telemetry_enabled": false}` (it defaults ON from 1.13), then
+  `POST /update/start`, then `reachypatch.sh`. 1.9.0 → 1.16.0 done 2026-12-14.
+- **Never flash the XVF3800 firmware.** 2.1.4 exists (+6 dB input gain, which
+  would move every ear threshold; upstream #1628 reports dead capture on it).
+  2.1.2 is what we run and is correct for
   Wireless; 2.1.3 is beta-units-only per the vendor's own changelog.
 - **Never `pip` into the daemon venv.** Reachy software is a PyPI package
   updated through the daemon's own `POST /update/start`, never pip or apt.
@@ -140,7 +148,7 @@ ssh pollen@reachy… 'which gcc make && ls /usr/include/alsa/asoundlib.h'
 ### 1.6 Verify all four senses before building anything
 
 ```sh
-H=http://reachy.iot.hiigara.shearer.tech:8000
+H=http://10.68.251.13:8000
 curl -s -X POST $H/api/motors/set_mode/enabled     # torque on
 curl -s -X POST $H/api/move/play/wake_up           # head rises ~45 mm
 curl -s -X POST $H/api/volume/set -H 'Content-Type: application/json' -d '{"volume":60}'
@@ -301,7 +309,12 @@ speech toward the level whisper hallucinates on.
 Both are **user** systemd units, not system units, and neither is enabled by
 default — boot persistence is a deliberate operator choice.
 
-### 3.1 whisper — STT on :8004
+### 3.1 STT on :8004 — Cohere live, whisper the fallback
+
+⭑⭑ **Since 2026-12-14 the live STT is `senses/cohere/`**; the header of
+`cohere-stt.service` is the recipe (venv, weights, install, rollback). What
+follows is the whisper fallback, installed but disabled.
+
 
 ⚠⚠ **Since 2026-09-07 this runs in the `inference` nspawn container
 (`10.68.100.56`), not on the botmanager host.** Install the unit there
@@ -337,8 +350,14 @@ recording still transcribed as "Amen." Gate at the ear, not here.
 
 ```sh
 # AUR: sherpa-onnx (was 1.13.4). Ships a working pkg-config, so meson finds it.
-pacman -S sherpa-onnx cargs           # BOTH — see below
+pacman -S sherpa-onnx cargs espeak-ng # ALL THREE — see below
 ```
+
+⚠⚠ **kokorod needs `espeak-ng` itself, at build AND run time.** sherpa-onnx
+2.0.0 dropped it and since then silently skips every word outside its lexicon:
+all digits, and ordinary words. `senses/kokorod/pronounce.c` does that job now.
+After any change to the voice, **listen**: the log of what botman SENT says
+nothing about what was SPOKEN. Feeding the WAV back through the STT is enough.
 
 ⚠⚠ **`cargs` is not optional, and sherpa-onnx does not declare it.**
 `sherpa-onnx.pc` puts `-lcargs` in `Libs:` unconditionally — its own comment
@@ -367,7 +386,7 @@ trap. Get it from the sherpa-onnx TTS model releases and unpack to
 `voices.bin`, `tokens.txt`, `espeak-ng-data/`, `lexicon-us-en.txt`).
 
 ```sh
-ninja -C build                          # kokorod is guarded on sherpa-onnx + cargs
+ninja -C build                          # kokorod is guarded on sherpa-onnx + cargs + espeak-ng
 install -Dm644 senses/kokorod/kokorod.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now kokorod
@@ -404,6 +423,7 @@ not once-per-boot.
 build/tools/botmanctl "llm add service senses-stt http://10.68.100.56:8004"
 build/tools/botmanctl "llm add service senses-tts http://127.0.0.1:8003/v1"
 build/tools/botmanctl "llm add model stt whisper1 senses-stt whisper-large-v3-turbo"
+build/tools/botmanctl "llm add model stt cohere1 senses-stt cohere-transcribe-2.0"
 build/tools/botmanctl "llm add model tts kokoro1  senses-tts kokoro"
 build/tools/botmanctl "show llm models"        # expect whisper1 (stt), kokoro1 (tts)
 ```
@@ -426,7 +446,7 @@ list" warning on both rows is correct and expected.
 Point the robot plugins at the hardware:
 
 ```sh
-build/tools/botmanctl set kv plugin.reachyapi.base_url   http://reachy.iot.hiigara.shearer.tech:8000
+build/tools/botmanctl set kv plugin.reachyapi.base_url   http://10.68.251.13:8000   # an IP: see 1.4
 build/tools/botmanctl set kv plugin.reachyapi.bridge_url http://reachy.iot.hiigara.shearer.tech:8090
 ```
 

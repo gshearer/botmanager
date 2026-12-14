@@ -28,8 +28,10 @@
 // parameter and every caller supplies one — that is `TODO.md §F`'s
 // multi-robot item, and this comment is where its price is recorded.
 static const plugin_kv_entry_t reachyapi_kv_schema[] = {
+  // ⚠ An IP on purpose: since 1.12 the daemon answers 400 "Untrusted Host
+  // header" to any DNS name outside .local.
   { REACHYAPI_KV_BASE_URL, KV_STR,
-    "http://reachy.iot.hiigara.shearer.tech:8000",
+    "http://10.68.251.13:8000",
     "Base URL of the reachy-mini-daemon HTTP API (no trailing slash)" },
 
   // Nothing in this plugin reads this one: the ear is polled by the

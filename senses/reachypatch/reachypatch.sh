@@ -11,7 +11,7 @@
 #
 # So it lives here instead. Run it against each robot after any daemon
 # upgrade, and against every NEW robot once. It is idempotent: it keeps
-# one pristine .orig sidecar, always rewrites from a known pattern, and
+# one pristine .orig sidecar per release, always rewrites from a known pattern, and
 # reports what the file holds afterwards.
 #
 #   ./reachypatch.sh                          # default host, sway 0.75
@@ -92,11 +92,11 @@ case "$ACTION" in
       say "   and SWAY_DB_HIGH=${SWAY_DB_HIGH}"
     fi
 
-    # The .orig is written ONCE, from whatever the vendor shipped. Never
-    # overwrite it: a second run would otherwise snapshot our own patch
-    # and there would be nothing left to revert to.
+    # The .orig is snapshotted from any file without our mark, i.e. what the
+    # vendor shipped. A daemon upgrade replaces the file, so the snapshot has
+    # to follow it or --revert would put the OLD release's code back.
     $RSH "set -eu; \
-          test -f '${TAPPER}.orig' || sudo cp -p '${TAPPER}' '${TAPPER}.orig'; \
+          grep -qF 'botmanager (senses/reachypatch)' '${TAPPER}' || sudo cp -p '${TAPPER}' '${TAPPER}.orig'; \
           sudo sed -i ${SED} '${TAPPER}'; \
           grep -nE '^(SWAY_MASTER|SWAY_DB_HIGH)' '${TAPPER}'; \
           sudo systemctl restart '${UNIT}'"
@@ -106,7 +106,8 @@ case "$ACTION" in
     say "waiting for the daemon to answer..."
     i=0
     while [ "$i" -lt 30 ]; do
-      if curl -sf -m 3 "http://${HOST}:8000/api/media/status" >/dev/null 2>&1; then
+      # Asked from the robot: since 1.12 the daemon answers 400 to a DNS name.
+      if $RSH "curl -sf -m 3 http://127.0.0.1:8000/api/media/status" >/dev/null 2>&1; then
         say "daemon is up."
         say ""
         say "⚠ THE RESTART DISCARDED EVERY CONNECT-TIME SETTING on this robot."
