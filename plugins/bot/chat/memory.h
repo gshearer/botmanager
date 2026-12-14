@@ -267,6 +267,10 @@ bool memory_upsert_dossier_fact(const mem_dossier_fact_t *fact,
 
 bool memory_kind_from_name(const char *s, mem_fact_kind_t *out);
 
+// The word memory_kind_from_name() reads back, or "?" for a number that
+// is no kind.
+const char *memory_kind_name(int64_t kind);
+
 size_t memory_get_dossier_facts(int64_t dossier_id, uint32_t kinds_mask,
     mem_dossier_fact_t *out, size_t cap);
 
@@ -350,6 +354,12 @@ bool memory_retrieve_dossier(int ns_id, int64_t dossier_id,
 // memory.min_fact_confidence (source='admin_seed' is skipped), and log
 // rows older than memory.log_retention_days unless that is 0.
 void memory_decay_sweep(void);
+
+// The two settings that sweep ages facts by, as it will next use them:
+// a fact is deleted once confidence * 0.5 ^ (days since it was last
+// affirmed / half_life_days) falls below min_confidence. Either at zero
+// means nothing fades. For a view that says how long a fact has left.
+void memory_fact_decay(uint32_t *half_life_days, double *min_confidence);
 
 void memory_get_stats(memory_stats_t *out);
 

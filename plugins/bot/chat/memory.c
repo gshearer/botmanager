@@ -92,6 +92,15 @@ memory_cfg_snapshot(mem_cfg_t *out)
   pthread_mutex_unlock(&memory_cfg_mutex);
 }
 
+void
+memory_fact_decay(uint32_t *half_life_days, double *min_confidence)
+{
+  pthread_mutex_lock(&memory_cfg_mutex);
+  *half_life_days = memory_cfg.fact_decay_half_life_days;
+  *min_confidence = (double)memory_cfg.min_fact_confidence;
+  pthread_mutex_unlock(&memory_cfg_mutex);
+}
+
 // KV configuration
 
 bool

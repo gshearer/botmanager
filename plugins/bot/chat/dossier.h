@@ -112,6 +112,7 @@ typedef struct
 // zeroed it, so a plugin reload restarts all five from zero.
 typedef struct
 {
+  time_t    since;         // when dossier_init() opened this window
   uint64_t  resolves;      // dossier_resolve() calls
   uint64_t  creates;       // dossiers created (resolve miss + create)
   uint64_t  sightings;     // sightings recorded (matches + new rows)

@@ -1188,6 +1188,7 @@ dossier_init(void)
 
   pthread_mutex_init(&dossier_stat_mutex, NULL);
   memset(&dossier_stats, 0, sizeof(dossier_stats));
+  dossier_stats.since = time(NULL);
 
   dossier_ready = true;
   clam(CLAM_INFO, "dossier", "dossier subsystem initialized");

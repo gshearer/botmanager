@@ -8,6 +8,7 @@
 #include "display.h"
 #include "dispatch.h"
 #include "inference.h"
+#include "show_kit.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -645,9 +646,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
 // cache is what an inbound line is scanned against, and it stands even
 // when the engine refused the registration.
 
-#define VERB_INTERESTS_LABEL  9     // the `label : value` column
 #define VERB_INTERESTS_WRAP   24    // the names column never wraps tighter
-#define VERB_INTERESTS_NONE   CLR_GRAY "—" CLR_RESET
 
 typedef struct
 {
@@ -704,52 +703,6 @@ verb_interests_snapshot(chatbot_state_t *st, verb_interest_t *rows,
   return(n);
 }
 
-static void
-verb_interests_title(const cmd_ctx_t *ctx, const char *bot,
-    const char *right)
-{
-  char   line[512];
-  size_t used;
-  size_t rlen = display_vis_len(right);
-  int    pad  = 1;
-
-  snprintf(line, sizeof(line), CLR_BOLD "%s" CLR_RESET "  ·  interests",
-      bot);
-
-  used = display_vis_len(line);
-
-  if(used + rlen + 1 < DISPLAY_COLS)
-    pad = (int)(DISPLAY_COLS - used - rlen);
-
-  if(right[0] != '\0')
-  {
-    char note[256];
-
-    snprintf(note, sizeof(note), "%*s" CLR_GRAY "%s" CLR_RESET, pad, "",
-        right);
-    display_cat(line, sizeof(line), note);
-  }
-
-  cmd_reply(ctx, line);
-}
-
-static void
-verb_interests_cell(char *line, size_t cap, const char *text, int width,
-    bool right)
-{
-  char cell[512];
-
-  strlcpy(cell, text, sizeof cell);
-
-  if(right)
-    display_align_right(cell, sizeof cell, width);
-  else
-    display_align_left(cell, sizeof cell, width);
-
-  display_cat(line, cap, cell);
-  display_cat(line, cap, "  ");
-}
-
 // `attention` as a personality writes it: the word where there is one
 // (mp_attention_from_obj).
 static void
@@ -780,7 +733,7 @@ verb_interests_names(const cmd_ctx_t *ctx, char *line, size_t cap,
     budget = VERB_INTERESTS_WRAP;
 
   if(r->n_names == 0)
-    display_cat(line, cap, VERB_INTERESTS_NONE);
+    display_cat(line, cap, CHAT_SHOW_NONE);
 
   for(size_t k = 0; k < r->n_names; k++)
   {
@@ -889,10 +842,13 @@ verb_interests(const cmd_ctx_t *ctx)
 
   n = verb_interests_snapshot(st, rows, persona, sizeof persona);
 
+  snprintf(line, sizeof(line), CLR_BOLD "%s" CLR_RESET "  ·  interests",
+      bot);
+
   if(n == 0)
   {
     mem_free(rows);
-    verb_interests_title(ctx, bot, "");
+    chat_show_title(ctx, line, "");
     verb_interests_none(ctx, bot, persona);
     return;
   }
@@ -911,19 +867,19 @@ verb_interests(const cmd_ctx_t *ctx)
 
   snprintf(cell, sizeof(cell), "%zu topic%s from personality %s", n,
       n == 1 ? "" : "s", persona);
-  verb_interests_title(ctx, bot, cell);
+  chat_show_title(ctx, line, cell);
 
   // A column no topic uses says nothing, and is not drawn
   // (include/display.h).
   strlcpy(line, "  " CLR_BOLD, sizeof line);
-  verb_interests_cell(line, sizeof(line), "topic",     w_topic, false);
-  verb_interests_cell(line, sizeof(line), "attention", 9,       false);
+  chat_show_cell(line, sizeof(line), "topic",     w_topic, false);
+  chat_show_cell(line, sizeof(line), "attention", 9,       false);
 
   if(col_who)
-    verb_interests_cell(line, sizeof(line), "for", w_who, false);
+    chat_show_cell(line, sizeof(line), "for", w_who, false);
 
   if(col_fed)
-    verb_interests_cell(line, sizeof(line), "feeds", 5, true);
+    chat_show_cell(line, sizeof(line), "feeds", 5, true);
 
   display_cat(line, sizeof(line), "also called" CLR_RESET);
   cmd_reply_table_head(ctx, line);
@@ -935,23 +891,23 @@ verb_interests(const cmd_ctx_t *ctx)
     strlcpy(line, "  ", sizeof line);
 
     snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, r->name);
-    verb_interests_cell(line, sizeof(line), cell, w_topic, false);
+    chat_show_cell(line, sizeof(line), cell, w_topic, false);
 
     verb_interests_attention(r->attention, cell, sizeof cell);
-    verb_interests_cell(line, sizeof(line), cell, 9, false);
+    chat_show_cell(line, sizeof(line), cell, 9, false);
 
     if(col_who)
-      verb_interests_cell(line, sizeof(line),
-          r->who[0] != '\0' ? r->who : VERB_INTERESTS_NONE, w_who, false);
+      chat_show_cell(line, sizeof(line),
+          r->who[0] != '\0' ? r->who : CHAT_SHOW_NONE, w_who, false);
 
     if(col_fed)
     {
       if(r->n_feeds > 0)
         snprintf(cell, sizeof(cell), "%zu", r->n_feeds);
       else
-        strlcpy(cell, VERB_INTERESTS_NONE, sizeof cell);
+        strlcpy(cell, CHAT_SHOW_NONE, sizeof cell);
 
-      verb_interests_cell(line, sizeof(line), cell, 5, true);
+      chat_show_cell(line, sizeof(line), cell, 5, true);
     }
 
     verb_interests_names(ctx, line, sizeof(line), r);
@@ -959,15 +915,15 @@ verb_interests(const cmd_ctx_t *ctx)
 
   mem_free(rows);
 
-  snprintf(line, sizeof(line), "  %-*s : " CLR_CYAN "show acquire topics %s"
-      "%s%s" CLR_RESET, VERB_INTERESTS_LABEL, "activity", bot,
-      col_fed ? "  ·  show acquire feeds " : "", col_fed ? bot : "");
-  cmd_reply(ctx, line);
+  snprintf(line, sizeof(line), CLR_CYAN "show acquire topics %s%s%s"
+      CLR_RESET, bot, col_fed ? "  ·  show acquire feeds " : "",
+      col_fed ? bot : "");
+  chat_show_kv(ctx, "activity", line);
 
-  snprintf(line, sizeof(line), "  %-*s : " CLR_CYAN "bot %s refresh_prompts"
-      CLR_RESET CLR_GRAY " · after an edit to the personality's interests"
-      CLR_RESET, VERB_INTERESTS_LABEL, "re-read", bot);
-  cmd_reply(ctx, line);
+  snprintf(line, sizeof(line), CLR_CYAN "bot %s refresh_prompts" CLR_RESET
+      CLR_GRAY " · after an edit to the personality's interests" CLR_RESET,
+      bot);
+  chat_show_kv(ctx, "re-read", line);
 }
 
 // ---- /show extract {root,stats} ---------------------------------------

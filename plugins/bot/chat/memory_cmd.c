@@ -30,6 +30,21 @@ memory_kind_from_name(const char *s, mem_fact_kind_t *out)
   return(FAIL);
 }
 
+const char *
+memory_kind_name(int64_t kind)
+{
+  switch(kind)
+  {
+    case MEM_FACT_PREFERENCE: return("preference");
+    case MEM_FACT_ATTRIBUTE:  return("attribute");
+    case MEM_FACT_RELATION:   return("relation");
+    case MEM_FACT_EVENT:      return("event");
+    case MEM_FACT_OPINION:    return("opinion");
+    case MEM_FACT_FREEFORM:   return("freeform");
+    default:                  return("?");
+  }
+}
+
 // /show memstore
 static void
 cmd_show_memstore(const cmd_ctx_t *ctx)
