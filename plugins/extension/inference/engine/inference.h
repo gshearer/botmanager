@@ -543,7 +543,7 @@ typedef enum
   ACQUIRE_INGEST_PROACTIVE
 } acquire_ingest_mode_t;
 
-// Fired once per NEW chunk, on the curl worker that digested it. `chunk`
+// Fired once per NEW chunk, on the engine's worker. `chunk`
 // is the row as it was just written — id, corpus, source_url, heading,
 // digest text — and lives only for the call; a consumer that keeps it
 // copies it. It is handed over whole because a consumer about to say

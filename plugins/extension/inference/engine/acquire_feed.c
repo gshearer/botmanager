@@ -2,6 +2,7 @@
 // Acquisition engine: personality-declared RSS/HTML feed dispatcher.
 
 #include "acquire_priv.h"
+#include "work_priv.h"
 
 #include "curl.h"
 #include "util.h"
@@ -53,6 +54,10 @@ typedef struct acq_feed_ctx
   // State snapshot (for conditional-GET headers).
   char                 etag         [ACQUIRE_FEED_ETAG_SZ];
   char                 last_modified[ACQUIRE_FEED_LMOD_SZ];
+
+  // The fetched document, on its way to the worker.
+  char                *body;
+  size_t               body_len;
 } acq_feed_ctx_t;
 
 // Per-item emit context. Thin wrapper around an identifier bundle the
@@ -70,6 +75,7 @@ typedef struct
 // Forward decls.
 static void acq_feed_fire(acq_feed_ctx_t *f);
 static void acq_feed_fetch_done(const curl_response_t *resp);
+static void acq_feed_process(void *arg);
 static void acq_feed_rss_process(acq_feed_ctx_t *f,
     const char *body, size_t len);
 static void acq_feed_html_process(acq_feed_ctx_t *f,
@@ -609,12 +615,27 @@ acq_feed_fetch_done(const curl_response_t *resp)
     return;
   }
 
+  f->body_len = resp->body_len;
+  f->body     = mem_alloc(ACQUIRE_CTX, "feed_body", f->body_len + 1);
+  memcpy(f->body, resp->body, f->body_len);
+  f->body[f->body_len] = '\0';
+
+  inf_work_submit(acq_feed_process, f);
+}
+
+// Worker half of a fetch: parse the document and look each item up.
+static void
+acq_feed_process(void *arg)
+{
+  acq_feed_ctx_t *f = arg;
+
   if(f->kind == ACQUIRE_FEED_RSS)
-    acq_feed_rss_process(f, resp->body, resp->body_len);
+    acq_feed_rss_process(f, f->body, f->body_len);
 
   else
-    acq_feed_html_process(f, resp->body, resp->body_len);
+    acq_feed_html_process(f, f->body, f->body_len);
 
+  mem_free(f->body);
   mem_free(f);
 }
 

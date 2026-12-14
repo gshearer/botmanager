@@ -3,6 +3,7 @@
 
 #include "acquire_priv.h"
 #include "llm_priv.h"
+#include "work_priv.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,12 +24,17 @@ static const char acquire_digest_system_prompt[] =
     "SUMMARY: <one paragraph, 300-600 characters, plain text, no"
     " markdown, no lists, no URLs>\n";
 
-// Per-call context: heap-owned, freed in the LLM done callback.
+// Per-call context: heap-owned, freed once the answer is delivered.
 typedef struct
 {
   char                 topic_name[ACQUIRE_TOPIC_NAME_SZ];
   acquire_digest_cb_t  cb;
   void                *user_data;
+
+  // The answer, between the LLM callback and the worker.
+  const char          *error;        // a literal; NULL on success
+  uint32_t             relevance;
+  char                 summary[ACQUIRE_DIGEST_SUMMARY_SZ];
 } acquire_digest_ctx_t;
 
 // Build the user prompt into a caller-provided heap buffer. Returns the
@@ -176,81 +182,71 @@ acquire_digest_parse_response(const char *content, size_t content_len,
   return(SUCCESS);
 }
 
-// Deliver a FAIL response with the given error, then free the ctx.
+// Worker half: hand the answer to the consumer, which stores it. Failures
+// come this way too, because what a consumer does with one is close its
+// job, and that writes the topic's statistics.
 static void
-acquire_digest_deliver_fail(acquire_digest_ctx_t *ctx, const char *err)
+acquire_digest_deliver(void *arg)
 {
+  acquire_digest_ctx_t     *ctx = arg;
+  bool                      ok  = ctx->error == NULL;
   acquire_digest_response_t resp = {
-    .ok        = false,
-    .relevance = 0,
-    .summary   = NULL,
-    .error     = err,
+    .ok        = ok,
+    .relevance = ctx->relevance,
+    .summary   = ok ? ctx->summary : NULL,
+    .error     = ctx->error,
     .user_data = ctx->user_data,
   };
 
   pthread_mutex_lock(&acquire_stat_mutex);
-  acquire_stats.total_summaries_fail++;
+
+  if(ok)
+    acquire_stats.total_summaries_ok++;
+
+  else
+    acquire_stats.total_summaries_fail++;
+
   pthread_mutex_unlock(&acquire_stat_mutex);
 
-  if(ctx->cb != NULL)
-    ctx->cb(&resp);
-
+  ctx->cb(&resp);
   mem_free(ctx);
 }
 
+// LLM callback, on the curl worker: read the answer while it is there.
 static void
 acquire_digest_done_cb(const llm_chat_response_t *r)
 {
   acquire_digest_ctx_t *ctx = (acquire_digest_ctx_t *)r->user_data;
 
-  uint32_t relevance;
-  acquire_digest_response_t resp;
-  char     summary[ACQUIRE_DIGEST_SUMMARY_SZ];
+  ctx->error      = NULL;
+  ctx->relevance  = 0;
+  ctx->summary[0] = '\0';
+
   if(!r->ok || r->content == NULL)
   {
     clam(CLAM_WARN, ACQUIRE_CTX,
         "digest topic='%s' chat failure: http=%ld error='%s'",
         ctx->topic_name, r->http_status,
         r->error != NULL ? r->error : "");
-    acquire_digest_deliver_fail(ctx, "llm chat failed");
-    return;
+    ctx->error = "llm chat failed";
   }
 
-  relevance = 0;
-
-  summary[0] = '\0';
-
-  if(acquire_digest_parse_response(r->content, r->content_len,
-      &relevance, summary, sizeof(summary)) != SUCCESS)
+  else if(acquire_digest_parse_response(r->content, r->content_len,
+      &ctx->relevance, ctx->summary, sizeof(ctx->summary)) != SUCCESS)
   {
     clam(CLAM_WARN, ACQUIRE_CTX,
         "digest topic='%s' could not parse RELEVANCE/SUMMARY from"
         " %zu-byte response",
         ctx->topic_name, r->content_len);
-    acquire_digest_deliver_fail(ctx, "malformed digest response");
-    return;
+    ctx->error = "malformed digest response";
   }
 
-  pthread_mutex_lock(&acquire_stat_mutex);
-  acquire_stats.total_summaries_ok++;
-  pthread_mutex_unlock(&acquire_stat_mutex);
+  else
+    clam(CLAM_DEBUG2, ACQUIRE_CTX,
+        "digest topic='%s' relevance=%u summary_len=%zu",
+        ctx->topic_name, ctx->relevance, strlen(ctx->summary));
 
-  clam(CLAM_DEBUG2, ACQUIRE_CTX,
-      "digest topic='%s' relevance=%u summary_len=%zu",
-      ctx->topic_name, relevance, strlen(summary));
-
-  resp = (acquire_digest_response_t){
-    .ok        = true,
-    .relevance = relevance,
-    .summary   = summary,
-    .error     = NULL,
-    .user_data = ctx->user_data,
-  };
-
-  if(ctx->cb != NULL)
-    ctx->cb(&resp);
-
-  mem_free(ctx);
+  inf_work_submit(acquire_digest_deliver, ctx);
 }
 
 const char *

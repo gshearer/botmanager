@@ -313,6 +313,19 @@ test_knowledge_corpus = executable('test_knowledge_corpus',
   link_with : [test_harness],
 )
 
+# The engine's worker. Two digests of one page stored side by side delete
+# each other, so "one at a time" is a data-loss promise, and a piece lost at
+# stop is a job ctx nobody frees.
+test_inf_work = executable('test_inf_work',
+  'test_inf_work.c',
+  '../plugins/extension/inference/engine/work.c',
+  include_directories : [include_directories('.'), inc_include,
+                         include_directories(
+                             '../plugins/extension/inference/engine')],
+  link_with : [test_harness, libcore],
+  dependencies : core_deps,
+)
+
 test_knowledge_dedup = executable('test_knowledge_dedup',
   'test_knowledge_dedup.c',
   include_directories : [include_directories('.'), inc_include,
@@ -683,6 +696,7 @@ test('acq_strip', test_acq_strip)
 test('acq_skip', test_acq_skip)
 test('acq_date', test_acq_date)
 test('knowledge_dedup', test_knowledge_dedup)
+test('inf_work', test_inf_work)
 test('kv_bot', test_kv_bot)
 test('set_bot', test_set_bot)
 test('kv_str', test_kv_str)

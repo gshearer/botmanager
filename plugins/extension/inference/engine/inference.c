@@ -9,6 +9,7 @@
 #include "llm_priv.h"
 #include "knowledge_priv.h"
 #include "acquire_priv.h"
+#include "work_priv.h"
 
 #include "common.h"
 #include "clam.h"
@@ -55,6 +56,11 @@ inference_stop(void)
   // what is already in flight is core's quiescence barrier, not ours.
   acquire_stop();
   llm_stop();
+
+  // Last: a request llm_stop() cancelled still answers, and its answer is
+  // work for the worker. A piece that outlasts the wait is a running task,
+  // which that barrier does see.
+  (void)inf_work_stop();
 
   return(SUCCESS);
 }

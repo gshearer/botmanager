@@ -5,6 +5,7 @@
 #include "acquire_priv.h"
 #include "knowledge_priv.h"
 #include "llm_priv.h"
+#include "work_priv.h"
 
 #include "cmd.h"
 #include "curl.h"
@@ -179,20 +180,12 @@ acq_topic_stats_bump(const char *bot, const char *topic,
   db_result_free(res);
 }
 
-// Terminal release: decrements pending_sources and, on zero, writes
-// stats and frees the ctx. Safe to call from any thread.
-void
-acq_job_release_source(acq_job_ctx_t *ctx)
+// Worker half of the terminal release: write the job's stats, free it.
+static void
+acq_job_finish(void *arg)
 {
-  bool last;
-  uint32_t n_inserted;
-  pthread_mutex_lock(&ctx->lock);
-  last = (--ctx->pending_sources == 0);
-  n_inserted = ctx->n_inserted;
-  pthread_mutex_unlock(&ctx->lock);
-
-  if(!last)
-    return;
+  acq_job_ctx_t *ctx        = arg;
+  uint32_t       n_inserted = ctx->n_inserted;
 
   // Proactive runs still UPSERT when n_inserted==0 — zero-yield runs
   // are useful feedback for the operator tuning weights/queries, and
@@ -210,6 +203,21 @@ acq_job_release_source(acq_job_ctx_t *ctx)
   mem_free(ctx);
 }
 
+// Terminal release: decrements pending_sources and, on zero, hands the
+// ctx to the worker to finish. Safe to call from any thread.
+void
+acq_job_release_source(acq_job_ctx_t *ctx)
+{
+  bool last;
+
+  pthread_mutex_lock(&ctx->lock);
+  last = (--ctx->pending_sources == 0);
+  pthread_mutex_unlock(&ctx->lock);
+
+  if(last)
+    inf_work_submit(acq_job_finish, ctx);
+}
+
 // Per-source ctx (I1).
 //
 // The shared acq_job_ctx_t fans N parallel curl fetches from one
@@ -220,7 +228,7 @@ acq_job_release_source(acq_job_ctx_t *ctx)
 // shared parent with a small per-source struct that owns exactly that
 // state and proxies the parent's release on teardown.
 //
-// The source ctx is allocated in acq_reactive_sxng_done right before
+// The source ctx is allocated in acq_reactive_take_results right before
 // curl_get, carried as curl's user_data, and handed through as
 // digest's user_data. acq_source_release frees the source ctx and
 // propagates a single acq_job_release_source call to the parent,
@@ -251,8 +259,17 @@ acq_source_release(acq_source_ctx_t *src)
   mem_free(src);
 }
 
+// One search's result links, on their way to the worker.
+typedef struct
+{
+  acq_job_ctx_t *job;
+  size_t         n;
+  char           url[][SXNG_RESULT_URL_SZ];
+} acq_results_t;
+
 // Forward declarations for the async pipeline.
 static void acq_reactive_sxng_done(const sxng_response_t *resp);
+static void acq_reactive_take_results(void *arg);
 static void acq_reactive_curl_done(const curl_response_t *cresp);
 static void acq_reactive_digest_done(
     const acquire_digest_response_t *resp);
@@ -332,7 +349,7 @@ acq_reactive_start_search(acq_job_ctx_t *ctx)
     n_wanted = ctx->topic_max_sources;
 
   // Ask past the sources wanted, so a result the skip predicate refuses
-  // hands its slot on (acq_reactive_sxng_done) rather than shrinking the
+  // hands its slot on (acq_reactive_take_results) rather than shrinking the
   // batch. The service caps the request at its own max_results.
   n_wanted += ACQUIRE_SKIP_HEADROOM;
 
@@ -498,8 +515,8 @@ acq_reactive_curl_done(const curl_response_t *cresp)
 }
 
 // Is this page already in the corpus, so that reading it again would only
-// reword it? Counts and logs the pages it answers true for. Synchronous: one
-// indexed lookup, on the curl worker that the ingest below also runs on.
+// reword it? Counts and logs the pages it answers true for. Synchronous, so
+// it belongs on the worker.
 bool
 acq_page_is_stored(const char *dest_corpus, const char *bot_name,
     const char *topic_name, const char *url)
@@ -751,14 +768,7 @@ static void
 acq_reactive_sxng_done(const sxng_response_t *resp)
 {
   acq_job_ctx_t *ctx = (acq_job_ctx_t *)resp->user_data;
-
-  uint32_t cap;
-  size_t   take;
-  size_t   submitted;
-  size_t   pick[SXNG_MAX_RESULTS];
-  uint64_t n_skip    = 0;
-  uint64_t n_rule    = 0;
-  uint64_t n_learned = 0;
+  acq_results_t *res;
 
   if(!resp->ok || resp->n_results == 0)
   {
@@ -772,6 +782,31 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
     mem_free(ctx);
     return;
   }
+
+  res = mem_alloc(ACQUIRE_CTX, "search_results",
+      sizeof(*res) + resp->n_results * sizeof(res->url[0]));
+  res->job = ctx;
+  res->n   = resp->n_results;
+
+  for(size_t i = 0; i < res->n; i++)
+    strlcpy(res->url[i], resp->results[i].url, sizeof(res->url[i]));
+
+  inf_work_submit(acq_reactive_take_results, res);
+}
+
+// Worker half of a search: choose the pages worth reading, fetch them.
+static void
+acq_reactive_take_results(void *arg)
+{
+  acq_results_t *res = arg;
+  acq_job_ctx_t *ctx = res->job;
+
+  uint32_t cap;
+  size_t   take;
+  size_t   pick[SXNG_MAX_RESULTS];
+  uint64_t n_skip    = 0;
+  uint64_t n_rule    = 0;
+  uint64_t n_learned = 0;
 
   pthread_mutex_lock(&acquire_cfg_mutex);
   cap = acquire_cfg.max_sources_per_query;
@@ -788,10 +823,10 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
   // the next result instead of costing the job one.
   take = 0;
 
-  for(size_t i = 0; i < resp->n_results && i < SXNG_MAX_RESULTS
+  for(size_t i = 0; i < res->n && i < SXNG_MAX_RESULTS
       && take < cap; i++)
   {
-    const char *url = resp->results[i].url;
+    const char *url = res->url[i];
     acq_skip_t  why;
 
     if(url[0] == '\0')
@@ -841,6 +876,7 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
     ctx->pending_sources = 1;
     pthread_mutex_unlock(&ctx->lock);
     acq_job_release_source(ctx);
+    mem_free(res);
     return;
   }
 
@@ -848,6 +884,7 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
   {
     pthread_mutex_destroy(&ctx->lock);
     mem_free(ctx);
+    mem_free(res);
     return;
   }
 
@@ -858,11 +895,9 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
   ctx->pending_sources = (uint32_t)take;
   pthread_mutex_unlock(&ctx->lock);
 
-  submitted = 0;
-
   for(size_t k = 0; k < take; k++)
   {
-    const sxng_result_t *r = &resp->results[pick[k]];
+    const char *url = res->url[pick[k]];
 
     acq_source_ctx_t *src;
 
@@ -878,21 +913,21 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
     // sxng url buffers (2048) are larger than our page_url slot (1024);
     // bound-copy through a local so -Wformat-truncation stays silent.
     {
-      size_t ulen = strnlen(r->url, sizeof(src->page_url) - 1);
+      size_t ulen = strnlen(url, sizeof(src->page_url) - 1);
 
-      memcpy(src->page_url, r->url, ulen);
+      memcpy(src->page_url, url, ulen);
       src->page_url[ulen] = '\0';
     }
 
     {
-      curl_request_t *cr = curl_request_create(CURL_METHOD_GET, r->url,
+      curl_request_t *cr = curl_request_create(CURL_METHOD_GET, url,
           acq_reactive_curl_done, src);
 
       if(cr == NULL)
       {
         clam(CLAM_WARN, ACQUIRE_CTX,
             "%s: curl_request_create failed url='%s'",
-            acq_ctx_mode(ctx), r->url);
+            acq_ctx_mode(ctx), url);
         mem_free(src);
         acq_job_release_source(ctx);
         continue;
@@ -910,20 +945,17 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
       {
         clam(CLAM_WARN, ACQUIRE_CTX,
             "%s: curl_request_submit failed url='%s'",
-            acq_ctx_mode(ctx), r->url);
+            acq_ctx_mode(ctx), url);
         mem_free(src);
         acq_job_release_source(ctx);
         continue;
       }
     }
 
-    submitted++;
   }
 
-  if(submitted == 0)
-    // All submits failed: release_source calls above already ran,
-    // and the last one freed the ctx. Nothing to do here.
-    return;
+  // `ctx` may already be gone: each source's release counts it down.
+  mem_free(res);
 }
 
 // Allocate + populate a job ctx. Takes a read-locked snapshot of the

@@ -8,6 +8,7 @@ inference_sources = [
   'llm_cmd.c',
   'llm_show.c',
   'show.c',
+  'work.c',
   'knowledge.c',
   'knowledge_rank.c',
   'knowledge_cmd.c',

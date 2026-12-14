@@ -3,6 +3,7 @@
 
 #include "knowledge_priv.h"
 #include "llm_priv.h"
+#include "work_priv.h"
 
 #include "cmd.h"
 #include "colors.h"
@@ -536,6 +537,11 @@ typedef struct
   char      *texts[KNOWLEDGE_EMBED_BATCH_MAX];    // mem_strdup'd; ctx owns
   bool       retry_on_fail;                       // true for N>1 batches
                                                   //  that can split into singles
+
+  // The answer, between the embed callback and the worker.
+  uint32_t   dim;
+  size_t     n_vecs;                              // at most n
+  float     *vecs;                                // n_vecs * dim; ctx owns
 } knowledge_batch_result_t;
 
 // Free a result context's text array and the context itself.
@@ -549,6 +555,10 @@ knowledge_batch_result_free(knowledge_batch_result_t *ctx)
       mem_free(ctx->texts[i]);
       ctx->texts[i] = NULL;
     }
+
+  if(ctx->vecs != NULL)
+    mem_free(ctx->vecs);
+
   mem_free(ctx);
 }
 
@@ -619,8 +629,10 @@ static void knowledge_singles_retry_task(task_t *t);
 static void knowledge_spawn_singles_retry(knowledge_batch_result_t *ctx,
     size_t start, size_t count);
 
-// Completion callback for a batched embed request. On success, writes
-// one embedding row per returned vector. On failure — when the batch
+static void knowledge_batch_store(void *arg);
+
+// Completion callback for a batched embed request. On success, hands the
+// vectors to the worker to be written. On failure — when the batch
 // was >1 chunk AND is eligible for retry — spawns a worker task that
 // re-submits each chunk as a size-1 batch, isolating the specific
 // bad chunk(s) instead of losing the whole batch.
@@ -632,7 +644,6 @@ static void
 knowledge_batch_done_cb(const llm_embed_response_t *resp)
 {
   knowledge_batch_result_t *ctx = resp->user_data;
-  size_t n_written;
   if(ctx == NULL)
     return;
 
@@ -663,11 +674,28 @@ knowledge_batch_done_cb(const llm_embed_response_t *resp)
     return;
   }
 
-  // Write the embeddings the server returned.
-  n_written = resp->n_vectors < ctx->n ? resp->n_vectors : ctx->n;
+  ctx->dim    = resp->dim;
+  ctx->n_vecs = resp->n_vectors < ctx->n ? resp->n_vectors : ctx->n;
+  ctx->vecs   = mem_alloc("knowledge", "batch_vecs",
+      ctx->n_vecs * ctx->dim * sizeof(*ctx->vecs));
+
+  for(size_t i = 0; i < ctx->n_vecs; i++)
+    memcpy(ctx->vecs + i * ctx->dim, resp->vectors[i],
+        ctx->dim * sizeof(*ctx->vecs));
+
+  inf_work_submit(knowledge_batch_store, ctx);
+}
+
+// Worker half: write one embedding row per returned vector.
+static void
+knowledge_batch_store(void *arg)
+{
+  knowledge_batch_result_t *ctx       = arg;
+  size_t                    n_written = ctx->n_vecs;
+
   for(size_t i = 0; i < n_written; i++)
     knowledge_write_embedding(ctx->chunk_ids[i], ctx->model,
-        resp->dim, resp->vectors[i]);
+        ctx->dim, ctx->vecs + i * ctx->dim);
 
   // Partial response: fewer vectors than inputs. Retry the tail as
   // singles (same as a full failure for the trailing chunks).
@@ -852,30 +880,25 @@ knowledge_batch_flush(knowledge_batch_t *b)
   // batch (>1) or already a single-chunk request.
   ctx->retry_on_fail = (b->n > 1);
 
-  // Build the inputs[] array of const char * that llm_embed_submit_wait
-  // expects. Copies the pointers, not the text; llm does the deep copy
-  // internally, and ownership of our text pointers transfers from `b`
-  // to `ctx` below (not freed here, consumed later by ctx cleanup or
-  // the singles-retry path).
+  // The texts move to `ctx` before the submit: once it succeeds the
+  // callback owns `ctx` on another thread and may already have freed it.
+  // llm copies the inputs, so the pointers only have to last the call.
   for(size_t i = 0; i < b->n; i++)
-    inputs[i] = b->texts[i];
+  {
+    inputs[i]     = b->texts[i];
+    ctx->texts[i] = b->texts[i];
+    b->texts[i]   = NULL;
+  }
 
   ok = (llm_embed_submit_wait(b->model, inputs, b->n,
       knowledge_batch_done_cb, ctx) == SUCCESS);
 
   if(ok)
   {
-    // Transfer text ownership from batch to result ctx.
-    for(size_t i = 0; i < b->n; i++)
-    {
-      ctx->texts[i] = b->texts[i];
-      b->texts[i]   = NULL;
-    }
-    b->n = 0;
-
-    b->chunks_submitted   += ctx->n;
-    b->chunks_embedded_ok += ctx->n;   // optimistic; batch cb may
+    b->chunks_submitted   += b->n;
+    b->chunks_embedded_ok += b->n;     // optimistic; batch cb may
                                        // downgrade on partial failure
+    b->n = 0;
   }
 
   else
@@ -891,9 +914,8 @@ knowledge_batch_flush(knowledge_batch_t *b)
         b->model, b->n);
     b->chunks_embedded_fail += b->n;
     b->aborted = true;
-    mem_free(ctx);
-    knowledge_batch_drop_pending(b);   // submit never happened,
-                                       // free batch's texts
+    b->n = 0;
+    knowledge_batch_result_free(ctx);  // submit never happened
   }
 
   return(ok ? SUCCESS : FAIL);
@@ -1385,9 +1407,8 @@ bool
 knowledge_page_current(const char *corpus, const char *source_url,
     const char *topic)
 {
-  // A feed asks this a hundred times in a row on the curl worker, which
-  // every other request waits for. One database that does not answer must
-  // cost that thread one timeout, not a hundred.
+  // A feed asks this a hundred times in a row. A database that does not
+  // answer must cost the work waiting behind it one timeout, not a hundred.
   static _Atomic time_t ask_after = 0;
 
   const char  *params[] = { corpus, source_url, topic };

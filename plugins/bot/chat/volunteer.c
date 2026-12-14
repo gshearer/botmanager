@@ -940,7 +940,7 @@ volunteer_task(task_t *t)
   t->state = TASK_ENDED;
 }
 
-// Acquire callback. Runs on the curl worker thread; must not do anything
+// Acquire callback. Runs on the inference engine's worker; must not do anything
 // expensive here. Copy the args into a job struct and schedule the task.
 
 static void
