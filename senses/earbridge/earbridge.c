@@ -73,6 +73,8 @@ eb_usage(const char *argv0)
     "  --floor-db N      discard utterances quieter,  (default %.0f)\n"
     "                    measured as the loudest %d ms window in dBFS;\n"
     "                    -90 or below passes everything\n"
+    "  --open-db N       loudness that also opens an  (default %.0f)\n"
+    "                    utterance, beside the VAD; 0 = VAD only\n"
     "  --camera PATH     camera IPC socket            (default %s)\n"
     "\n"
     "Serves GET /utt?after=<seq>&wait=<ms>, GET /frame.jpg and GET /health.\n"
@@ -81,7 +83,7 @@ eb_usage(const char *argv0)
     argv0, EB_DAEMON_DEFAULT, EB_PORT_DEFAULT, EB_PRE_MS_DEFAULT,
     EB_HANG_MS_DEFAULT, EB_MIN_MS_DEFAULT, EB_MAX_S_DEFAULT,
     EB_POLL_HZ_DEFAULT, (double)EB_FLOOR_DB_DEFAULT, EB_FLOOR_WIN_MS,
-    EB_CAMERA_SOCKET_DEFAULT);
+    (double)EB_OPEN_DB_DEFAULT, EB_CAMERA_SOCKET_DEFAULT);
 }
 
 static bool
@@ -130,6 +132,7 @@ eb_parse_args(int argc, char **argv, eb_cfg_t *cfg)
   cfg->max_s = EB_MAX_S_DEFAULT;
   cfg->poll_hz = EB_POLL_HZ_DEFAULT;
   cfg->floor_db = EB_FLOOR_DB_DEFAULT;
+  cfg->open_db = EB_OPEN_DB_DEFAULT;
   cfg->take = EB_TAKE_CH0;
   strlcpy(cfg->camera_socket, EB_CAMERA_SOCKET_DEFAULT,
       sizeof(cfg->camera_socket));
@@ -164,6 +167,7 @@ eb_parse_args(int argc, char **argv, eb_cfg_t *cfg)
     else if(strcmp(arg, "--max-s") == 0)    cfg->max_s = (uint32_t)strtoul(val, NULL, 10);
     else if(strcmp(arg, "--poll-hz") == 0)  cfg->poll_hz = (uint32_t)strtoul(val, NULL, 10);
     else if(strcmp(arg, "--floor-db") == 0) cfg->floor_db = strtof(val, NULL);
+    else if(strcmp(arg, "--open-db") == 0)  cfg->open_db = strtof(val, NULL);
 
     else if(strcmp(arg, "--camera") == 0)
     {
@@ -212,9 +216,9 @@ eb_parse_args(int argc, char **argv, eb_cfg_t *cfg)
 
   // dBFS is measured against full scale, so a positive floor is unreachable
   // by construction and would silently discard every utterance forever.
-  if(cfg->floor_db > 0.0f)
+  if(cfg->floor_db > 0.0f || cfg->open_db > 0.0f)
   {
-    fprintf(stderr, "earbridge: --floor-db is dBFS and must be <= 0\n");
+    fprintf(stderr, "earbridge: --floor-db and --open-db are dBFS and must be <= 0\n");
     return(false);
   }
 
@@ -430,11 +434,33 @@ eb_loud_enough(const int16_t *pcm, size_t samples, uint64_t thresh)
   return(false);
 }
 
+static int
+eb_u64_cmp(const void *a, const void *b)
+{
+  const uint64_t x = *(const uint64_t *)a;
+  const uint64_t y = *(const uint64_t *)b;
+
+  return((x > y) - (x < y));
+}
+
+static uint64_t
+eb_median(const uint64_t *v, size_t n)
+{
+  uint64_t sorted[EB_BG_SLOTS];
+
+  memcpy(sorted, v, n * sizeof(*v));
+  qsort(sorted, n, sizeof(*sorted), eb_u64_cmp);
+
+  return(sorted[n / 2]);
+}
+
 static void *
 eb_capture_thread(void *arg)
 {
   const eb_cfg_t *cfg = arg;
   const uint64_t floor_thresh = eb_floor_thresh(cfg->floor_db);
+  const uint64_t open_min = eb_floor_thresh(cfg->open_db)
+      * EB_LOUD_PERIODS * EB_PERIOD_FRAMES;
   const size_t pre_cap = ((size_t)EB_RATE * cfg->pre_ms) / 1000;
   const size_t max_samples = (size_t)EB_RATE * cfg->max_s;
   const size_t min_samples = ((size_t)EB_RATE * cfg->min_ms) / 1000;
@@ -447,6 +473,13 @@ eb_capture_thread(void *arg)
   size_t pre_fill = 0;
   size_t utt_len = 0;
   size_t silence = 0;
+  uint64_t loud[EB_LOUD_PERIODS] = { 0 };   // energy per period, a ring
+  uint64_t loud_sum = 0;
+  size_t loud_head = 0;
+  uint64_t bg[EB_BG_SLOTS];                 // loud_sum every 260 ms, a ring
+  size_t bg_head = 0;
+  size_t bg_fill = 0;
+  uint64_t open_sum = open_min;
   float open_angle = 0.0f;
   bool open = false;
 
@@ -468,6 +501,7 @@ eb_capture_thread(void *arg)
   while(eb_stop == 0)
   {
     snd_pcm_sframes_t got;
+    uint64_t energy = 0;
     bool speech;
     size_t i;
 
@@ -504,8 +538,6 @@ eb_capture_thread(void *arg)
       continue;
     }
 
-    speech = atomic_load(&eb_vad_speech);
-
     for(i = 0; i < (size_t)got; i++)
     {
       const int16_t l = raw[(i * EB_CHANNELS_IN) + 0];
@@ -515,6 +547,8 @@ eb_capture_thread(void *arg)
       if(cfg->take == EB_TAKE_CH0)      s = l;
       else if(cfg->take == EB_TAKE_CH1) s = r;
       else                              s = (int16_t)(((int32_t)l + (int32_t)r) / 2);
+
+      energy += (uint64_t)((int64_t)s * s);
 
       if(!open)
       {
@@ -533,6 +567,27 @@ eb_capture_thread(void *arg)
       if(utt_len < max_samples)
         utt[utt_len++] = s;
     }
+
+    loud_sum += energy - loud[loud_head];
+    loud[loud_head] = energy;
+    loud_head = (loud_head + 1) % EB_LOUD_PERIODS;
+
+    if(loud_head == 0)
+    {
+      uint64_t over;
+
+      bg[bg_head] = loud_sum;
+      bg_head = (bg_head + 1) % EB_BG_SLOTS;
+
+      if(bg_fill < EB_BG_SLOTS)
+        bg_fill++;
+
+      over = (uint64_t)((double)eb_median(bg, bg_fill) * EB_OPEN_OVER_BG);
+      open_sum = (over > open_min) ? over : open_min;
+    }
+
+    speech = atomic_load(&eb_vad_speech)
+        || (cfg->open_db < 0.0f && loud_sum >= open_sum);
 
     if(!open && speech)
     {
@@ -566,16 +621,18 @@ eb_capture_thread(void *arg)
 
     if(silence >= hang_samples || utt_len >= max_samples)
     {
-      // The trailing silence is hang-time, not speech; keep it out of both
-      // tests so --min-ms means "this much voice" and --floor-db is not
-      // dragged down by the hang.
+      // The trailing silence is hang-time, not speech; keep it out of the
+      // length test so --min-ms means "this much voice". The floor test sees
+      // all of it: across a room the VAD fires for a moment and drops, so the
+      // word itself can land in the hang, and a loudest-window measure is not
+      // dragged down by the quiet around it.
       const bool clipped = (utt_len >= max_samples);
       const size_t voiced = (utt_len > silence) ? utt_len - silence : 0;
 
       if(voiced < min_samples)
         atomic_fetch_add(&eb_stats.short_discards, 1);
 
-      else if(!eb_loud_enough(utt, voiced, floor_thresh))
+      else if(!eb_loud_enough(utt, utt_len, floor_thresh))
         atomic_fetch_add(&eb_stats.quiet_discards, 1);
 
       else
@@ -926,7 +983,7 @@ eb_handle_health(int fd, const eb_cfg_t *cfg)
     "\"vad_polls\":%llu,\"vad_failures\":%llu,"
     "\"frames\":%llu,\"frame_failures\":%llu,\"lane_busy\":%llu,"
     "\"take\":\"%s\",\"pre_ms\":%u,\"hang_ms\":%u,\"min_ms\":%u,\"max_s\":%u,"
-    "\"floor_db\":%.1f}\n",
+    "\"floor_db\":%.1f,\"open_db\":%.1f}\n",
     seq,
     atomic_load(&eb_vad_speech) ? "true" : "false",
     (double)atomic_load(&eb_vad_angle),
@@ -944,7 +1001,7 @@ eb_handle_health(int fd, const eb_cfg_t *cfg)
     (unsigned long long)atomic_load(&eb_stats.lane_busy),
     (cfg->take == EB_TAKE_CH0) ? "ch0" : ((cfg->take == EB_TAKE_CH1) ? "ch1" : "mix"),
     cfg->pre_ms, cfg->hang_ms, cfg->min_ms, cfg->max_s,
-    (double)cfg->floor_db);
+    (double)cfg->floor_db, (double)cfg->open_db);
 
   if(n < 0 || (size_t)n >= sizeof(body))
     return;
@@ -1403,11 +1460,12 @@ main(int argc, char **argv)
   }
 
   fprintf(stderr, "earbridge: listening on 0.0.0.0:%u — take=%s, vad via %s:%u, "
-                  "pre=%ums hang=%ums min=%ums max=%us floor=%.1fdBFS\n",
+                  "pre=%ums hang=%ums min=%ums max=%us floor=%.1fdBFS open=%.1fdBFS\n",
     cfg.port,
     (cfg.take == EB_TAKE_CH0) ? "ch0" : ((cfg.take == EB_TAKE_CH1) ? "ch1" : "mix"),
     cfg.daemon_host, cfg.daemon_port,
-    cfg.pre_ms, cfg.hang_ms, cfg.min_ms, cfg.max_s, (double)cfg.floor_db);
+    cfg.pre_ms, cfg.hang_ms, cfg.min_ms, cfg.max_s, (double)cfg.floor_db,
+    (double)cfg.open_db);
 
   while(eb_stop == 0)
   {

@@ -73,6 +73,21 @@ int main(int, char **);
 #define EB_FLOOR_DB_DEFAULT (-35.0f)
 #define EB_FLOOR_WIN_MS     250
 
+// The second trigger. Across a room the XVF3800's flag often never fires at
+// all, so loudness also opens and holds an utterance: the last
+// EB_LOUD_PERIODS must reach --open-db AND stand 8 dB over the room's own
+// recent level. Measured 2026-12-14, ten lines read from ~5 m: the flag heard
+// 5, the flag or -35 dBFS all 10.
+//
+// The relative half is for a television. Against a fixed -35 a show at
+// normal volume held the gate open 96% of the time and buried anyone talking
+// in 25 s clips; in a quiet room the background is far enough down that only
+// --open-db applies. --open-db 0 leaves the flag alone in charge.
+#define EB_OPEN_DB_DEFAULT  (-35.0f)
+#define EB_LOUD_PERIODS     13        // 260 ms of EB_PERIOD_FRAMES
+#define EB_BG_SLOTS         77        // of those: 20 s of background
+#define EB_OPEN_OVER_BG     6.3       // +8 dB, as a ratio of energies
+
 #define EB_WAIT_MS_MAX      30000
 #define EB_REQUEST_MAX      2048
 #define EB_BACKLOG          8
@@ -110,6 +125,7 @@ typedef struct
   uint32_t   max_s;
   uint32_t   poll_hz;
   float      floor_db;
+  float      open_db;
   eb_take_t  take;
   char       camera_socket[108];   // sizeof sun_path
 } eb_cfg_t;
@@ -189,6 +205,8 @@ static void  eb_publish(const int16_t *, size_t, float, bool);
 // startup so the hot path never calls log10 on a CM4.
 static uint64_t eb_floor_thresh(float);
 static bool     eb_loud_enough(const int16_t *, size_t, uint64_t);
+static int      eb_u64_cmp(const void *, const void *);
+static uint64_t eb_median(const uint64_t *, size_t);
 
 static int   eb_vad_fetch(const eb_cfg_t *, float *, bool *);
 static void *eb_vad_thread(void *);

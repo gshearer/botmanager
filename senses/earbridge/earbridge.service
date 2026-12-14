@@ -40,9 +40,9 @@ Wants=network-online.target
 Type=simple
 User=pollen
 WorkingDirectory=/home/pollen/earbridge
-# --floor-db and --hang-ms are the two knobs worth tuning, so both are spelled
-# out here rather than left to the compiled defaults. Both were settled against
-# measurements on 2026-08-06; the procedure that produced them is
+# The knobs worth tuning are spelled out here rather than left to the compiled
+# defaults. --floor-db and --hang-ms were settled against measurements on
+# 2026-08-06; the procedure that produced them is
 # `scripts/reachy_mic_probe.sh`, which prints a floor ladder telling you what
 # earbridge WOULD have published from a capture.
 #
@@ -75,7 +75,14 @@ WorkingDirectory=/home/pollen/earbridge
 # ~3 phrases merged, because the next was spoken within the hang. A longer
 # hang merges speakers who overlap; raising it further trades that against
 # +latency on every reply.
-ExecStart=/home/pollen/earbridge/earbridge --daemon-url http://127.0.0.1:8000 --take ch0 --hang-ms 1100 --floor-db -35
+#
+# --open-db / --pre-ms (2026-12-14): the XVF3800 flag misses people across the
+# room, so loudness opens an utterance too, judged against the room's last 20 s
+# (earbridge.h has the numbers). Ten soft lines from ~5 m: 5 heard whole
+# before, 10 after. The 1 s pre-roll is for the flag, which fires late: at
+# 400 ms it cut the first words off. Neither is tuned to a placement, so
+# moving the robot owes nothing here. --open-db 0 is the old behaviour.
+ExecStart=/home/pollen/earbridge/earbridge --daemon-url http://127.0.0.1:8000 --take ch0 --hang-ms 1100 --floor-db -35 --open-db -35 --pre-ms 1000
 # The capture thread already recovers from ALSA errors and reopens the device
 # on its own; Restart is the backstop for something worse, not the strategy.
 Restart=always
