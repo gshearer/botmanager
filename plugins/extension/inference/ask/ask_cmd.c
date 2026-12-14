@@ -933,6 +933,7 @@ ask_submit_one(ask_req_t *r)
   p            = (llm_chat_params_t){ 0 };
   p.max_tokens = r->max_tokens;
   p.effort     = r->effort;
+  p.purpose    = "ask";
 
   r->begin = time(NULL);
 

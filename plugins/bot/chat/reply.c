@@ -3965,6 +3965,7 @@ assemble_and_submit(chatbot_req_t *r,
   params.max_tokens  = r->max_tokens;
   params.effort      = r->effort;
   params.stream      = true;
+  params.purpose     = r->is_heard ? "reply" : "unprompted";
 
   if(llm_chat_submit(r->chat_model, &params, messages, n_messages,
         llm_done, llm_chunk, r) != SUCCESS)
@@ -4852,6 +4853,7 @@ vision_plain_submit(chatbot_req_t *r)
   params.max_tokens  = r->max_tokens;
   params.effort      = r->effort;
   params.stream      = false;
+  params.purpose     = "image caption";
 
   clam(CLAM_DEBUG, "vision",
       "submit bot=%s target=%s register=plain chars=%u url='%s'",

@@ -486,6 +486,7 @@ chandoss_submit(chandoss_sweep_t *sw)
   memset(&params, 0, sizeof(params));
   params.temperature  = 0.3f;
   params.timeout_secs = CHANDOSS_TIMEOUT_SECS;
+  params.purpose      = "channel dossier";
   params.max_tokens   = (uint32_t)kv_get_bot_uint(sw->bot_name,
       "behavior.soul.channel_dossier.max_tokens");
   params.effort       = chatbot_bot_effort(sw->bot_name,

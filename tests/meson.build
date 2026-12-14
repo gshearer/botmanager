@@ -341,6 +341,17 @@ test_inf_work = executable('test_inf_work',
   dependencies : core_deps,
 )
 
+# What a reply cost. A misread field is a wrong bill and never an error.
+test_llm_usage = executable('test_llm_usage',
+  'test_llm_usage.c',
+  '../plugins/extension/inference/engine/llm_usage_rule.c',
+  include_directories : [include_directories('.'), inc_include,
+                         include_directories(
+                             '../plugins/extension/inference/engine')],
+  link_with : [test_harness, libcore],
+  dependencies : core_deps + [m_dep],
+)
+
 test_knowledge_dedup = executable('test_knowledge_dedup',
   'test_knowledge_dedup.c',
   include_directories : [include_directories('.'), inc_include,
@@ -712,6 +723,7 @@ test('acq_skip', test_acq_skip)
 test('acq_date', test_acq_date)
 test('knowledge_dedup', test_knowledge_dedup)
 test('inf_work', test_inf_work)
+test('llm_usage', test_llm_usage)
 test('knowledge_cache', test_knowledge_cache)
 test('kv_bot', test_kv_bot)
 test('set_bot', test_set_bot)

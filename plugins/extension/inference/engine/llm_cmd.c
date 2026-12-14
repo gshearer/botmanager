@@ -1725,6 +1725,7 @@ cmd_llm_test(const cmd_ctx_t *ctx)
     // which is the opposite of what a diagnostic is for. The extra tokens
     // cost nothing next to being lied to.
     params.max_tokens = 512;
+    params.purpose    = "test";
 
     msgs[0].role    = LLM_ROLE_USER;
     msgs[0].content = prompt;
@@ -1856,6 +1857,11 @@ static const cmd_arg_desc_t ad_show_service[] = {
   { "name",   CMD_ARG_NONE, CMD_ARG_OPTIONAL, LLM_MODEL_NAME_SZ - 1, NULL },
   { "action", CMD_ARG_NONE, CMD_ARG_OPTIONAL, 16,                    NULL },
   { "text",   CMD_ARG_NONE, CMD_ARG_OPTIONAL, LLM_MODEL_ID_SZ - 1,   NULL },
+};
+
+static const cmd_arg_desc_t ad_show_usage[] = {
+  { "view", CMD_ARG_NONE, CMD_ARG_OPTIONAL, 16, NULL },
+  { "days", CMD_ARG_NONE, CMD_ARG_OPTIONAL, 8,  NULL },
 };
 
 static void
@@ -2279,6 +2285,42 @@ static const cmd_decl_t show_llm_service_decl = {
                  / sizeof(ad_show_service[0])),
 };
 
+static const cmd_decl_t show_llm_usage_decl = {
+  .module      = "llm",
+  .name        = "usage",
+  .usage       = "show llm usage [models|services|uses|days [days]]",
+  .description = "Show tokens used and money spent, by period",
+  .help_long   =
+      "Tokens and cost over today, 7 days, 30 days and all time, with what\n"
+      "the last 30 days went on. Unlike the counters on show llm, these are\n"
+      "kept in the database and survive a restart.\n"
+      "\n"
+      "  models    one line per model\n"
+      "  services  one line per service\n"
+      "  uses      what it was for: reply, facts, digest, ask, image, ...\n"
+      "  days      one line per day\n"
+      "\n"
+      "Each takes a number of days to cover, 30 unless given; 1 is today.\n"
+      "\n"
+      "A cost is the provider's own figure where it reports one (xAI), and\n"
+      "otherwise an estimate, marked ~, from llm.model.<name>.price. A dash\n"
+      "means no price: our own servers. Cached is the share of the input\n"
+      "the provider had already seen.\n"
+      "\n"
+      "Examples:\n"
+      "  show llm usage\n"
+      "  show llm usage models 7",
+  .group       = USERNS_GROUP_ADMIN,
+  .level       = 100,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_show_llm_usage,
+  .parent_path = "show/llm",
+  .abbrev      = "u",
+  .arg_desc    = ad_show_usage,
+  .arg_count   = (uint8_t)(sizeof(ad_show_usage) / sizeof(ad_show_usage[0])),
+};
+
 void
 llm_register_commands(void)
 {
@@ -2320,4 +2362,5 @@ llm_register_commands(void)
   cmd_register(&show_llm_models_decl);
   cmd_register(&show_llm_model_decl);
   cmd_register(&show_llm_service_decl);
+  cmd_register(&show_llm_usage_decl);
 }

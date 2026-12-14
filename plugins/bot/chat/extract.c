@@ -845,6 +845,7 @@ extract_dispatch(const char *bot_name, uint32_t ns_id,
   params.effort       = chatbot_bot_effort(bot_name,
       "behavior.fact_extract.reasoning_effort");
   params.stream       = false;
+  params.purpose      = "facts";
 
   messages[0].role    = LLM_ROLE_SYSTEM;
   messages[0].content = extract_prompt_system();

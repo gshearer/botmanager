@@ -376,28 +376,6 @@ llm_extract_str(const char *buf, size_t len, const char *key_literal,
   return((ssize_t)strlen(out));
 }
 
-// Find a JSON integer key. Returns SUCCESS or FAIL.
-static bool
-llm_extract_int(const char *buf, size_t len, const char *key_literal,
-    long *out)
-{
-  const char *p = util_memstr(buf, len, key_literal);
-
-  const char *after;
-  if(p == NULL)
-    return(FAIL);
-
-  p += strlen(key_literal);
-  p = util_skip_to_value(p, buf + len);
-
-  if(p == NULL)
-    return(FAIL);
-
-  after = util_read_int(p, buf + len, out);
-
-  return(after == NULL ? FAIL : SUCCESS);
-}
-
 // Request freelist + in-flight list
 
 static llm_request_t *
@@ -941,6 +919,23 @@ llm_services_reload(void)
   db_result_free(res);
 }
 
+static bool
+llm_price_kv_check(const char *key, const char *val, char *why,
+    size_t why_sz, void *data)
+{
+  llm_price_t price;
+
+  (void)key;
+  (void)data;
+
+  if(llm_price_parse(val, &price) == SUCCESS)
+    return(true);
+
+  snprintf(why, why_sz, "not a price: USD per million tokens as"
+      " input,output[,cached], for example 4,20,0.20");
+  return(false);
+}
+
 // Reload the cache from DB. Clears and rebuilds. Safe to call repeatedly.
 void
 llm_models_reload(void)
@@ -1061,6 +1056,24 @@ llm_models_reload(void)
             " its own. 0 = send no cap and let the server decide (the"
             " Anthropic protocol, which requires one, sends 32768)."
             " Thinking counts against it.");
+    }
+
+    // What it costs, for `show llm usage`. Every kind can be billed.
+    {
+      char mkey[LLM_KV_KEY_SZ];
+
+      snprintf(mkey, sizeof(mkey), "llm.model.%s.price", m.name);
+
+      if(!kv_exists(mkey))
+      {
+        kv_register(mkey, KV_STR, "", NULL, NULL,
+            "What this model costs, in USD per million tokens:"
+            " input,output[,cached input] — 4,20,0.20. Used to estimate"
+            " `show llm usage`, from now on and never backwards; a provider"
+            " that reports what it charged is believed instead. 0,0 = free,"
+            " empty = not known.");
+        kv_set_check(mkey, llm_price_kv_check, NULL);
+      }
     }
 
     // How many renders this image model takes at once. A local server
@@ -1753,7 +1766,8 @@ llm_is_builder_field(llm_req_type_t type, const char *field)
 
   return(type == LLM_REQ_CHAT
       && (strcmp(field, "temperature") == 0
-       || strcmp(field, "max_tokens") == 0));
+       || strcmp(field, "max_tokens") == 0
+       || strcmp(field, "stream_options") == 0));
 }
 
 // The request's currently-applied directive for a canonical field, or NULL.
@@ -2121,7 +2135,15 @@ llm_append_chat_params(llm_buf_t *b, const llm_request_t *req)
   }
 
   if(req->params.stream)
+  {
     llm_buf_puts(b, ",\"stream\":true");
+
+    // Without it a stream ends with no token count at all.
+    wf = llm_wire_field(req, "stream_options");
+
+    if(wf != NULL)
+      llm_buf_printf(b, ",\"%s\":{\"include_usage\":true}", wf);
+  }
 
   llm_buf_putc(b, '}');
 }
@@ -2445,7 +2467,6 @@ llm_parse_chat_response(llm_request_t *req, const char *body, size_t len)
   char       *out;
   ssize_t     n;
   char        fr[LLM_FINISH_SZ];
-  const char *usage;
 
   // finish_reason and usage FIRST: a body with no content is exactly the
   // one whose stop reason and token count say why (board #129). Read
@@ -2456,19 +2477,7 @@ llm_parse_chat_response(llm_request_t *req, const char *body, size_t len)
   if(llm_extract_str(body, len, "\"finish_reason\"", fr, sizeof(fr)) > 0)
     snprintf(req->finish_reason, sizeof(req->finish_reason), "%s", fr);
 
-  usage = util_memstr(body, len, "\"usage\"");
-
-  if(usage != NULL)
-  {
-    size_t urem = len - (size_t)(usage - body);
-    long v = 0;
-
-    if(llm_extract_int(usage, urem, "\"prompt_tokens\"", &v) == SUCCESS)
-      req->prompt_tokens = (uint32_t)v;
-
-    if(llm_extract_int(usage, urem, "\"completion_tokens\"", &v) == SUCCESS)
-      req->completion_tokens = (uint32_t)v;
-  }
+  llm_usage_read_body(body, len, &req->usage);
 
   out = mem_alloc("llm", "content", len + 1);
   n   = llm_extract_str(search_start, remaining, "\"content\"", out, len + 1);
@@ -2503,20 +2512,8 @@ llm_parse_embed_response(llm_request_t *req, const char *body, size_t len)
   uint32_t dim = 0;
 
   const char *scan = p;
-  const char *usage;
 
-  // The traffic counters' only token figure for an embedding: the input it
-  // cost. Floats cannot spell the key, so a body-wide search is exact.
-  usage = util_memstr(body, len, "\"usage\"");
-
-  if(usage != NULL)
-  {
-    long v = 0;
-
-    if(llm_extract_int(usage, len - (size_t)(usage - body),
-        "\"prompt_tokens\"", &v) == SUCCESS && v > 0)
-      req->prompt_tokens = (uint32_t)v;
-  }
+  llm_usage_read_body(body, len, &req->usage);
 
   size_t vi;
   while(scan < end)
@@ -2702,6 +2699,8 @@ llm_parse_image_response(llm_request_t *req, const char *body, size_t len)
   const char *p;
   char        rev[LLM_IMAGE_REVISED_SZ];
 
+  llm_usage_read_body(body, len, &req->usage);
+
   if(key == NULL)
   {
     llm_image_no_payload_err(req, body, len);
@@ -2828,7 +2827,6 @@ llm_sse_event_cb(const char *data, size_t len, void *user)
 
   // Strip trailing whitespace that the framer may have emitted.
   const char *delta;
-  long v;
   char fr[LLM_FINISH_SZ];
   const char *scan;
   size_t scan_len;
@@ -2883,15 +2881,7 @@ llm_sse_event_cb(const char *data, size_t len, void *user)
   if(req->api == LLM_API_ANTHROPIC)
     return;
 
-  // Opportunistic: some servers include usage in the final frame.
-  v = 0;
-
-  if(llm_extract_int(data, len, "\"prompt_tokens\"", &v) == SUCCESS)
-    req->prompt_tokens = (uint32_t)v;
-
-  if(llm_extract_int(data, len, "\"completion_tokens\"", &v) == SUCCESS)
-    req->completion_tokens = (uint32_t)v;
-
+  llm_usage_read_body(data, len, &req->usage);
 
   if(llm_extract_str(data, len, "\"finish_reason\"", fr, sizeof(fr)) > 0
       && fr[0] != '\0')
@@ -2948,8 +2938,8 @@ llm_stat_row_bump(llm_model_stat_t *tbl, uint32_t *n, const char *name,
   }
 
   m->requests++;
-  m->prompt_tokens     += req->prompt_tokens;
-  m->completion_tokens += req->completion_tokens;
+  m->prompt_tokens     += req->usage.in;
+  m->completion_tokens += req->usage.out;
 
   // A failed request's elapsed time is a timeout, not a speed: averaging it
   // in makes a healthy model look slow.
@@ -2972,8 +2962,8 @@ llm_accumulate_stats(llm_request_t *req, bool ok)
   if(!ok)
     llm_stat_errors++;
 
-  llm_stat_prompt  += req->prompt_tokens;
-  llm_stat_compl   += req->completion_tokens;
+  llm_stat_prompt  += req->usage.in;
+  llm_stat_compl   += req->usage.out;
   llm_stat_time_ms += ms;
 
   llm_stat_row_bump(llm_model_stats_tbl, &llm_model_stats_n,
@@ -2982,6 +2972,8 @@ llm_accumulate_stats(llm_request_t *req, bool ok)
       req->service_name, req, ok, ms);
 
   pthread_mutex_unlock(&llm_stat_mutex);
+
+  llm_usage_record(req, ok, ms);
 }
 
 // A 200 that carried no answer: the provider was reached, agreed, and said
@@ -3020,7 +3012,7 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
 
   capped = strcmp(req->finish_reason, "length") == 0;
 
-  cause = req->completion_tokens == 0 && !capped
+  cause = req->usage.out == 0 && !capped
       ? "The model emitted no token at all — not a budget, and rare"
         " enough to be a sampler outcome. Nothing to tune; check the"
         " service is serving the weights you think it is"
@@ -3035,7 +3027,7 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
       req->model_name, req->service_name,
       reff != NULL ? reff : "(omitted)",
       req->finish_reason[0] != '\0' ? req->finish_reason : "(none)",
-      req->completion_tokens, cause, req->model_name);
+      req->usage.out, cause, req->model_name);
 }
 
 // A 200 whose answer was CUT OFF: the provider stopped at the token
@@ -3073,7 +3065,7 @@ llm_warn_length_chat(const llm_request_t *req, long http_status)
       " prompt_tokens=%u reasoning_effort=%s. Thinking spends from the"
       " same budget; raise the caller's max_tokens or lower the effort",
       req->model_name, req->service_name, req->assembled_len, cap,
-      req->completion_tokens, req->prompt_tokens,
+      req->usage.out, req->usage.in,
       reff != NULL ? reff : "(omitted)");
 }
 
@@ -3103,8 +3095,8 @@ llm_deliver_chat(llm_request_t *req, bool ok, long http_status,
   resp.model             = req->model_name;
   resp.content           = req->assembled != NULL ? req->assembled : "";
   resp.content_len       = req->assembled_len;
-  resp.prompt_tokens     = req->prompt_tokens;
-  resp.completion_tokens = req->completion_tokens;
+  resp.prompt_tokens     = req->usage.in;
+  resp.completion_tokens = req->usage.out;
   resp.finish_reason     = req->finish_reason;
   resp.error             = ok ? NULL : (err != NULL ? err : req->errbuf);
   resp.user_data         = d.user;
@@ -3286,8 +3278,7 @@ llm_retry_task(task_t *t)
   if(req->assembled != NULL)
     req->assembled[0] = '\0';
 
-  req->prompt_tokens     = 0;
-  req->completion_tokens = 0;
+  memset(&req->usage, 0, sizeof(req->usage));
   req->finish_reason[0]  = '\0';
   req->bytes_seen        = 0;
 
@@ -3722,6 +3713,9 @@ llm_chat_submit(const char *model_name,
 
   req->kind         = m.kind;
   req->params       = *params;
+  strlcpy(req->purpose, params->purpose != NULL ? params->purpose : "other",
+      sizeof req->purpose);
+  req->params.purpose = NULL;        // the caller's string, copied above
   req->chat_done_cb = done_cb;
   req->chunk_cb     = chunk_cb_or_NULL;
   req->user_data    = user_data;
@@ -3785,6 +3779,7 @@ llm_embed_submit_impl(const char *model_name,
   req = llm_req_alloc();
 
   req->type = LLM_REQ_EMBED;
+  strlcpy(req->purpose, "embedding", sizeof req->purpose);
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
@@ -3798,6 +3793,7 @@ llm_embed_submit_impl(const char *model_name,
 
   snprintf(req->api_key_kv, sizeof(req->api_key_kv),
       "llm.service.%s.creds.apikey", m.service_name);
+  strlcpy(req->service_name, m.service_name, sizeof req->service_name);
   req->kind            = m.kind;
   req->embed_dim       = m.embed_dim;
   req->embed_done_cb   = done_cb;
@@ -3866,6 +3862,7 @@ llm_image_submit(const char *model_name,
   req = llm_req_alloc();
 
   req->type = LLM_REQ_IMAGE;
+  strlcpy(req->purpose, "image", sizeof req->purpose);
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
@@ -3954,6 +3951,7 @@ llm_stt_submit(const char *model_name, const void *wav, size_t wav_len,
   req = llm_req_alloc();
 
   req->type = LLM_REQ_STT;
+  strlcpy(req->purpose, "hearing", sizeof req->purpose);
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
@@ -4021,6 +4019,7 @@ llm_tts_submit(const char *model_name, const llm_tts_params_t *params,
   req = llm_req_alloc();
 
   req->type = LLM_REQ_TTS;
+  strlcpy(req->purpose, "speech", sizeof req->purpose);
   snprintf(req->model_name, sizeof(req->model_name), "%s", m.name);
   snprintf(req->model_id,   sizeof(req->model_id),   "%s", m.model_id);
 
@@ -4433,6 +4432,7 @@ llm_register_config(void)
   llm_services_reload();
   llm_models_reload();
   llm_model_params_reload();
+  llm_usage_start();
 
   // Warm each service's /models cache (best-effort, async). Safe here:
   // curl started with the plugin, and a failure just leaves the cache

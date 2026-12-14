@@ -304,6 +304,7 @@ chatbot_persona_reply(void *handle, const cmd_ctx_t *ctx,
   params.effort       = chatbot_bot_effort(botname,
       "behavior.persona_reply.reasoning_effort");
   params.timeout_secs = PERSONA_REPLY_TIMEOUT_SECS;
+  params.purpose      = "persona line";
 
   launched = (llm_chat_submit(model, &params, messages, 2, persona_done,
         NULL, r) == SUCCESS);

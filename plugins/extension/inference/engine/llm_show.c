@@ -655,6 +655,35 @@ llm_show_model_effort(const cmd_ctx_t *ctx, const llm_show_model_t *m)
         " effort comes back empty" CLR_RESET);
 }
 
+// "$4 in · $20 out · $0.2 cached  per million tokens". Nothing for a model
+// with no price: every server of our own.
+static void
+llm_show_model_price(const cmd_ctx_t *ctx, const llm_show_model_t *m)
+{
+  llm_price_t price;
+  char        key[LLM_KV_KEY_SZ];
+  char        val[INF_SHOW_LINE];
+  const char *raw;
+
+  snprintf(key, sizeof(key), "llm.model.%s.price", m->name);
+  raw = kv_get_str(key);
+
+  if(raw == NULL || raw[0] == '\0')
+    return;
+
+  if(llm_price_parse(raw, &price) != SUCCESS)
+    snprintf(val, sizeof(val), CLR_RED "unreadable" CLR_RESET " — %s", key);
+
+  else if(price.in + price.out + price.cached == 0.0)
+    strlcpy(val, CLR_GREEN "free" CLR_RESET, sizeof val);
+
+  else
+    snprintf(val, sizeof(val), "$%g in · $%g out · $%g cached" CLR_GRAY
+        "  per million tokens" CLR_RESET, price.in, price.out, price.cached);
+
+  inf_show_kv(ctx, "price", val);
+}
+
 static void
 llm_show_model_dialect(const cmd_ctx_t *ctx, const llm_show_model_t *m)
 {
@@ -812,6 +841,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
   }
 
   llm_show_model_dialect(ctx, m);
+  llm_show_model_price(ctx, m);
 
   if(!has_stats || s.requests == 0)
   {

@@ -226,6 +226,8 @@ typedef struct
   bool         stream;         // true -> chunk_cb is called per content delta
   llm_effort_t effort;         // UNSET = llm.model.<name>.reasoning_effort decides
   bool         background;     // nobody is waiting: let other requests go first
+  const char  *purpose;        // what it is for, as `show llm usage uses` lists
+                               // it ("reply"); copied, 23 bytes; NULL = "other"
 } llm_chat_params_t;
 
 // Response delivered to the chat completion callback. Valid for the

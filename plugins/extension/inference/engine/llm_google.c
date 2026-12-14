@@ -101,19 +101,6 @@ llm_goog_append_image_params(llm_buf_t *b, const llm_request_t *req)
   llm_buf_puts(b, "}}");
 }
 
-// Google bills a picture in output tokens, so they are worth counting.
-static void
-llm_goog_usage(llm_request_t *req, struct json_object *usage)
-{
-  int32_t v;
-
-  if(json_get_int(usage, "total_input_tokens", &v) && v >= 0)
-    req->prompt_tokens = (uint32_t)v;
-
-  if(json_get_int(usage, "total_output_tokens", &v) && v >= 0)
-    req->completion_tokens = (uint32_t)v;
-}
-
 // Say why a 2xx carried no picture, in the most specific words the reply
 // has: a recorded error, then what the model said instead of drawing (a
 // refusal is prose), then the bare status. One line, as it reaches IRC.
@@ -177,7 +164,7 @@ llm_goog_parse_image_response(llm_request_t *req, const char *body, size_t len)
     return(FAIL);
   }
 
-  llm_goog_usage(req, json_get_obj(root, "usage"));
+  llm_usage_read(json_get_obj(root, "usage"), &req->usage);
   steps = json_get_array(root, "steps");
   n     = steps != NULL ? json_object_array_length(steps) : 0;
 

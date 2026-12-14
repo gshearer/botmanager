@@ -61,6 +61,7 @@ inference_stop(void)
   // work for the worker. A piece that outlasts the wait is a running task,
   // which that barrier does see.
   (void)inf_work_stop();
+  llm_usage_stop();
 
   return(SUCCESS);
 }

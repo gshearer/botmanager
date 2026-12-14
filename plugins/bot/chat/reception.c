@@ -480,6 +480,7 @@ reception_submit(reception_sweep_t *sw)
   memset(&params, 0, sizeof(params));
   params.temperature  = 0.2f;
   params.timeout_secs = RECEPTION_TIMEOUT_SECS;
+  params.purpose      = "reception";
   params.max_tokens   = (uint32_t)kv_get_bot_uint(sw->bot_name,
       "behavior.soul.reception.max_tokens");
   params.effort       = chatbot_bot_effort(sw->bot_name,

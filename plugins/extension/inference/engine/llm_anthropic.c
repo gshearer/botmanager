@@ -182,21 +182,6 @@ llm_anth_finish(llm_request_t *req, const char *stop)
   snprintf(req->finish_reason, sizeof(req->finish_reason), "%s", fr);
 }
 
-static void
-llm_anth_usage(llm_request_t *req, struct json_object *usage)
-{
-  int32_t v;
-
-  if(usage == NULL)
-    return;
-
-  if(json_get_int(usage, "input_tokens", &v) && v >= 0)
-    req->prompt_tokens = (uint32_t)v;
-
-  if(json_get_int(usage, "output_tokens", &v) && v >= 0)
-    req->completion_tokens = (uint32_t)v;
-}
-
 bool
 llm_anth_parse_chat_response(llm_request_t *req, const char *body, size_t len)
 {
@@ -219,7 +204,7 @@ llm_anth_parse_chat_response(llm_request_t *req, const char *body, size_t len)
   if(json_get_str(root, "stop_reason", stop, sizeof(stop)) && stop[0] != '\0')
     llm_anth_finish(req, stop);
 
-  llm_anth_usage(req, json_get_obj(root, "usage"));
+  llm_usage_read(json_get_obj(root, "usage"), &req->usage);
   content = json_get_array(root, "content");
   n       = content != NULL ? json_object_array_length(content) : 0;
 
@@ -287,7 +272,8 @@ llm_anth_sse_text(llm_request_t *req, const char *data, size_t len,
   }
 
   else if(strcmp(type, "message_start") == 0)
-    llm_anth_usage(req, json_get_obj(json_get_obj(root, "message"), "usage"));
+    llm_usage_read(json_get_obj(json_get_obj(root, "message"), "usage"),
+        &req->usage);
 
   else if(strcmp(type, "message_delta") == 0)
   {
@@ -295,7 +281,7 @@ llm_anth_sse_text(llm_request_t *req, const char *data, size_t len,
         && val[0] != '\0')
       llm_anth_finish(req, val);
 
-    llm_anth_usage(req, json_get_obj(root, "usage"));
+    llm_usage_read(json_get_obj(root, "usage"), &req->usage);
   }
 
   else if(strcmp(type, "error") == 0

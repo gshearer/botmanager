@@ -97,10 +97,11 @@ CREATE TABLE IF NOT EXISTS bot_methods (
 
 -- LLM registry: deliberately NOT defined here.
 --
--- The inference engine owns four tables — llm_services, llm_models,
--- llm_service_models (the cached /models listing) and llm_model_params
--- (learned request-dialect directives) — and creates them itself in
--- llm_ensure_tables() (plugins/extension/inference/engine/llm.c).
+-- The inference engine owns five tables — llm_services, llm_models,
+-- llm_service_models (the cached /models listing), llm_model_params
+-- (learned request-dialect directives) and llm_usage (tokens and cost per
+-- day) — and creates them itself in llm_ensure_tables() (llm.c) and
+-- llm_usage_start() (llm_usage.c), under plugins/extension/inference/engine/.
 --
 -- A copy in this file is worse than no copy. Everything here runs
 -- BEFORE the daemon starts, so a stale CREATE TABLE IF NOT EXISTS wins

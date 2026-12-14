@@ -15,6 +15,7 @@
 #include "kv.h"
 #include "alloc.h"
 #include "sse.h"
+#include "llm_usage_priv.h"
 
 #include <pthread.h>
 #include <time.h>
@@ -380,10 +381,9 @@ struct llm_request
   size_t                assembled_len;
   size_t                assembled_cap;
 
-  // Usage counters (streaming usually reports only completion_tokens
-  // in a final frame; non-streaming reports both in the single body).
-  uint32_t              prompt_tokens;
-  uint32_t              completion_tokens;
+  // What the provider reported it used, and what the request was for.
+  llm_usage_t           usage;
+  char                  purpose[LLM_USAGE_PURPOSE_SZ];
   char                  finish_reason[LLM_FINISH_SZ];
 
   // Embedding output (populated by response parser; vectors[i] points
