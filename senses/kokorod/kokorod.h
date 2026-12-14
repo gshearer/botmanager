@@ -14,6 +14,8 @@ int main(int, char **);
 
 #ifdef KOKOROD_INTERNAL
 
+#include "pronounce.h"
+
 #include <sherpa-onnx/c-api/c-api.h>
 
 #define KOKOROD_PORT_DEFAULT    8003
@@ -53,9 +55,7 @@ typedef struct
   const char *model;
   const char *voices;
   const char *tokens;
-  const char *data_dir;
   const char *lexicon;
-  const char *lang;
   int32_t     threads;
 } kokorod_cfg_t;
 
@@ -87,8 +87,9 @@ static bool  kokorod_send_all(int, const void *, size_t);
 static void  kokorod_respond(int, int, const char *, const char *, const void *, size_t);
 static void  kokorod_respond_text(int, int, const char *, const char *);
 static bool  kokorod_read_request(int, char *, size_t, size_t *, size_t *);
-static void  kokorod_serve(int, const SherpaOnnxOfflineTts *);
-static void  kokorod_handle_speech(int, const SherpaOnnxOfflineTts *, const char *);
+static void  kokorod_serve(int, const SherpaOnnxOfflineTts *, pron_t *);
+static void  kokorod_handle_speech(int, const SherpaOnnxOfflineTts *, pron_t *,
+                                   const char *);
 static void  kokorod_handle_health(int);
 
 #endif // KOKOROD_INTERNAL

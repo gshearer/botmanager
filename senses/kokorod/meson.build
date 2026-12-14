@@ -10,15 +10,22 @@
 # on it, so a host carrying one and not the other fails at kokorod's LINK step
 # and takes the whole tree's build down with it. kokorod never calls cargs.
 # `plugins/method/reachy/BRINGUP.md §3.2` carries the install line.
+#
+# espeak-ng pronounces every word the lexicon lacks; sherpa-onnx dropped it at
+# 2.0.0 (see pronounce.h). Needed at run time too, with its voices.
 sherpa_dep = dependency('sherpa-onnx', required : false)
+espeak_dep = dependency('espeak-ng', required : false)
 cargs_lib = cc.find_library('cargs', required : false)
 
-if sherpa_dep.found() and cargs_lib.found()
+if sherpa_dep.found() and cargs_lib.found() and espeak_dep.found()
   kokorod_exe = executable('kokorod',
-    'kokorod.c',
-    dependencies : [sherpa_dep, cc.find_library('m', required : false)],
+    'kokorod.c', 'pronounce.c',
+    dependencies : [sherpa_dep, espeak_dep, cc.find_library('m', required : false)],
     install : false,
   )
+
+elif sherpa_dep.found() and cargs_lib.found()
+  message('espeak-ng not found — skipping kokorod (pacman -S espeak-ng)')
 
 elif sherpa_dep.found()
   message('cargs not found — skipping kokorod (sherpa-onnx links -lcargs: pacman -S cargs)')

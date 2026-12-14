@@ -54,14 +54,12 @@ static void
 kokorod_usage(const char *argv0)
 {
   fprintf(stderr,
-    "usage: %s --model FILE --voices FILE --tokens FILE [options]\n"
+    "usage: %s --model FILE --voices FILE --tokens FILE --lexicon FILES [options]\n"
     "\n"
     "  --model FILE      Kokoro model.onnx                        (required)\n"
     "  --voices FILE     voices.bin                               (required)\n"
     "  --tokens FILE     tokens.txt                               (required)\n"
-    "  --data-dir DIR    espeak-ng-data directory\n"
-    "  --lexicon FILE    lexicon file(s), comma separated\n"
-    "  --lang LANG       language hint, e.g. en\n"
+    "  --lexicon FILES   comma separated, the earlier wins        (required)\n"
     "  --bind ADDR       IPv4 listen address             (default %s)\n"
     "  --port N          listen port                     (default %d)\n"
     "  --threads N       synthesis threads               (default %d)\n"
@@ -100,9 +98,7 @@ kokorod_parse_args(int argc, char **argv, kokorod_cfg_t *cfg)
     if(strcmp(arg, "--model") == 0)          cfg->model = val;
     else if(strcmp(arg, "--voices") == 0)    cfg->voices = val;
     else if(strcmp(arg, "--tokens") == 0)    cfg->tokens = val;
-    else if(strcmp(arg, "--data-dir") == 0)  cfg->data_dir = val;
     else if(strcmp(arg, "--lexicon") == 0)   cfg->lexicon = val;
-    else if(strcmp(arg, "--lang") == 0)      cfg->lang = val;
     else if(strcmp(arg, "--bind") == 0)      cfg->bind = val;
     else if(strcmp(arg, "--provider") == 0)  cfg->provider = val;
     else if(strcmp(arg, "--port") == 0)      cfg->port = (uint16_t)strtoul(val, NULL, 10);
@@ -117,9 +113,10 @@ kokorod_parse_args(int argc, char **argv, kokorod_cfg_t *cfg)
     i += 2;
   }
 
-  if(cfg->model == NULL || cfg->voices == NULL || cfg->tokens == NULL)
+  if(cfg->model == NULL || cfg->voices == NULL || cfg->tokens == NULL ||
+     cfg->lexicon == NULL)
   {
-    fprintf(stderr, "kokorod: --model, --voices and --tokens are all required\n");
+    fprintf(stderr, "kokorod: --model, --voices, --tokens and --lexicon are all required\n");
     return(false);
   }
 
@@ -664,12 +661,14 @@ kokorod_handle_health(int fd)
 }
 
 static void
-kokorod_handle_speech(int fd, const SherpaOnnxOfflineTts *tts, const char *body)
+kokorod_handle_speech(int fd, const SherpaOnnxOfflineTts *tts, pron_t *pron,
+                      const char *body)
 {
   static char text[KOKOROD_TEXT_MAX];
   char voice[64];
   SherpaOnnxGenerationConfig gen;
-  const SherpaOnnxGeneratedAudio *audio;
+  const SherpaOnnxGeneratedAudio *audio = NULL;
+  pron_out_t said;
   struct timespec t0, t1;
   uint8_t *wav;
   size_t wav_len = 0;
@@ -725,7 +724,16 @@ kokorod_handle_speech(int fd, const SherpaOnnxOfflineTts *tts, const char *body)
   gen.speed = (float)speed;
 
   clock_gettime(CLOCK_MONOTONIC, &t0);
-  audio = SherpaOnnxOfflineTtsGenerateWithConfig(tts, text, &gen, NULL, NULL);
+
+  if(pron_text(pron, text, &said) && said.lens_n > 0)
+  {
+    gen.phoneme_codepoints = said.cp;
+    gen.phoneme_codepoints_lens = said.lens;
+    gen.phoneme_codepoints_num_sentences = (int32_t)said.lens_n;
+    audio = SherpaOnnxOfflineTtsGenerateWithConfig(tts, text, &gen, NULL, NULL);
+  }
+
+  pron_out_free(&said);
   clock_gettime(CLOCK_MONOTONIC, &t1);
 
   ms = ((double)(t1.tv_sec - t0.tv_sec) * 1000.0) +
@@ -760,7 +768,7 @@ kokorod_handle_speech(int fd, const SherpaOnnxOfflineTts *tts, const char *body)
 }
 
 static void
-kokorod_serve(int fd, const SherpaOnnxOfflineTts *tts)
+kokorod_serve(int fd, const SherpaOnnxOfflineTts *tts, pron_t *pron)
 {
   static char buf[KOKOROD_REQUEST_MAX];
   size_t body_off = 0;
@@ -775,7 +783,7 @@ kokorod_serve(int fd, const SherpaOnnxOfflineTts *tts)
 
   if(strncmp(buf, "POST /v1/audio/speech", 21) == 0)
   {
-    kokorod_handle_speech(fd, tts, buf + body_off);
+    kokorod_handle_speech(fd, tts, pron, buf + body_off);
     return;
   }
 
@@ -795,6 +803,7 @@ main(int argc, char **argv)
   kokorod_cfg_t cfg;
   SherpaOnnxOfflineTtsConfig tts_cfg;
   const SherpaOnnxOfflineTts *tts;
+  pron_t *pron;
   int listen_fd;
   int rc = EXIT_SUCCESS;
   int32_t speakers;
@@ -812,18 +821,19 @@ main(int argc, char **argv)
   tts_cfg.model.kokoro.model = cfg.model;
   tts_cfg.model.kokoro.voices = cfg.voices;
   tts_cfg.model.kokoro.tokens = cfg.tokens;
-  tts_cfg.model.kokoro.data_dir = cfg.data_dir;
-  tts_cfg.model.kokoro.lexicon = cfg.lexicon;
-  tts_cfg.model.kokoro.lang = cfg.lang;
   tts_cfg.model.kokoro.length_scale = 1.0f;
   tts_cfg.model.num_threads = cfg.threads;
   tts_cfg.model.provider = cfg.provider;
   tts_cfg.max_num_sentences = 1;
 
+  if((pron = pron_create(cfg.lexicon)) == NULL)
+    return(EXIT_FAILURE);
+
   if((tts = SherpaOnnxCreateOfflineTts(&tts_cfg)) == NULL)
   {
     fprintf(stderr, "kokorod: failed to load the Kokoro model — check --model, "
                     "--voices and --tokens\n");
+    pron_destroy(pron);
     return(EXIT_FAILURE);
   }
 
@@ -837,12 +847,14 @@ main(int argc, char **argv)
                     "speakers — refusing to serve the wrong voice\n",
             kokorod_voice_count, speakers);
     SherpaOnnxDestroyOfflineTts(tts);
+    pron_destroy(pron);
     return(EXIT_FAILURE);
   }
 
   if((listen_fd = kokorod_listen(cfg.bind, cfg.port)) < 0)
   {
     SherpaOnnxDestroyOfflineTts(tts);
+    pron_destroy(pron);
     return(EXIT_FAILURE);
   }
 
@@ -873,13 +885,14 @@ main(int argc, char **argv)
     (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    kokorod_serve(fd, tts);
+    kokorod_serve(fd, tts, pron);
     close(fd);
   }
 
   fprintf(stderr, "kokorod: shutting down\n");
   close(listen_fd);
   SherpaOnnxDestroyOfflineTts(tts);
+  pron_destroy(pron);
 
   return(rc);
 }

@@ -6,11 +6,14 @@
 #   scp build/senses/kokorod/kokorod doc@10.68.100.56:bin/kokorod
 #   tar -C senses/kokorod/models -cf - kokoro-multi-lang-v1_0 \
 #       | ssh doc@10.68.100.56 'tar -C models -xf -'
+#   scp senses/kokorod/lexicon-local.txt \
+#       doc@10.68.100.56:models/kokoro-lexicon-local.txt
 #   scp senses/kokorod/kokorod.service doc@10.68.100.56:.config/systemd/user/
 #   ssh doc@10.68.100.56 'systemctl --user daemon-reload
 #                         systemctl --user enable --now kokorod'
 # ⚠ The binary is built on the botmanager host (the container never builds
-# software) and links the container's own `sherpa-onnx` package — rebuild and
+# software) and links the container's own `sherpa-onnx` and `espeak-ng`
+# packages (pacman -S espeak-ng; it also needs the voices) — rebuild and
 # re-copy after either side's sherpa-onnx changes version. 1.13.8 on both at
 # the move.
 #
@@ -60,9 +63,8 @@ ExecStart=/home/doc/bin/kokorod \
     --model    /home/doc/models/kokoro-multi-lang-v1_0/model.onnx \
     --voices   /home/doc/models/kokoro-multi-lang-v1_0/voices.bin \
     --tokens   /home/doc/models/kokoro-multi-lang-v1_0/tokens.txt \
-    --data-dir /home/doc/models/kokoro-multi-lang-v1_0/espeak-ng-data \
-    --lexicon  /home/doc/models/kokoro-multi-lang-v1_0/lexicon-us-en.txt \
-    --lang en --bind 0.0.0.0 --port 8003 --threads 8
+    --lexicon  /home/doc/models/kokoro-lexicon-local.txt,/home/doc/models/kokoro-multi-lang-v1_0/lexicon-us-en.txt \
+    --bind 0.0.0.0 --port 8003 --threads 8
 Restart=on-failure
 RestartSec=5
 SyslogIdentifier=kokorod

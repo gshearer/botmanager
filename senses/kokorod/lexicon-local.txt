@@ -1,0 +1,8 @@
+# kokorod's own pronunciations, read before the model's lexicon and winning over
+# it. Same format: the word in lower case, then Kokoro's phonemes.
+est ˌ i ˌ ɛ s t ˈ i
+edt ˌ i ˌ d i t ˈ i
+karan k ɛ ɹ ˈ æ n
+karan's k ɛ ɹ ˈ æ n z
+s'jet s ə ʤ ˈ ɛ t
+s'jet's s ə ʤ ˈ ɛ t s
