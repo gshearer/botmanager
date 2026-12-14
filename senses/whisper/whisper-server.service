@@ -1,5 +1,8 @@
 # whisper-server.service — speech-to-text for the reachy senses (RCH-2).
 #
+# ⚠ THE FALLBACK since 2026-12-14: `senses/cohere/` serves :8004 and this unit is
+# installed but disabled. Starting it stops cohere-stt (Conflicts=).
+#
 # Master copy. Since 2026-09-07 this runs in the `inference` nspawn container,
 # NOT on the botmanager host — install it there:
 #   scp senses/whisper/whisper-server.service doc@10.68.100.56:.config/systemd/user/

@@ -1,0 +1,63 @@
+# cohere-stt.service — Cohere Transcribe 2.0 (2B) speech-to-text on the Arc
+# Pro B70, for the reachy senses.
+#
+# Master copy. Runs in the `inference` nspawn container (10.68.100.56):
+#   scp senses/cohere/serve.py senses/cohere/requirements.txt 10.68.100.56:cohere-stt/
+#   scp senses/cohere/cohere-stt.service 10.68.100.56:.config/systemd/user/
+#   ssh 10.68.100.56 'systemctl --user daemon-reload
+#                     systemctl --user enable --now cohere-stt'
+#
+# Same port and route as whisper-server, and the units conflict: starting
+# either stops the other, and botman's `senses-stt` row reaches whichever is
+# up. Rollback is one command:
+#   ssh 10.68.100.56 'systemctl --user start whisper-server'
+#
+# ⛔ They must not run together. Beside a 1440^2 noctq render both resident
+# left 0.16 GiB free on the card; this one alone leaves ~2.6 (2026-12-13).
+#
+# Why it replaced whisper (measured 2026-12-12, one room, one speaker):
+# accuracy tied (near 20/20, 5-6 m 17/20), but on 117 windows of room noise
+# whisper wrote words on 93 and this on 1. So it leans far less on
+# earbridge's --floor-db, which is tuned to one placement of the robot.
+#
+# Venv ~/opt/stt-xpu, rebuilt from requirements.txt beside this file:
+#   python -m venv ~/opt/stt-xpu
+#   ~/opt/stt-xpu/bin/pip install -r ~/cohere-stt/requirements.txt
+# ⚠ transformers is pinned to a git commit: no release carries cohere_asr_v2
+# yet. Move to a release when one does. ⚠ The venv belongs to one Python
+# minor version; a system python bump breaks it, like qwen-image-xpu.
+#
+# Weights: huggingface CohereLabs/cohere-transcribe-2.0 (Apache-2.0).
+#   model.safetensors sha256 fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
+
+[Unit]
+Description=Cohere Transcribe 2.0 STT server on the Arc Pro B70 (reachy senses)
+Documentation=https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+Conflicts=whisper-server.service
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/doc/cohere-stt
+ExecStartPre=/usr/bin/test -r /home/doc/models/cohere-transcribe-2.0/model.safetensors
+ExecStart=/home/doc/opt/stt-xpu/bin/python -I /home/doc/cohere-stt/serve.py
+Environment=MODEL_PATH=/home/doc/models/cohere-transcribe-2.0
+Environment=PORT=8004
+# The card is shared with embeddings and the image server; see serve.py.
+Environment=VRAM_CAP_GIB=5
+# No network at load, and no hub kernels: transformers would otherwise fetch
+# and run code from the Hub, for no speed on this card (104 ms without, 107
+# with).
+Environment=HF_HUB_OFFLINE=1
+Environment=HF_HUB_DISABLE_PROGRESS_BARS=1
+Environment=USE_HUB_KERNELS=0
+Environment=CUDA_VISIBLE_DEVICES=
+Environment=TRANSFORMERS_VERBOSITY=error
+TimeoutStartSec=120
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=cohere-stt
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
