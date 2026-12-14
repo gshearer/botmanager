@@ -109,7 +109,7 @@ case_the_declaration_is_what_moves(void)
 // The bound in the other direction: where 0 IS the declaration, there is
 // nothing to substitute and the escape hatch is not one. Several keys
 // beside the converted ones are declared this way on purpose —
-// acquired_corpus_ttl_days is "0 = never expire".
+// memory.log_retention_days is "0 = keep forever".
 static void
 case_a_declared_zero_stays_zero(void)
 {

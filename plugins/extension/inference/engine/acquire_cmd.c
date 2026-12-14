@@ -1114,8 +1114,8 @@ static void
 acq_sweep_read_bot_policy(const char *bot_name,
     uint32_t *out_max_mb, uint32_t *out_ttl_days)
 {
-  // The cap falls back to its declared default; the TTL does not — 0 days
-  // is that key's own default and means "never expire".
+  // A cap of 0 reads as its declared default; a TTL of 0 does not, because
+  // there 0 is an answer: never expire.
   *out_max_mb   = (uint32_t)kv_get_bot_uint_or_default(bot_name,
       "acquired_corpus_max_mb");
   *out_ttl_days = (uint32_t)kv_get_bot_uint(bot_name,

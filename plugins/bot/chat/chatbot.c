@@ -156,12 +156,12 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
     " engine's periodic sweep oldest-first prunes chunks (batches of"
     " 100) until the corpus is under the cap. When two bots share a"
     " corpus, the smaller cap wins.", NULL },
-  { "acquired_corpus_ttl_days", KV_UINT32, "0",
-    "Age cutoff (days) for this bot's acquired-corpus chunks. 0"
-    " disables TTL pruning; any positive value causes the sweep to"
-    " delete rows older than NOW() - INTERVAL before the size-cap"
-    " pass runs. When two bots share a corpus, the smaller positive"
-    " TTL wins.", NULL },
+  { "acquired_corpus_ttl_days", KV_UINT32, "180",
+    "How many days this bot keeps an article it collected, counted from"
+    " the day it was stored. Older ones are deleted for good, hourly. 0"
+    " keeps them forever. Below acquire.max_age_days an article can be"
+    " deleted and then collected again. When two bots share a corpus,"
+    " the smaller positive number wins.", NULL },
 
   // --- behavior: runtime conduct (bot.<name>.behavior.*) ---------------
   { "behavior.chat.enabled", KV_BOOL, "false",
