@@ -546,17 +546,35 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
 
   // V2 — content-level dedup knobs. Subject cooldown is cheap
   // (case-insensitive exact-match on acquire's resolved subject);
-  // dedup threshold drives the semantic gate (cosine against the
-  // last CHATBOT_VOLUNTEER_EMBED_RING posted chunks).
+  // dedup threshold drives the semantic gate (cosine against the pages
+  // in chat_volunteered).
   { "behavior.volunteer.subject_cooldown_secs", KV_UINT32, "21600",
     "Seconds before volunteering about the same subject again."
     " Case-insensitive exact-match on the acquire-resolved subject"
     " string. 0 disables the gate.", NULL },
-  { "behavior.volunteer.dedup_threshold", KV_UINT32, "85",
-    "Cosine-similarity threshold (0-100) above which a candidate"
-    " chunk is treated as a duplicate of a recently-volunteered"
-    " chunk. 0 disables the semantic gate; 100 requires exact"
-    " vector identity.", NULL },
+  { "behavior.volunteer.dedup_threshold", KV_UINT32, "75",
+    "How alike (0-100) a page may be to one the bot already"
+    " volunteered before it counts as the same story and is skipped."
+    " Compared with the last dedup_days days. 0 disables the gate.", NULL },
+  { "behavior.volunteer.dedup_days", KV_UINT32, "7",
+    "How many days of volunteered pages a new one is compared with."
+    " Survives restarts. 0 disables the gate.", NULL },
+
+  // Audience knobs, all off by default.
+  { "behavior.volunteer.quiet.start_hour", KV_UINT32, "0",
+    "Hour (0-23, server-local) from which the bot stops volunteering,"
+    " until quiet.end_hour. The window may span midnight. Equal hours,"
+    " the default, mean no quiet window. A page found inside it is"
+    " dropped, not held.", NULL },
+  { "behavior.volunteer.quiet.end_hour", KV_UINT32, "0",
+    "Hour (0-23, server-local) at which volunteering resumes.", NULL },
+  { "behavior.volunteer.min_people", KV_UINT32, "0",
+    "Volunteer on a channel only if at least this many different people"
+    " spoke there in the last people_secs seconds. Counts people the bot"
+    " keeps a dossier on, so with anonymous_dossiers off only registered"
+    " users count. Needs witness_log on. 0 disables the gate.", NULL },
+  { "behavior.volunteer.people_secs", KV_UINT32, "3600",
+    "How far back min_people looks, in seconds.", NULL },
 
   // --- behavior.link_read.* (featreq #123) ----------------------------
   { "behavior.link_read.enabled", KV_BOOL, "false",
@@ -3120,6 +3138,7 @@ chatbot_plugin_start(void)
   chatbot_pricewatch_ensure_schema();
   chatbot_reception_ensure_schema();
   chatbot_channel_dossier_ensure_schema();
+  chatbot_volunteer_ensure_schema();
   // Identity scoring is plugin-local and protocol-agnostic: protocol
   // plugins emit the four-field identity tuple on method_msg_t and
   // identity.c scores it uniformly. No registry, no cross-plugin

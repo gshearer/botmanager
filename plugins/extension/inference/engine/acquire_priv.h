@@ -656,6 +656,17 @@ void acq_feeds_tick(acquire_bot_entry_t *e);
 bool acq_page_is_stored(const char *dest_corpus, const char *bot_name,
     const char *topic_name, const char *url);
 
+// What the ingest callback is told, held until the page's embed is over.
+typedef struct
+{
+  char                  bot_name  [ACQUIRE_BOT_NAME_SZ];
+  char                  topic_name[ACQUIRE_TOPIC_NAME_SZ];
+  char                  subject   [ACQUIRE_SUBJECT_SZ];
+  knowledge_chunk_t     chunk;
+  uint32_t              relevance;
+  acquire_ingest_mode_t mode;
+} acq_notice_t;
+
 // Shared ingest seam extracted from the reactive path. Both the
 // reactive SXNG → fetch → digest chain and the feed dispatcher fan
 // into this helper after relevance + dest_corpus gates pass. The

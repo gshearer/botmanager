@@ -537,11 +537,34 @@ acq_page_is_stored(const char *dest_corpus, const char *bot_name,
   return(true);
 }
 
+// Tell the registered consumer about a new page, and free the notice.
+// The callback is snapshotted under its mutex so register/unregister
+// can't race with the fire, and run outside it so a slow consumer can't
+// block acquire.
+static void
+acq_notice_fire(void *arg)
+{
+  acq_notice_t        *n = arg;
+  acquire_ingest_cb_t  cb;
+  void                *user;
+
+  pthread_mutex_lock(&acquire_ingest_cb_mutex);
+  cb   = acquire_ingest_cb;
+  user = acquire_ingest_user;
+  pthread_mutex_unlock(&acquire_ingest_cb_mutex);
+
+  if(cb != NULL)
+    cb(n->bot_name, n->topic_name, n->subject, &n->chunk, n->relevance,
+        n->mode, user);
+
+  mem_free(n);
+}
+
 // Shared ingest seam. Callers: the SXNG reactive/proactive chain
 // (acq_reactive_digest_done) and the personality-declared feed chain
 // (acq_feed_digest_done). Both land here after relevance + dest_corpus
-// checks pass. Keeps knowledge_insert_chunk + image attach + ingest
-// callback dispatch in one place.
+// checks pass. Keeps knowledge_insert_chunk + image attach + embed +
+// ingest callback dispatch in one place.
 //
 // `images` may be NULL (feed path has no per-item image extraction in
 // the first cut), and so may `page_label` — see the header. `page_url`
@@ -639,6 +662,10 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   if(rc != KNOWLEDGE_CHUNK_INSERTED)
   {
     knowledge_chunk_touch(id);
+
+    if(rc == KNOWLEDGE_CHUNK_UNEMBEDDED)
+      knowledge_chunk_embed(dest_corpus, id, resp->summary, NULL, NULL);
+
     clam(CLAM_INFO, ACQUIRE_CTX,
         "%s duplicate bot=%s topic=%s subject='%s' chunk=%ld%s",
         mode, bot_name, topic_name, subject, (long)id,
@@ -647,8 +674,7 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
   }
 
   {
-    acquire_ingest_cb_t cb;
-    void               *user;
+    acq_notice_t *n = NULL;
 
     pthread_mutex_lock(&acquire_stat_mutex);
     acquire_stats.total_ingested++;
@@ -675,36 +701,35 @@ acq_ingest_digest_result(const char *bot_name, const char *topic_name,
             (long)id, img->url);
     }
 
-    // V1 — notify the post-ingest consumer (chatbot volunteer module)
-    // after the chunk + images have landed, unless this replaced an older
-    // digest of the same page: an update is not news, and telling it as
-    // news is how a bot repeats itself. Snapshot the callback
-    // under its mutex so register/unregister can't race with fire;
-    // invoke outside the lock so a slow consumer can't block acquire.
-    pthread_mutex_lock(&acquire_ingest_cb_mutex);
-    cb = acquire_ingest_cb;
-    user = acquire_ingest_user;
-    pthread_mutex_unlock(&acquire_ingest_cb_mutex);
-
-    if(cb != NULL && gone == 0)
+    // V1 — notify the post-ingest consumer (chatbot volunteer module),
+    // unless this replaced an older digest of the same page: an update is
+    // not news, and telling it as news is how a bot repeats itself. The
+    // notice waits for the vector, because the consumer compares it with
+    // what it has already said; told any sooner, it finds none.
+    if(gone == 0)
     {
-      knowledge_chunk_t chunk;
+      n = mem_alloc(ACQUIRE_CTX, "notice", sizeof(*n));
+      memset(n, 0, sizeof(*n));
 
-      memset(&chunk, 0, sizeof(chunk));
-      chunk.id      = id;
-      chunk.created   = time(NULL);
-      chunk.published = published;
-      strlcpy(chunk.corpus,          dest_corpus,   sizeof(chunk.corpus));
-      strlcpy(chunk.source_url,      canon,         sizeof(chunk.source_url));
-      strlcpy(chunk.section_heading, section,       sizeof(chunk.section_heading));
-      strlcpy(chunk.text,            resp->summary, sizeof(chunk.text));
+      strlcpy(n->bot_name,   bot_name,   sizeof(n->bot_name));
+      strlcpy(n->topic_name, topic_name, sizeof(n->topic_name));
+      strlcpy(n->subject,    subject,    sizeof(n->subject));
+      n->relevance = resp->relevance;
+      n->mode      = is_proactive
+          ? ACQUIRE_INGEST_PROACTIVE : ACQUIRE_INGEST_REACTIVE;
 
-      cb(bot_name, topic_name, subject, &chunk, resp->relevance,
-          is_proactive
-              ? ACQUIRE_INGEST_PROACTIVE
-              : ACQUIRE_INGEST_REACTIVE,
-          user);
+      n->chunk.id        = id;
+      n->chunk.created   = time(NULL);
+      n->chunk.published = published;
+      strlcpy(n->chunk.corpus, dest_corpus, sizeof(n->chunk.corpus));
+      strlcpy(n->chunk.source_url, canon, sizeof(n->chunk.source_url));
+      strlcpy(n->chunk.section_heading, section,
+          sizeof(n->chunk.section_heading));
+      strlcpy(n->chunk.text, resp->summary, sizeof(n->chunk.text));
     }
+
+    knowledge_chunk_embed(dest_corpus, id, resp->summary,
+        n != NULL ? acq_notice_fire : NULL, n);
   }
 
   return(SUCCESS);

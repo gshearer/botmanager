@@ -545,13 +545,17 @@ typedef enum
   ACQUIRE_INGEST_PROACTIVE
 } acquire_ingest_mode_t;
 
-// Fired once per NEW chunk, on the engine's worker. `chunk`
-// is the row as it was just written — id, corpus, source_url, heading,
-// digest text — and lives only for the call; a consumer that keeps it
-// copies it. It is handed over whole because a consumer about to say
-// something about the page needs what the page said, and a retrieval
-// keyed on the topic name does not find it: the fresh row is still
-// being embedded, and older rows about the same topic outrank it.
+// Fired once per NEW chunk, after its embed is over: the vector is stored
+// (knowledge_get_chunk_embedding finds it) or it is not coming. Runs on
+// whichever thread ended the embed, the curl thread included, so it must
+// not block.
+//
+// `chunk` is the row as it was just written — id, corpus, source_url,
+// heading, digest text — and lives only for the call; a consumer that
+// keeps it copies it. It is handed over whole because a consumer about to
+// say something about the page needs what the page said, and a retrieval
+// keyed on the topic name does not find it: older rows about the same
+// topic outrank it.
 typedef void (*acquire_ingest_cb_t)(
     const char *bot_name, const char *topic_name,
     const char *subject, const knowledge_chunk_t *chunk,
@@ -1012,6 +1016,29 @@ knowledge_cosine(const float *a, const float *b, uint32_t dim)
     __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
   }
   return(fn(a, b, dim));
+}
+
+static inline bool
+knowledge_hex_to_vec(const char *cell, uint32_t dim, float *out)
+{
+  typedef bool (*fn_t)(const char *, uint32_t, float *);
+  static fn_t cached = NULL;
+  fn_t        fn     = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+
+  if(fn == NULL)
+  {
+    union { void *obj; fn_t fn; } u;
+
+    u.obj = plugin_dlsym_cached("inference", "knowledge_hex_to_vec", (void **)&cached);
+    if(u.obj == NULL)
+    {
+      clam(CLAM_FATAL, "inference", "dlsym failed: knowledge_hex_to_vec");
+      abort();
+    }
+    fn = u.fn;
+    __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+  }
+  return(fn(cell, dim, out));
 }
 
 static inline uint32_t

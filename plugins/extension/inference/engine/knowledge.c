@@ -493,13 +493,25 @@ typedef struct
   uint32_t   dim;
   size_t     n_vecs;                              // at most n
   float     *vecs;                                // n_vecs * dim; ctx owns
+
+  knowledge_embed_done_cb_t  done;                // NULL unless n == 1
+  void                      *done_arg;
 } knowledge_batch_result_t;
 
-// Free a result context's text array and the context itself.
+// Free a result context's text array and the context itself. Every way
+// an embed can end comes through here, so this is also where its `done`
+// is told.
 static void
 knowledge_batch_result_free(knowledge_batch_result_t *ctx)
 {
+  knowledge_embed_done_cb_t  done;
+  void                      *done_arg;
+
   if(ctx == NULL) return;
+
+  done     = ctx->done;
+  done_arg = ctx->done_arg;
+
   for(size_t i = 0; i < ctx->n; i++)
     if(ctx->texts[i] != NULL)
     {
@@ -511,6 +523,9 @@ knowledge_batch_result_free(knowledge_batch_result_t *ctx)
     mem_free(ctx->vecs);
 
   mem_free(ctx);
+
+  if(done != NULL)
+    done(done_arg);
 }
 
 // Forward decl for the flush helper.
@@ -830,6 +845,8 @@ knowledge_batch_flush(knowledge_batch_t *b)
   // retry_on_fail is set below based on whether the batch is a true
   // batch (>1) or already a single-chunk request.
   ctx->retry_on_fail = (b->n > 1);
+  ctx->done          = b->done;
+  ctx->done_arg      = b->done_arg;
 
   // The texts move to `ctx` before the submit: once it succeeds the
   // callback owns `ctx` on another thread and may already have freed it.
@@ -1086,17 +1103,14 @@ knowledge_corpus_iterate(knowledge_corpus_iter_cb_t cb, void *user)
 
 // Insert path
 //
-// `knowledge_insert_chunk_raw` does just the DB INSERT and corpus-
+// `knowledge_insert_chunk` does just the DB INSERT and corpus-
 // last_ingested bump. It does NOT touch the embedding path — callers
-// that want an embedding attached must route the returned chunk_id
-// through a knowledge_batch_t (see knowledge_batch_add above).
-//
-// `knowledge_insert_chunk` is the public API; it wraps _raw with a
-// transient single-chunk batch so one-off callers keep working
-// without knowing about the batch machinery.
+// that want an embedding attached route the returned chunk_id through
+// knowledge_chunk_embed(), or a knowledge_batch_t (see
+// knowledge_batch_add above) when they have many.
 
 knowledge_chunk_rc_t
-knowledge_insert_chunk_raw(const char *corpus, const char *source_url,
+knowledge_insert_chunk(const char *corpus, const char *source_url,
     const char *section_heading, const char *text, time_t published,
     int64_t *out_id)
 {
@@ -1401,41 +1415,29 @@ knowledge_chunk_touch(int64_t id)
   (void)db_exec(sql, "knowledge");
 }
 
-knowledge_chunk_rc_t
-knowledge_insert_chunk(const char *corpus, const char *source_url,
-    const char *section_heading, const char *text, time_t published,
-    int64_t *out_id)
+void
+knowledge_chunk_embed(const char *corpus, int64_t id, const char *text,
+    knowledge_embed_done_cb_t done, void *arg)
 {
-  knowledge_chunk_rc_t rc;
-  int64_t new_id = 0;
-  char model[KNOWLEDGE_EMBED_MODEL_SZ];
-  rc = knowledge_insert_chunk_raw(corpus, source_url, section_heading,
-      text, published, &new_id);
+  knowledge_batch_t b;
+  char              model[KNOWLEDGE_EMBED_MODEL_SZ];
 
-  if(rc == KNOWLEDGE_CHUNK_FAILED)
-    return(rc);
+  knowledge_effective_embed_model(model, sizeof(model));
 
-  // A row that is already there and already embedded is the whole point
-  // of the index: re-embedding it spends exactly the request the index
-  // exists to save. Everything else still owes a vector, and routing it
-  // through a size-1 batch keeps one embed-submit code path.
-  if(rc != KNOWLEDGE_CHUNK_PRESENT)
+  if(model[0] == '\0')
   {
-    knowledge_effective_embed_model(model, sizeof(model));
+    if(done != NULL)
+      done(arg);
 
-    if(model[0] != '\0')
-    {
-      knowledge_batch_t b;
-      knowledge_batch_init(&b, corpus, model, 1);
-      knowledge_batch_add(&b, new_id, text);
-      knowledge_batch_free(&b);
-    }
+    return;
   }
 
-  if(out_id != NULL)
-    *out_id = new_id;
-
-  return(rc);
+  // A batch of one, so there is one embed-submit code path.
+  knowledge_batch_init(&b, corpus, model, 1);
+  b.done     = done;
+  b.done_arg = arg;
+  knowledge_batch_add(&b, id, text);
+  knowledge_batch_free(&b);
 }
 
 // Image insert path

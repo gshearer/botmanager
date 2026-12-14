@@ -109,36 +109,32 @@ soul_voice_ensure_schema(void)
 }
 
 bool
-soul_voice_window_open(const char *bot_name, soul_class_t cls, bool severe)
+chatbot_hour_in_window(uint32_t start, uint32_t end)
 {
   struct tm tm;
   time_t    now = time(NULL);
-  uint32_t  start;
-  uint32_t  end;
   uint32_t  hour;
-  bool      inside;
 
+  if(start == end || start > 23 || end > 23)
+    return(false);
+
+  localtime_r(&now, &tm);
+  hour = (uint32_t)tm.tm_hour;
+
+  return(start < end ? (hour >= start && hour < end)
+                     : (hour >= start || hour < end));
+}
+
+bool
+soul_voice_window_open(const char *bot_name, soul_class_t cls, bool severe)
+{
   // The human picked this moment. The bot does not get an opinion
   // about it, and a reminder set for 3am is a reminder set for 3am.
   if(cls == SOUL_CLASS_TIMED)
     return(true);
 
-  start = voice_kv_uint(bot_name, "quiet.start_hour");
-  end   = voice_kv_uint(bot_name, "quiet.end_hour");
-
-  // Equal bounds disable the window by definition, and an out-of-range
-  // hour disables it too: a fat-fingered knob must not silence a bot
-  // for a day with nothing to show for it but quiet.
-  if(start == end || start > 23 || end > 23)
-    return(true);
-
-  localtime_r(&now, &tm);
-  hour = (uint32_t)tm.tm_hour;
-
-  inside = start < end ? (hour >= start && hour < end)
-                       : (hour >= start || hour < end);
-
-  if(!inside)
+  if(!chatbot_hour_in_window(voice_kv_uint(bot_name, "quiet.start_hour"),
+      voice_kv_uint(bot_name, "quiet.end_hour")))
     return(true);
 
   // The one thing worth waking someone for, and only while the

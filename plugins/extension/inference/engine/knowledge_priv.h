@@ -111,14 +111,22 @@ typedef enum
     "    AND NOT EXISTS (SELECT 1 FROM ins)" \
     "  LIMIT 1"
 
-// `published` is the source's own publication time, 0 = unknown (NULL).
-knowledge_chunk_rc_t knowledge_insert_chunk_raw(const char *corpus,
-    const char *source_url, const char *section_heading, const char *text,
-    time_t published, int64_t *out_id);
-
+// The row only: the caller still owes it a vector, through
+// knowledge_chunk_embed() or a batch of its own. `published` is the
+// source's own publication time, 0 = unknown (NULL).
 knowledge_chunk_rc_t knowledge_insert_chunk(const char *corpus,
     const char *source_url, const char *section_heading, const char *text,
     time_t published, int64_t *out_id);
+
+// The embed is over, whether or not a vector was stored. Runs exactly
+// once: on the engine's worker when there is one, otherwise on the curl
+// thread or inside knowledge_chunk_embed() itself, so it must not block.
+typedef void (*knowledge_embed_done_cb_t)(void *arg);
+
+// Embed one chunk's text (never empty) and store the vector. `done` may
+// be NULL. Can wait for a curl slot, so not from a completion callback.
+void knowledge_chunk_embed(const char *corpus, int64_t id, const char *text,
+    knowledge_embed_done_cb_t done, void *arg);
 
 void knowledge_corpus_mark_page_chunked(const char *corpus);
 bool knowledge_corpus_is_page_chunked(const char *corpus);
@@ -367,6 +375,10 @@ typedef struct
   // (it re-embeds a vector-less row), which is exactly why the walk
   // must still stop rather than fill the corpus with more of them.
   bool      aborted;
+
+  // knowledge_chunk_embed's, so only ever set on a batch of one.
+  knowledge_embed_done_cb_t  done;
+  void                      *done_arg;
 } knowledge_batch_t;
 
 // Shared helpers between knowledge.c and knowledge_file.c.

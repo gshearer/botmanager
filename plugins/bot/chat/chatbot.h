@@ -510,15 +510,14 @@ typedef struct
 #define CHATBOT_PIN_LABEL "JUST READ"
 
 // V2 — content-level dedup rings. Each ring is a pure LRU on its
-// `volunteered_at` stamp; oldest slot evicts on write. All three live
+// `volunteered_at` stamp; oldest slot evicts on write. Both live
 // on chatbot_volunteer_state_t and share st->volunteer.mutex with the
-// V1 channel ring. The embed ring's per-slot float array dominates
-// the per-bot state footprint (~128 KiB at the default caps); raise
+// V1 channel ring. The same story from another outlet is caught by its
+// vector instead, against the chat_volunteered table; raise
 // CHATBOT_VOLUNTEER_EMBED_DIM_MAX only if a newer embed model exceeds
 // qwen3-vl-embed's 2048-dim output.
 #define CHATBOT_VOLUNTEER_CHUNK_RING    32
 #define CHATBOT_VOLUNTEER_SUBJECT_RING  32
-#define CHATBOT_VOLUNTEER_EMBED_RING    16
 #define CHATBOT_VOLUNTEER_EMBED_DIM_MAX 2048
 
 typedef struct
@@ -536,14 +535,6 @@ typedef struct
 
 typedef struct
 {
-  int64_t  chunk_id;                    // 0 = empty
-  time_t   volunteered_at;
-  uint32_t dim;                         // 0 = empty
-  float    vec[CHATBOT_VOLUNTEER_EMBED_DIM_MAX];
-} chatbot_volunteer_embed_slot_t;
-
-typedef struct
-{
   chatbot_volunteer_slot_t         slots[CHATBOT_VOLUNTEER_CHAN_SLOTS];
   uint32_t                        per_hour_counter;
   time_t                          per_hour_window_start;
@@ -552,7 +543,6 @@ typedef struct
   // V2 — content dedup rings. See the block comment above.
   chatbot_volunteer_chunk_slot_t   chunk_ring [CHATBOT_VOLUNTEER_CHUNK_RING];
   cooldown_slot_t                  subj_ring  [CHATBOT_VOLUNTEER_SUBJECT_RING];
-  chatbot_volunteer_embed_slot_t   embed_ring [CHATBOT_VOLUNTEER_EMBED_RING];
 } chatbot_volunteer_state_t;
 
 // IV3 vision cooldowns — the same cooldown.h slot table as cooldowns[]
@@ -1010,6 +1000,9 @@ bool chatbot_volunteer_init(void);
 // Clear the acquire post-ingest callback. Paired with
 // chatbot_volunteer_init; called from chatbot_plugin_deinit.
 void chatbot_volunteer_deinit(void);
+
+// Idempotent chat_volunteered DDL. Called from chatbot_plugin_start.
+void chatbot_volunteer_ensure_schema(void);
 
 // Per-bot in-flight counter (exposed for speak_policy and stats).
 uint32_t chatbot_inflight_get(chatbot_state_t *st);
@@ -1521,6 +1514,12 @@ typedef enum
   SOUL_CLASS_ASKED       = 1,   // they asked, the bot picked the moment
   SOUL_CLASS_UNSOLICITED = 2,   // nobody asked for this one
 } soul_class_t;
+
+// Is the server-local hour inside [start, end), where a start above the
+// end spans midnight? Equal or out-of-range bounds are no window at all:
+// a fat-fingered knob must not silence a bot for a day with nothing to
+// show for it but quiet.
+bool chatbot_hour_in_window(uint32_t start, uint32_t end);
 
 // Idempotent chat_soul_voice_log DDL. Called from chatbot_plugin_start
 // after dossier_register_config (the dossier FK target must exist).

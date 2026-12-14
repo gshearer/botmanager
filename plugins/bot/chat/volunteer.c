@@ -7,6 +7,7 @@
 #include "alloc.h"
 #include "bot.h"
 #include "clam.h"
+#include "db.h"
 #include "inference.h"
 #include "kv.h"
 #include "method.h"
@@ -34,15 +35,6 @@ typedef struct
   // to say: it goes to the reply as its pin, because retrieval keyed on
   // the cue does not find it (see chatbot_req_t.pin).
   knowledge_chunk_t chunk;
-
-  // V2 — populated by the semantic-dedup gate in volunteer_cascade()
-  // when the gate runs (threshold > 0 and the embedding row is ready).
-  // Threaded through so volunteer_submit() can stamp the embed ring
-  // without a second knowledge_get_chunk_embedding() round-trip.
-  // seed_dim == 0 means "no vec available" (gate disabled, embed not
-  // yet written, or dim > CHATBOT_VOLUNTEER_EMBED_DIM_MAX).
-  uint32_t seed_dim;
-  float    seed_vec[CHATBOT_VOLUNTEER_EMBED_DIM_MAX];
 } volunteer_job_t;
 
 // What the cascade decided: which room, and which of the topic's `for:`
@@ -293,91 +285,142 @@ volunteer_subject_ring_stamp_locked(chatbot_volunteer_state_t *v,
       subject, now);
 }
 
-// Scans the embed ring for the highest cosine against `vec`. Skips slots
-// with a different `dim` (stale vectors from a model swap) and the slot
-// that belongs to the candidate's own chunk_id (shouldn't happen once the
-// chunk ring has stamped it, but defensive). Returns the max cosine as an
-// integer 0-100 (matches the KV knob's scale; avoids a float threshold in
-// the caller) and writes the matching chunk_id into *out_chunk when > 0.
-static uint32_t
-volunteer_embed_ring_max_cos_locked(chatbot_volunteer_state_t *v,
-    const float *vec, uint32_t dim, int64_t self_chunk, int64_t *out_chunk)
+// Has the bot already told this story? Compares the page's vector with
+// every page it offered a room in the last `days`. Answers yes when it
+// cannot tell: a repeat is what people complain about, and a story not
+// told costs nothing.
+static bool
+volunteer_is_repeat(const volunteer_job_t *job, uint32_t thresh,
+    uint32_t days)
 {
-  float best = 0.0f;
-  int64_t best_chunk = 0;
+  db_result_t *res;
+  char         days_s[16];
+  char         dim_s[16];
+  const char  *params[] = { job->bot_name, days_s, dim_s };
+  float        page[CHATBOT_VOLUNTEER_EMBED_DIM_MAX];
+  float        told[CHATBOT_VOLUNTEER_EMBED_DIM_MAX];
+  float        best = 0.0f;
+  uint32_t     best_row = 0;
+  uint32_t     pct;
+  uint32_t     dim;
 
-  for(size_t i = 0; i < CHATBOT_VOLUNTEER_EMBED_RING; i++)
+  dim = knowledge_get_chunk_embedding(job->chunk.id, page,
+      CHATBOT_VOLUNTEER_EMBED_DIM_MAX);
+
+  if(dim == 0)
+  {
+    clam(CLAM_WARN, "chatbot",
+        "volunteer skip bot=%s chunk=%" PRId64 " reason=no_vector — the"
+        " page was not embedded, so it cannot be checked for a repeat",
+        job->bot_name, job->chunk.id);
+    return(true);
+  }
+
+  snprintf(days_s, sizeof(days_s), "%u", days);
+  snprintf(dim_s,  sizeof(dim_s),  "%u", dim);
+
+  res = db_result_alloc();
+
+  if(db_query_params(
+      "SELECT vec, heading FROM chat_volunteered"
+      " WHERE bot_name = $1 AND told_at > NOW() - $2::int * INTERVAL '1 day'"
+      "   AND dim = $3::int",
+      params, 3, res) != SUCCESS || !res->ok)
+  {
+    clam(CLAM_WARN, "chatbot",
+        "volunteer skip bot=%s chunk=%" PRId64 " reason=no_history: %s",
+        job->bot_name, job->chunk.id, res->error);
+    db_result_free(res);
+    return(true);
+  }
+
+  for(uint32_t i = 0; i < res->rows; i++)
   {
     float c;
 
-    if(v->embed_ring[i].dim != dim) continue;
-    if(v->embed_ring[i].chunk_id == 0) continue;
-    if(v->embed_ring[i].chunk_id == self_chunk) continue;
+    if(knowledge_hex_to_vec(db_result_get(res, i, 0), dim, told) != SUCCESS)
+      continue;
 
-    c = knowledge_cosine(v->embed_ring[i].vec, vec, dim);
+    c = knowledge_cosine(told, page, dim);
+
     if(c > best)
     {
-      best = c;
-      best_chunk = v->embed_ring[i].chunk_id;
+      best     = c;
+      best_row = i;
     }
   }
 
-  if(out_chunk != NULL) *out_chunk = best_chunk;
+  pct = (uint32_t)(best * 100.0f + 0.5f);
 
-  if(best <= 0.0f) return(0);
-  if(best >= 1.0f) return(100);
-  return((uint32_t)(best * 100.0f + 0.5f));
+  clam(CLAM_DEBUG, "chatbot",
+      "volunteer %s bot=%s chunk=%" PRId64 " nearest=%u/100 of %u told"
+      " ('%s' -> '%s')",
+      pct >= thresh ? "skip reason=semantic_dup" : "new story",
+      job->bot_name, job->chunk.id, pct, res->rows,
+      job->chunk.section_heading,
+      best > 0.0f ? db_result_get(res, best_row, 1) : "");
+
+  db_result_free(res);
+  return(pct >= thresh);
 }
 
+// Remember that the bot offered this page, for volunteer_is_repeat().
 static void
-volunteer_embed_ring_stamp_locked(chatbot_volunteer_state_t *v,
-    int64_t chunk_id, uint32_t dim, const float *vec, time_t now)
+volunteer_remember(const volunteer_job_t *job)
 {
-  size_t oldest;
-  time_t oldest_t;
+  db_result_t *res = db_result_alloc();
+  char         id[24];
+  const char  *params[] = { job->bot_name, id };
 
-  if(chunk_id <= 0 || dim == 0 || dim > CHATBOT_VOLUNTEER_EMBED_DIM_MAX
-      || vec == NULL)
-    return;
+  snprintf(id, sizeof(id), "%" PRId64, job->chunk.id);
 
-  // Refresh existing slot if the same chunk_id is already stamped.
-  for(size_t i = 0; i < CHATBOT_VOLUNTEER_EMBED_RING; i++)
-  {
-    if(v->embed_ring[i].chunk_id == chunk_id)
-    {
-      v->embed_ring[i].dim            = dim;
-      v->embed_ring[i].volunteered_at = now;
-      memcpy(v->embed_ring[i].vec, vec, sizeof(float) * dim);
-      return;
-    }
-  }
+  if(db_query_params(
+      "INSERT INTO chat_volunteered (bot_name, chunk_id, heading, url, dim,"
+      " vec) SELECT $1, c.id, c.section_heading, c.source_url, e.dim, e.vec"
+      " FROM knowledge_chunks c"
+      " JOIN knowledge_chunk_embeddings e ON e.chunk_id = c.id"
+      " WHERE c.id = $2::bigint"
+      " ON CONFLICT (bot_name, chunk_id) DO UPDATE SET told_at = NOW()",
+      params, 2, res) != SUCCESS || !res->ok)
+    clam(CLAM_WARN, "chatbot",
+        "volunteer bot=%s chunk=%" PRId64 " not remembered: %s",
+        job->bot_name, job->chunk.id, res->error);
 
-  for(size_t i = 0; i < CHATBOT_VOLUNTEER_EMBED_RING; i++)
-  {
-    if(v->embed_ring[i].chunk_id == 0)
-    {
-      v->embed_ring[i].chunk_id       = chunk_id;
-      v->embed_ring[i].dim            = dim;
-      v->embed_ring[i].volunteered_at = now;
-      memcpy(v->embed_ring[i].vec, vec, sizeof(float) * dim);
-      return;
-    }
-  }
+  db_result_free(res);
+}
 
-  oldest = 0;
-  oldest_t = v->embed_ring[0].volunteered_at;
-  for(size_t i = 1; i < CHATBOT_VOLUNTEER_EMBED_RING; i++)
-  {
-    if(v->embed_ring[i].volunteered_at < oldest_t)
-    {
-      oldest = i;
-      oldest_t = v->embed_ring[i].volunteered_at;
-    }
-  }
-  v->embed_ring[oldest].chunk_id       = chunk_id;
-  v->embed_ring[oldest].dim            = dim;
-  v->embed_ring[oldest].volunteered_at = now;
-  memcpy(v->embed_ring[oldest].vec, vec, sizeof(float) * dim);
+// How many different people spoke on `chan` inside the audience window.
+// Read from the log rather than a ring so that a reload does not empty
+// the room. 0 when the query fails, which keeps the bot quiet.
+static uint32_t
+volunteer_people(chatbot_state_t *st, const char *chan)
+{
+  const char  *bot_name = bot_inst_name(st->inst);
+  db_result_t *res;
+  char         secs[16];
+  const char  *params[] = { bot_name, chan, secs };
+  uint32_t     people = 0;
+
+  snprintf(secs, sizeof(secs), "%u", (uint32_t)kv_get_bot_uint(bot_name,
+      "behavior.volunteer.people_secs"));
+
+  res = db_result_alloc();
+
+  // A line with no dossier is an event, or somebody this bot keeps no
+  // dossier on; neither can be told apart from the next one.
+  if(db_query_params(
+      "SELECT COUNT(DISTINCT dossier_id) FROM conversation_log"
+      " WHERE bot_name = $1 AND lower(channel) = lower($2) AND kind <> 2"
+      "   AND ts > NOW() - $3::int * INTERVAL '1 second'",
+      params, 3, res) == SUCCESS && res->ok)
+    people = (uint32_t)db_result_get_i64(res, 0, 0, 0);
+
+  else
+    clam(CLAM_WARN, "chatbot", "volunteer audience bot=%s chan=%s: %s",
+        bot_name, chan, res->error);
+
+  db_result_free(res);
+  return(people);
 }
 
 // Gate cascade. Each gate that drops logs a CLAM_DEBUG line naming the
@@ -401,6 +444,7 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
   char fallback[METHOD_CHANNEL_SZ] = {0};
   method_inst_t *method;
   uint32_t thresh;
+  uint32_t days;
   uint32_t hcap;
   uint32_t roll;
   uint32_t prob;
@@ -408,12 +452,26 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
   bool dup_chunk;
   uint32_t floor;
   uint32_t max_age_h;
+  uint32_t min_people;
 
   // (a) Master switch.
   if(kv_get_bot_uint(bot_name, "behavior.volunteer.enabled") == 0)
   {
     clam(CLAM_DEBUG, "chatbot",
         "volunteer skip bot=%s reason=disabled", bot_name);
+    return(false);
+  }
+
+  // (a1) Quiet hours. Like every gate here, it drops the page: nothing
+  // holds one for later.
+  if(chatbot_hour_in_window(
+      (uint32_t)kv_get_bot_uint(bot_name,
+          "behavior.volunteer.quiet.start_hour"),
+      (uint32_t)kv_get_bot_uint(bot_name,
+          "behavior.volunteer.quiet.end_hour")))
+  {
+    clam(CLAM_DEBUG, "chatbot",
+        "volunteer skip bot=%s reason=quiet_hours", bot_name);
     return(false);
   }
 
@@ -428,7 +486,7 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
     return(false);
   }
 
-  // (b0) Freshness. Every dedup below is in memory and short, and a
+  // (b0) Freshness. Every dedup below forgets within days, and a
   // search re-finds the same years-old write-up under a new URL, so it
   // arrives as a new chunk each time: hedgehogg told one 2023 story eight
   // times over two months. Only the source's own date can say a story is
@@ -534,41 +592,15 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
 
   pthread_mutex_unlock(&st->volunteer.mutex);
 
-  // (d1) Semantic dedup — cosine between this chunk's embedding and
-  // the last CHATBOT_VOLUNTEER_EMBED_RING posted chunks. Gated behind
-  // the hourly cap because it requires a DB read plus up to
-  // CHATBOT_VOLUNTEER_EMBED_RING cosine evaluations.
+  // (d1) Semantic dedup — the same story under another URL. Behind the
+  // hourly cap because it reads the database.
   thresh = (uint32_t)kv_get_bot_uint(bot_name,
       "behavior.volunteer.dedup_threshold");
-  if(thresh > 0)
-  {
-    uint32_t dim = knowledge_get_chunk_embedding(job->chunk.id,
-        job->seed_vec, CHATBOT_VOLUNTEER_EMBED_DIM_MAX);
-    if(dim > 0)
-    {
-      int64_t  dup_chunk_id = 0;
-      uint32_t max_cos;
+  days   = (uint32_t)kv_get_bot_uint(bot_name,
+      "behavior.volunteer.dedup_days");
 
-      pthread_mutex_lock(&st->volunteer.mutex);
-      max_cos = volunteer_embed_ring_max_cos_locked(
-          &st->volunteer, job->seed_vec, dim, job->chunk.id,
-          &dup_chunk_id);
-      pthread_mutex_unlock(&st->volunteer.mutex);
-      if(max_cos >= thresh)
-      {
-        clam(CLAM_DEBUG, "chatbot",
-            "volunteer skip bot=%s chunk=%" PRId64
-            " reason=semantic_dup cos=%u/100 dup_chunk=%" PRId64,
-            bot_name, job->chunk.id, max_cos, dup_chunk_id);
-        return(false);
-      }
-      // Thread the vec through to volunteer_submit for stamping.
-      job->seed_dim = dim;
-    }
-    // dim == 0: embedding not ready yet (or > DIM_MAX). Cheaper gates
-    // above already fired; let the volunteer through and skip the
-    // embed-ring stamp at submit time.
-  }
+  if(thresh > 0 && days > 0 && volunteer_is_repeat(job, thresh, days))
+    return(false);
 
   // (e) Channel iteration. Ask the bot's method driver for its live
   //     set of joined channels, then pick the first that passes
@@ -609,6 +641,9 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
 
   min_since_own = (uint32_t)kv_get_bot_uint(bot_name,
       "behavior.volunteer.min_since_own_secs");
+
+  min_people = (uint32_t)kv_get_bot_uint(bot_name,
+      "behavior.volunteer.min_people");
 
   for(size_t i = 0; i < cc.n_channels; i++)
   {
@@ -688,6 +723,20 @@ volunteer_cascade(chatbot_state_t *st, volunteer_job_t *job,
           "volunteer skip bot=%s chan=%s reason=own_cooldown",
           bot_name, chan);
       continue;
+    }
+
+    // (j) An audience: how many people, not how many lines.
+    if(min_people > 0)
+    {
+      uint32_t people = volunteer_people(st, chan);
+
+      if(people < min_people)
+      {
+        clam(CLAM_DEBUG, "chatbot",
+            "volunteer skip bot=%s chan=%s reason=audience (%u < %u)",
+            bot_name, chan, people, min_people);
+        continue;
+      }
     }
 
     // Channel passed all gates. Where the topic names nobody, the
@@ -859,7 +908,7 @@ volunteer_submit(chatbot_state_t *st, const volunteer_job_t *job,
   // accept that SKIP still counts against the cap for v1 (SKIP frequency
   // is a tuning signal; if it's constant, lower the probability).
   //
-  // V2: stamp all three content rings under the same critical section
+  // V2: stamp both content rings under the same critical section
   // so a concurrent cascade observes a consistent view. Stamps apply
   // on attempt (matches V1 semantics): a persona SKIP on a given
   // subject shouldn't invite an instant retry.
@@ -873,10 +922,9 @@ volunteer_submit(chatbot_state_t *st, const volunteer_job_t *job,
   volunteer_chunk_ring_stamp_locked(&st->volunteer, job->chunk.id, now);
   if(job->subject[0] != '\0')
     volunteer_subject_ring_stamp_locked(&st->volunteer, job->subject, now);
-  if(job->seed_dim > 0)
-    volunteer_embed_ring_stamp_locked(&st->volunteer, job->chunk.id,
-        job->seed_dim, job->seed_vec, now);
   pthread_mutex_unlock(&st->volunteer.mutex);
+
+  volunteer_remember(job);
 
   // VF-1: proves the V1 volunteer path is the one that spoke. A
   // path=volunteer line appearing without a preceding trace=path
@@ -940,7 +988,7 @@ volunteer_task(task_t *t)
   t->state = TASK_ENDED;
 }
 
-// Acquire callback. Runs on the inference engine's worker; must not do anything
+// Acquire callback. Runs on the inference engine's threads; must not do anything
 // expensive here. Copy the args into a job struct and schedule the task.
 
 static void
@@ -977,6 +1025,29 @@ volunteer_ingest_cb(const char *bot_name, const char *topic_name,
         "volunteer task spawn failed bot=%s subject='%s'",
         bot_name, subject);
   }
+}
+
+void
+chatbot_volunteer_ensure_schema(void)
+{
+  // What each bot has offered a room, with its own copy of the vector:
+  // the engine replaces a page's row every time it re-reads the page, so
+  // most of these chunks are gone within days.
+  (void)db_exec(
+      "CREATE TABLE IF NOT EXISTS chat_volunteered ("
+      " bot_name VARCHAR(64)  NOT NULL,"
+      " chunk_id BIGINT       NOT NULL,"
+      " told_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
+      " heading  TEXT         NOT NULL,"
+      " url      TEXT         NOT NULL,"
+      " dim      INTEGER      NOT NULL,"
+      " vec      BYTEA        NOT NULL,"
+      " PRIMARY KEY (bot_name, chunk_id)"
+      ")", "chatbot");
+
+  (void)db_exec(
+      "CREATE INDEX IF NOT EXISTS idx_chat_volunteered_bot_told"
+      " ON chat_volunteered(bot_name, told_at DESC)", "chatbot");
 }
 
 // Public lifecycle. Pair init/deinit with chatbot_plugin_init/deinit.
