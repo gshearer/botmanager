@@ -3,6 +3,7 @@
 
 #include "knowledge_priv.h"
 #include "llm_priv.h"
+#include "knowledge_cache_priv.h"
 #include "work_priv.h"
 
 #include "cmd.h"
@@ -252,56 +253,6 @@ knowledge_vec_to_bytea_literal(const float *vec, uint32_t dim)
 
   out[w++] = '\'';
   out[w] = '\0';
-  return(out);
-}
-
-static float *
-knowledge_bytea_to_vec(const char *cell, uint32_t expected_dim)
-{
-  size_t hex_len;
-  size_t n_bytes;
-  float *out;
-  unsigned char *bytes;
-  const char *h;
-  if(cell == NULL)
-    return(NULL);
-
-  if(cell[0] != '\\' || cell[1] != 'x')
-    return(NULL);
-
-  hex_len = strlen(cell + 2);
-
-  if((hex_len & 1) != 0)
-    return(NULL);
-
-  n_bytes = hex_len / 2;
-
-  if(n_bytes != (size_t)expected_dim * sizeof(float))
-    return(NULL);
-
-  out = mem_alloc("knowledge", "vec", n_bytes);
-
-  bytes = (unsigned char *)out;
-  h = cell + 2;
-
-  for(size_t i = 0; i < n_bytes; i++)
-  {
-    unsigned char hi, lo;
-    char c = h[i * 2];
-    if(c >= '0' && c <= '9')      hi = (unsigned char)(c - '0');
-    else if(c >= 'a' && c <= 'f') hi = (unsigned char)(c - 'a' + 10);
-    else if(c >= 'A' && c <= 'F') hi = (unsigned char)(c - 'A' + 10);
-    else { mem_free(out); return(NULL); }
-
-    c = h[i * 2 + 1];
-    if(c >= '0' && c <= '9')      lo = (unsigned char)(c - '0');
-    else if(c >= 'a' && c <= 'f') lo = (unsigned char)(c - 'a' + 10);
-    else if(c >= 'A' && c <= 'F') lo = (unsigned char)(c - 'A' + 10);
-    else { mem_free(out); return(NULL); }
-
-    bytes[i] = (unsigned char)((hi << 4) | lo);
-  }
-
   return(out);
 }
 
@@ -1706,92 +1657,6 @@ knowledge_lexical_scan(const char *in_clause,
   mem_free(e_query);
 }
 
-// Cosine-scan the named corpora's embeddings against r->qvec, filling
-// r->dense -- and, in the same pass, stamping the cosine onto any
-// lexical candidate it walks over, which is where those get their
-// tiebreak for free. `in_clause` is a built corpus IN (...) fragment.
-//
-// The corpus weight scales the score before the heap sees it, so the
-// ranker never learns what a corpus is: knowledge_topk_insert,
-// knowledge_lex_sort and knowledge_interleave are unchanged by the
-// dial, and so are their cases. ⛔ It is deliberately not a SQL-side
-// CASE — this channel scores in C anyway, and the lexical one would
-// need one inside a statement that is already six CTEs.
-static void
-knowledge_scan(const char *in_clause,
-    const knowledge_corpus_weight_t *w, size_t n_w, const char *model,
-    knowledge_rank_t *r)
-{
-  char *e_model;
-  size_t sz;
-  db_result_t *res;
-  char *sql;
-
-  e_model = db_escape(model);
-  if(e_model == NULL)
-    return;
-
-  sz = strlen(in_clause) + strlen(e_model) + 256;
-  sql = mem_alloc("knowledge", "scan_sql", sz);
-
-  snprintf(sql, sz,
-      "SELECT e.chunk_id, e.vec, x.corpus"
-      " FROM knowledge_chunk_embeddings e JOIN knowledge_chunks x"
-      " ON e.chunk_id = x.id"
-      " WHERE x.corpus IN %s AND e.model = '%s' AND e.dim = %u",
-      in_clause, e_model, r->dim);
-
-  res = db_result_alloc();
-
-  if(db_query(sql, res) != SUCCESS || !res->ok)
-  {
-    if(res->error[0] != '\0')
-      clam(CLAM_WARN, "knowledge", "retrieve scan: %s", res->error);
-    db_result_free(res);
-    mem_free(sql);
-    mem_free(e_model);
-    return;
-  }
-
-  for(uint32_t i = 0; i < res->rows; i++)
-  {
-    const char *id_s   = db_result_get(res, i, 0);
-    const char *vec_s  = db_result_get(res, i, 1);
-    const char *corpus = db_result_get(res, i, 2);
-    float *rv;
-    float score;
-    int64_t id;
-    if(id_s == NULL || vec_s == NULL || corpus == NULL) continue;
-
-    rv = knowledge_bytea_to_vec(vec_s, r->dim);
-    if(rv == NULL) continue;
-
-    score = knowledge_cosine(r->qvec, rv, r->dim)
-        * knowledge_corpus_weight_of(w, n_w, corpus);
-    id = (int64_t)strtoll(id_s, NULL, 10);
-
-    knowledge_topk_insert(r->dense, r->dense_cap, &r->n_dense, id, score);
-
-    // The lexical candidates are a handful of ids against a corpus-wide
-    // walk, so a linear probe here costs nothing measurable beside the
-    // dot product that produced `score`.
-    for(size_t j = 0; j < r->n_lex; j++)
-    {
-      if(r->lex[j].id == id)
-      {
-        r->lex[j].cos = score;
-        break;
-      }
-    }
-
-    mem_free(rv);
-  }
-
-  db_result_free(res);
-  mem_free(sql);
-  mem_free(e_model);
-}
-
 static void
 knowledge_build_in_list(char *out, size_t out_sz,
     const knowledge_hit_t *hits, size_t n)
@@ -1972,7 +1837,7 @@ knowledge_retrieve_with_vec(const char *corpus_list, const char *query,
   if(lex_k > 0)
     knowledge_lexical_scan(in_clause, weights, n_weights, query, &rank);
 
-  knowledge_scan(in_clause, weights, n_weights, model, &rank);
+  knowledge_cache_search(weights, n_weights, model, &rank);
 
   knowledge_lex_sort(rank.lex, rank.n_lex);
 
@@ -2358,16 +2223,10 @@ knowledge_get_chunk_embedding(int64_t chunk_id, float *out, uint32_t out_cap)
     uint32_t    dim = (d_s != NULL)
         ? (uint32_t)strtoul(d_s, NULL, 10) : 0;
 
-    if(dim > 0 && dim <= out_cap && v_s != NULL)
-    {
-      float *vec = knowledge_bytea_to_vec(v_s, dim);
-      if(vec != NULL)
-      {
-        memcpy(out, vec, sizeof(float) * dim);
-        mem_free(vec);
-        dim_out = dim;
-      }
-    }
+    if(dim > 0 && dim <= out_cap && v_s != NULL
+        && knowledge_hex_to_vec(v_s, dim, out) == SUCCESS)
+      dim_out = dim;
+
     // dim > out_cap falls through returning 0; caller's semantic
     // gate bypasses cleanly rather than asserting.
   }
@@ -2417,6 +2276,7 @@ knowledge_exit(void)
     return;
 
   knowledge_ready = false;
+  knowledge_cache_exit();
 
   pthread_mutex_destroy(&knowledge_cfg_mutex);
   pthread_mutex_destroy(&knowledge_stat_mutex);

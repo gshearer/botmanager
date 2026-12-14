@@ -2,6 +2,7 @@
 // Knowledge subsystem admin + /show commands.
 
 #include "knowledge_priv.h"
+#include "knowledge_cache_priv.h"
 
 #include "cmd.h"
 #include "colors.h"
@@ -325,6 +326,8 @@ cmd_show_knowledge(const cmd_ctx_t *ctx)
   char effective_model[KNOWLEDGE_EMBED_MODEL_SZ];
   char line[256];
   char max_ctx[16];
+  size_t held;
+  size_t held_bytes;
   knowledge_get_stats(&g);
 
   knowledge_cfg_snapshot(&cfg);
@@ -355,6 +358,12 @@ cmd_show_knowledge(const cmd_ctx_t *ctx)
       cfg.embed_model[0] != '\0' ? "" : " (inherited)",
       cfg.rag_top_k, cfg.rag_lexical_k,
       max_ctx, cfg.chunk_max_chars);
+  cmd_reply(ctx, line);
+
+  // Filled by searches, so empty until the first one after a start.
+  knowledge_cache_totals(&held, &held_bytes);
+  snprintf(line, sizeof(line), "  in memory: %zu vectors, %zu MB", held,
+      held_bytes / (1024 * 1024));
   cmd_reply(ctx, line);
 }
 

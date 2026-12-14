@@ -315,6 +315,19 @@ test_knowledge_corpus = executable('test_knowledge_corpus',
   link_with : [test_harness],
 )
 
+# Corpus vectors in memory. A row that should have gone, or a vector under
+# the wrong id, answers confidently from the wrong page and errors nowhere.
+test_knowledge_cache = executable('test_knowledge_cache',
+  'test_knowledge_cache.c',
+  '../plugins/extension/inference/engine/knowledge_cache.c',
+  '../plugins/extension/inference/engine/knowledge_rank.c',
+  include_directories : [include_directories('.'), inc_include,
+                         include_directories(
+                             '../plugins/extension/inference/engine')],
+  link_with : [test_harness, libcore],
+  dependencies : core_deps,
+)
+
 # The engine's workers. Two digests of one page stored side by side delete
 # each other, so "one at a time" is a data-loss promise, and a piece lost at
 # stop is a job ctx nobody frees.
@@ -699,6 +712,7 @@ test('acq_skip', test_acq_skip)
 test('acq_date', test_acq_date)
 test('knowledge_dedup', test_knowledge_dedup)
 test('inf_work', test_inf_work)
+test('knowledge_cache', test_knowledge_cache)
 test('kv_bot', test_kv_bot)
 test('set_bot', test_set_bot)
 test('kv_str', test_kv_str)

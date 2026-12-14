@@ -11,6 +11,7 @@ inference_sources = [
   'work.c',
   'knowledge.c',
   'knowledge_rank.c',
+  'knowledge_cache.c',
   'knowledge_cmd.c',
   'knowledge_file.c',
   'knowledge_fetch.c',

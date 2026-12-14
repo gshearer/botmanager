@@ -158,6 +158,10 @@ size_t knowledge_images_by_subject(const char *corpus_list,
 
 float knowledge_cosine(const float *a, const float *b, uint32_t dim);
 
+// Read a BYTEA cell, `\x` and hex, into `dim` floats. FAIL on a cell of
+// any other length or alphabet, with `out` then partly written.
+bool knowledge_hex_to_vec(const char *cell, uint32_t dim, float *out);
+
 uint32_t knowledge_get_chunk_embedding(int64_t chunk_id, float *out,
     uint32_t out_cap);
 
