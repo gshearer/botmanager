@@ -81,6 +81,7 @@ typedef struct
   char    *texts[MEM_EMBED_BATCH_MAX];
   char     model[MEM_EMBED_MODEL_SZ];
   bool     retry_singles;              // false once already a single
+  memory_vecs_t vecs;                  // the reply, on its way to the task
 } memory_backfill_batch_t;
 
 // File-local forward declarations. The submit → completion → retry →
@@ -96,6 +97,7 @@ static void
 backfill_batch_free(memory_backfill_batch_t *b)
 {
   chatbot_hold_unlink(&b->hold);
+  memory_vecs_free(&b->vecs);
 
   for(size_t i = 0; i < b->n; i++)
     if(b->texts[i] != NULL)
@@ -158,6 +160,7 @@ backfill_fetch(void)
   // Linked at birth rather than at submit, so every path that frees a
   // batch — including the scan-failed one below — unlinks it.
   chatbot_hold_link(&b->hold, NULL, b);
+  b->vecs = (memory_vecs_t){ 0 };
 
   pthread_mutex_lock(&backfill_mutex);
   snprintf(b->model, sizeof(b->model), "%s", bf.model);
@@ -346,6 +349,7 @@ backfill_retry_singles(memory_backfill_batch_t *b)
 
     s = mem_alloc("memory", "backfill_batch", sizeof(*s));
     chatbot_hold_link(&s->hold, NULL, s);
+    s->vecs         = (memory_vecs_t){ 0 };
     s->n            = 1;
     s->ids[0]       = b->ids[i];
     s->texts[0]     = b->texts[i];
@@ -379,10 +383,12 @@ backfill_retry_singles(memory_backfill_batch_t *b)
 }
 
 static void
-backfill_embed_done(const llm_embed_response_t *resp)
+backfill_store(task_t *t)
 {
-  memory_backfill_batch_t *b = resp->user_data;
+  memory_backfill_batch_t *b = t->data;
   bool stopping;
+
+  t->state = TASK_ENDED;
 
   // Disowned: the mapping is going. Free the batch, close the run out
   // and touch nothing else — no pump to arm, no single to retry.
@@ -393,11 +399,8 @@ backfill_embed_done(const llm_embed_response_t *resp)
     return;
   }
 
-  if(!resp->ok || resp->dim == 0)
+  if(b->vecs.v == NULL)
   {
-    clam(CLAM_WARN, "memory", "backfill embed failed: %s",
-        resp->error ? resp->error : "(no detail)");
-
     if(b->retry_singles)
     {
       backfill_retry_singles(b);
@@ -412,10 +415,10 @@ backfill_embed_done(const llm_embed_response_t *resp)
     return;
   }
 
-  for(size_t i = 0; i < b->n && i < resp->n_vectors; i++)
+  for(size_t i = 0; i < b->vecs.n; i++)
   {
     bool ok = memory_write_embedding("conversation_embeddings", "msg_id",
-        b->ids[i], b->model, resp->dim, resp->vectors[i]);
+        b->ids[i], b->model, b->vecs.dim, b->vecs.v + i * b->vecs.dim);
 
     pthread_mutex_lock(&backfill_mutex);
 
@@ -429,15 +432,15 @@ backfill_embed_done(const llm_embed_response_t *resp)
   }
 
   // A short vector count is the provider dropping inputs silently.
-  if(resp->n_vectors < b->n)
+  if(b->vecs.n < b->n)
   {
     pthread_mutex_lock(&backfill_mutex);
-    bf.failed += b->n - resp->n_vectors;
+    bf.failed += b->n - b->vecs.n;
     pthread_mutex_unlock(&backfill_mutex);
 
     clam(CLAM_WARN, "memory",
         "backfill: asked for %zu vectors, got %zu",
-        b->n, resp->n_vectors);
+        b->n, b->vecs.n);
   }
 
   backfill_batch_free(b);
@@ -453,6 +456,15 @@ backfill_embed_done(const llm_embed_response_t *resp)
   }
 
   backfill_arm_pump();
+}
+
+static void
+backfill_embed_done(const llm_embed_response_t *resp)
+{
+  memory_backfill_batch_t *b = resp->user_data;
+
+  memory_vecs_take(&b->vecs, &b->hold, resp, b->n, "backfill embed");
+  task_add("chatbot.backfill", TASK_THREAD, 200, backfill_store, b);
 }
 
 // One pump step: fetch, submit, end. The next step is armed by the

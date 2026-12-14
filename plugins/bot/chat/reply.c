@@ -4162,8 +4162,8 @@ knowledge_cb(const knowledge_chunk_t *chunks, size_t n, void *user)
       images, ni);
 }
 
-// memory_retrieve callback — fires synchronously or from the llm worker
-// thread depending on whether embeddings are configured. When the
+// memory_retrieve callback — fires synchronously or from a task of its
+// own depending on whether embeddings are configured. When the
 // persona is bound to a knowledge corpus, stashes the memory results and
 // chains into knowledge_retrieve; otherwise submits the chat directly.
 

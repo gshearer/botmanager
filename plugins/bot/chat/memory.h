@@ -298,7 +298,7 @@ bool memory_delete_dossier_fact_key(int64_t dossier_id, const char *key,
 // Retrieval callback: delivered exactly once per retrieve call. Facts
 // and msgs arrays are valid for the duration of the callback only.
 //
-// THREADING: the callback normally fires from the llm worker thread
+// THREADING: the callback normally fires from a task of its own
 // after the query embed completes, i.e. long after the submitting call
 // returned. `user` must therefore be heap-owned and must not be a stack
 // object belonging to the caller's frame. It fires synchronously, on
@@ -406,6 +406,8 @@ bool memory_test_inject_embedding(int64_t id, const char *model,
 #include "clam.h"
 #include "kv.h"
 #include "alloc.h"
+#include "hold.h"
+#include "inference.h"
 
 #include <pthread.h>
 
@@ -605,6 +607,23 @@ bool memory_exclude_regex_active(void);
 // Upsert one vector row. Returns SUCCESS on success.
 bool memory_write_embedding(const char *table, const char *id_col, int64_t id,
     const char *model, uint32_t dim, const float *vec);
+
+// An embed reply's vectors, carried off the curl worker. That thread
+// carries every web request in the daemon, exchange orders included, and
+// everything chat does with a vector is a database query, so an embed
+// callback takes a copy and leaves the rest to a task.
+typedef struct
+{
+  float    *v;      // n * dim floats; NULL when there is nothing to use
+  size_t    n;
+  uint32_t  dim;
+} memory_vecs_t;
+
+// Copy at most `max` vectors into `out`. A failed embed is logged as
+// "<what> failed", unless `h` was disowned: an unload cancelled it then.
+void memory_vecs_take(memory_vecs_t *out, const chatbot_hold_t *h,
+    const llm_embed_response_t *resp, size_t max, const char *what);
+void memory_vecs_free(memory_vecs_t *vecs);
 
 // Embed backfill (memory_backfill.c). One run at a time, tree-wide.
 // memory_backfill_start() returns FAIL and fills `err` when a run is

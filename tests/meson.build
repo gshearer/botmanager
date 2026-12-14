@@ -230,7 +230,9 @@ test_numeraire = executable('test_numeraire',
 test_fact_merge = executable('test_fact_merge',
   'test_fact_merge.c',
   include_directories : [include_directories('.'), inc_include,
-                         include_directories('../plugins/bot/chat')],
+                         include_directories('../plugins/bot/chat'),
+                         include_directories(
+                             '../plugins/extension/inference/engine')],
   link_with : [test_harness],
 )
 

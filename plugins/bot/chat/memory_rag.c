@@ -9,6 +9,7 @@
 #include "hold.h"
 #include "inference.h"
 #include "method.h"
+#include "task.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -744,41 +745,40 @@ typedef struct
   char                  model[MEM_EMBED_MODEL_SZ];
   memory_retrieve_cb_t  cb;
   void                 *user;
+  memory_vecs_t         qvec;
 } memory_retrieval_ctx_t;
 
 static void
-memory_retrieve_ns_embed_done(const llm_embed_response_t *resp)
+memory_retrieve_ns_run(task_t *t)
 {
-  memory_retrieval_ctx_t *c = resp->user_data;
+  memory_retrieval_ctx_t *c = t->data;
+
+  t->state = TASK_ENDED;
 
   // ⚠ The disowned arm still DELIVERS, empty. `c->user` is the
   // caller's own record — a chatbot_req_t carrying its own hold, freed
   // only by its own callback. Swallow the delivery and that record
   // never unwinds, its hold never unlinks, and a different drain waits
   // its five seconds out and strands it.
-  if(chatbot_hold_disowned(&c->hold))
-  {
+  if(c->qvec.v == NULL || chatbot_hold_disowned(&c->hold))
     c->cb(NULL, 0, NULL, 0, c->user);
-    chatbot_hold_unlink(&c->hold);
-    mem_free(c);
-    return;
-  }
 
-  if(!resp->ok || resp->n_vectors < 1 || resp->dim == 0)
-  {
-    clam(CLAM_WARN, "memory", "retrieve embed failed: %s",
-        resp->error ? resp->error : "(no detail)");
-    c->cb(NULL, 0, NULL, 0, c->user);
-    chatbot_hold_unlink(&c->hold);
-    mem_free(c);
-    return;
-  }
+  else
+    memory_retrieve_ns_with_vec(c->ns_id, c->model, c->qvec.dim,
+        c->qvec.v, c->top_k, c->cb, c->user);
 
-  memory_retrieve_ns_with_vec(c->ns_id, c->model, resp->dim,
-      resp->vectors[0], c->top_k, c->cb, c->user);
-
+  memory_vecs_free(&c->qvec);
   chatbot_hold_unlink(&c->hold);
   mem_free(c);
+}
+
+static void
+memory_retrieve_ns_embed_done(const llm_embed_response_t *resp)
+{
+  memory_retrieval_ctx_t *c = resp->user_data;
+
+  memory_vecs_take(&c->qvec, &c->hold, resp, 1, "retrieve embed");
+  task_add("chatbot.recall", TASK_THREAD, 100, memory_retrieve_ns_run, c);
 }
 
 // Render what actually gets embedded for a recall query. Returns `out`
@@ -961,7 +961,7 @@ memory_get_mention_msgs(int ns_id, int64_t dossier_id,
 
 // Async continuation state for semantic-recall path. Dossier-side
 // facts/mention-msgs are pre-fetched synchronously; the embed round
-// trip then feeds memory_retrieve_dossier_embed_done which cosine-scans
+// trip then feeds memory_retrieve_dossier_run which cosine-scans
 // conversation_embeddings, merges recall hits into mention_msgs, and
 // delivers the combined payload through the caller's cb once.
 typedef struct
@@ -994,6 +994,8 @@ typedef struct
   size_t                n_facts;
   mem_msg_t            *mention_msgs;
   size_t                n_mention_msgs;
+
+  memory_vecs_t         qvec;
 } memory_retrieve_dossier_ctx_t;
 
 static void
@@ -1003,6 +1005,7 @@ memory_retrieve_dossier_ctx_free(memory_retrieve_dossier_ctx_t *c)
     return;
 
   chatbot_hold_unlink(&c->hold);
+  memory_vecs_free(&c->qvec);
 
   if(c->facts        != NULL) mem_free(c->facts);
   if(c->mention_msgs != NULL) mem_free(c->mention_msgs);
@@ -1011,9 +1014,9 @@ memory_retrieve_dossier_ctx_free(memory_retrieve_dossier_ctx_t *c)
 }
 
 static void
-memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
+memory_retrieve_dossier_run(task_t *t)
 {
-  memory_retrieve_dossier_ctx_t *c = resp->user_data;
+  memory_retrieve_dossier_ctx_t *c = t->data;
   mem_msg_t recall_msgs[MEMORY_RECALL_SCRATCH];
   size_t n_recall;
   size_t n_kept;
@@ -1023,23 +1026,13 @@ memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
   size_t n_hits;
   uint32_t fetch_k;
 
-  // Disowned: deliver the mention-only result the embed-failure arm
-  // below already builds, for the reason spelled out at
-  // memory_retrieve_ns_embed_done — the caller's record is freed by
-  // its own callback and nothing else can free it.
-  if(chatbot_hold_disowned(&c->hold))
-  {
-    c->cb(c->facts, c->n_facts,
-          c->mention_msgs, c->n_mention_msgs, c->user);
-    memory_retrieve_dossier_ctx_free(c);
-    return;
-  }
+  t->state = TASK_ENDED;
 
-  if(!resp->ok || resp->n_vectors < 1 || resp->dim == 0)
+  // No vector, or disowned: deliver the mention-only result, for the
+  // reason spelled out at memory_retrieve_ns_run — the caller's record
+  // is freed by its own callback and nothing else can free it.
+  if(c->qvec.v == NULL || chatbot_hold_disowned(&c->hold))
   {
-    clam(CLAM_WARN, "memory",
-        "recall embed failed: %s — delivering mention-only",
-        resp->error ? resp->error : "(no detail)");
     c->cb(c->facts, c->n_facts,
           c->mention_msgs, c->n_mention_msgs, c->user);
     memory_retrieve_dossier_ctx_free(c);
@@ -1055,7 +1048,7 @@ memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
 
   n_hits = 0;
   memory_recall_scan_convo(c->ns_id, c->dossier_id, c->model,
-      resp->dim, resp->vectors[0], fetch_k, c->min_cos_x100,
+      c->qvec.dim, c->qvec.v, fetch_k, c->min_cos_x100,
       c->scope.recall, c->query_esc, c->drop_echoes, hits, &n_hits);
 
   n_recall = memory_msgs_from_ids(c->ns_id, hits, n_hits,
@@ -1080,6 +1073,15 @@ memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
 
   if(merged != NULL) mem_free(merged);
   memory_retrieve_dossier_ctx_free(c);
+}
+
+static void
+memory_retrieve_dossier_embed_done(const llm_embed_response_t *resp)
+{
+  memory_retrieve_dossier_ctx_t *c = resp->user_data;
+
+  memory_vecs_take(&c->qvec, &c->hold, resp, 1, "recall embed");
+  task_add("chatbot.recall", TASK_THREAD, 100, memory_retrieve_dossier_run, c);
 }
 
 // Dossier-keyed retrieval. Fetches a blended context for `dossier_id`:
@@ -1224,6 +1226,7 @@ memory_retrieve_dossier(int ns_id, int64_t dossier_id,
   rc->n_facts        = n_facts_total;
   rc->mention_msgs   = msgs;
   rc->n_mention_msgs = n_msgs;
+  rc->qvec           = (memory_vecs_t){ 0 };
   snprintf(rc->model, sizeof(rc->model), "%s", cfg.embed_model);
 
   chatbot_hold_link(&rc->hold, NULL, rc);

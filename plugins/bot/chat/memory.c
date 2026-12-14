@@ -524,7 +524,41 @@ memory_write_embedding(const char *table, const char *id_col, int64_t id,
   return(ok ? SUCCESS : FAIL);
 }
 
-// Async embed completion: writes the vector row.
+void
+memory_vecs_take(memory_vecs_t *out, const chatbot_hold_t *h,
+    const llm_embed_response_t *resp, size_t max, const char *what)
+{
+  memset(out, 0, sizeof(*out));
+
+  if(chatbot_hold_disowned(h))
+    return;
+
+  if(!resp->ok || resp->n_vectors == 0 || resp->dim == 0)
+  {
+    clam(CLAM_WARN, "memory", "%s failed: %s", what,
+        resp->error ? resp->error : "(no detail)");
+    return;
+  }
+
+  out->n   = resp->n_vectors < max ? resp->n_vectors : max;
+  out->dim = resp->dim;
+  out->v   = mem_alloc("memory", "vecs", out->n * out->dim * sizeof(*out->v));
+
+  for(size_t i = 0; i < out->n; i++)
+    memcpy(out->v + i * out->dim, resp->vectors[i],
+        out->dim * sizeof(*out->v));
+}
+
+void
+memory_vecs_free(memory_vecs_t *vecs)
+{
+  if(vecs->v != NULL)
+    mem_free(vecs->v);
+
+  vecs->v = NULL;
+}
+
+// Async embed completion: a task writes the vector row.
 
 typedef struct
 {
@@ -535,36 +569,34 @@ typedef struct
   // to any one bot.
   chatbot_hold_t hold;
 
-  int64_t id;
-  char    model[MEM_EMBED_MODEL_SZ];
+  int64_t       id;
+  char          model[MEM_EMBED_MODEL_SZ];
+  memory_vecs_t vecs;
 } memory_embed_ctx_t;
+
+static void
+memory_embed_store(task_t *t)
+{
+  memory_embed_ctx_t *c = t->data;
+
+  t->state = TASK_ENDED;
+
+  if(c->vecs.v != NULL)
+    memory_write_embedding("conversation_embeddings", "msg_id",
+        c->id, c->model, c->vecs.dim, c->vecs.v);
+
+  memory_vecs_free(&c->vecs);
+  chatbot_hold_unlink(&c->hold);
+  mem_free(c);
+}
 
 static void
 memory_embed_done(const llm_embed_response_t *resp)
 {
   memory_embed_ctx_t *c = resp->user_data;
 
-  if(chatbot_hold_disowned(&c->hold))
-  {
-    chatbot_hold_unlink(&c->hold);
-    mem_free(c);
-    return;
-  }
-
-  if(!resp->ok || resp->n_vectors < 1 || resp->dim == 0)
-  {
-    clam(CLAM_WARN, "memory", "embed failed: %s",
-        resp->error ? resp->error : "(no detail)");
-    chatbot_hold_unlink(&c->hold);
-    mem_free(c);
-    return;
-  }
-
-  memory_write_embedding("conversation_embeddings", "msg_id",
-      c->id, c->model, resp->dim, resp->vectors[0]);
-
-  chatbot_hold_unlink(&c->hold);
-  mem_free(c);
+  memory_vecs_take(&c->vecs, &c->hold, resp, 1, "embed");
+  task_add("chatbot.embed", TASK_THREAD, 200, memory_embed_store, c);
 }
 
 // True when a line carries enough substance to be worth a vector.
