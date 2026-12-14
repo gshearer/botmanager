@@ -8,6 +8,7 @@
 //   !imagine -n <count> ...    the same prompt on that many models at once
 //   !show imagine              the request !imagine would make
 //   !show imagine queue        what is running and what is waiting
+//   !show imagine history      the last ten requests finished
 //
 // The bot owns hosting: the image model is asked for base64 bytes, which
 // this command decodes, writes into a KV-configured web directory
@@ -494,6 +495,17 @@ imagine_owner_count_locked(const char *owner)
   return(n);
 }
 
+// Record and free a group nobody holds any more. A request refused at
+// admission has no `asked`, and is not history.
+static void
+imagine_group_end(img_group_t *g)
+{
+  if(g->hist.asked != 0)
+    imagine_history_add(&g->hist);
+
+  mem_free(g);
+}
+
 // Free one leg, and its group with the last of them. Caller must NOT hold
 // img_lock. Taken from the in-flight set if it is there; a leg that never
 // reached it (refused at admission) is simply not found.
@@ -515,13 +527,24 @@ imagine_retire(img_req_t *r)
       break;
     }
 
+  if(r->drew)
+  {
+    if(g->hist.drawn++ > 0)
+      strlcat(g->hist.models, ",", sizeof g->hist.models);
+
+    strlcat(g->hist.models, r->models.name[r->cur], sizeof g->hist.models);
+  }
+
+  if(r->begin != 0 && time(NULL) - r->begin > (time_t)g->hist.secs)
+    g->hist.secs = (uint32_t)(time(NULL) - r->begin);
+
   last = --g->refs == 0;
   pthread_mutex_unlock(&img_lock);
 
   mem_free(r);
 
   if(last)
-    mem_free(g);
+    imagine_group_end(g);
 }
 
 // Hand r to the inference engine. On SUCCESS the request owns r and
@@ -946,6 +969,7 @@ imagine_done(const llm_image_response_t *resp)
           r->models.name[r->cur], elapsed, r->public_base, filename);
 
     imagine_reply(r, url);
+    r->drew = true;
   }
 
 cleanup:
@@ -1226,6 +1250,10 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
+  g = mem_alloc(IMG_CMD_CTX, "group", sizeof(*g));
+  imagine_history_who(ctx, &g->hist);
+  strlcpy(g->hist.prompt, prompt, sizeof g->hist.prompt);
+
   // Fold an optional style preamble into the prompt (bot tier first).
   // A truncated prompt beats a clobbered buffer, so snprintf caps it.
   if(imagine_read_prepend(bot_name, prepend, sizeof(prepend))
@@ -1288,8 +1316,8 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   // The legs: one copy of the request per model, each starting on its own
   // entry of the list. The group claims those entries up front, so a leg
   // that has to move on can only take a model nobody is drawing on.
-  g          = mem_alloc(IMG_CMD_CTX, "group", sizeof(*g));
   g->legs    = legs;
+  g->hist.legs = legs;
   g->refs    = legs;
   g->claimed = (1U << legs) - 1;         // legs <= IMG_MODELS_MAX < 32
   r->group   = g;
@@ -1350,8 +1378,9 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
     return;
   }
 
-  id    = ++img_id_seq;
-  ahead = img_active_n + img_depth;
+  id            = ++img_id_seq;
+  ahead         = img_active_n + img_depth;
+  g->hist.asked = time(NULL);
 
   for(uint32_t i = 0; i < legs; i++)
   {
@@ -1388,7 +1417,7 @@ imagine_cmd_handler(const cmd_ctx_t *ctx)
   pthread_mutex_unlock(&img_lock);
 
   if(last)
-    mem_free(g);
+    imagine_group_end(g);
 
   // No leg is ours to read any more, so this says what it has from
   // locals. A fan-out always names the models it asked, so the reader
@@ -1754,17 +1783,15 @@ show_imagine_handler(const cmd_ctx_t *ctx)
 
   imagine_card_queue(ctx, running, max_running, depth);
   imagine_card_text(ctx, "others", CLR_CYAN,
-      "show llm models image  ·  show imagine queue");
+      "show llm models image  ·  show imagine queue  ·  show imagine history");
 }
 
 // -----------------------------------------------------------------------
 // The queue view
 // -----------------------------------------------------------------------
 
-// One fixed-width cell plus the grid's separator. The cell arrives already
-// coloured: markers count no columns, so padding sees through them.
-static void
-imagine_q_cell(char *line, size_t cap, const char *text, int width, bool right)
+void
+imagine_cell(char *line, size_t cap, const char *text, int width, bool right)
 {
   char cell[IMG_CELL_SZ];
 
@@ -1788,10 +1815,10 @@ imagine_q_head(const cmd_ctx_t *ctx, int w_model)
   // off the head with strspn, and a leading colour marker would hide it.
   snprintf(line, sizeof(line), "%*s" CLR_BOLD, IMG_Q_LEAD, "");
 
-  imagine_q_cell(line, sizeof(line), "id",    IMG_Q_ID,    false);
-  imagine_q_cell(line, sizeof(line), "who",   IMG_Q_WHO,   false);
-  imagine_q_cell(line, sizeof(line), "model", w_model, false);
-  imagine_q_cell(line, sizeof(line), "age",   IMG_Q_AGE,   true);
+  imagine_cell(line, sizeof(line), "id",    IMG_Q_ID,    false);
+  imagine_cell(line, sizeof(line), "who",   IMG_Q_WHO,   false);
+  imagine_cell(line, sizeof(line), "model", w_model, false);
+  imagine_cell(line, sizeof(line), "age",   IMG_Q_AGE,   true);
   display_cat(line, sizeof(line), "prompt" CLR_RESET);
   cmd_reply_table_head(ctx, line);
 }
@@ -1811,20 +1838,20 @@ imagine_q_row(const cmd_ctx_t *ctx, const img_snap_t *s, bool running,
       running ? CLR_GREEN "▸" CLR_RESET : " ");
 
   snprintf(cell, sizeof(cell), CLR_GRAY "#%u" CLR_RESET, s->id);
-  imagine_q_cell(line, sizeof(line), cell, IMG_Q_ID, false);
+  imagine_cell(line, sizeof(line), cell, IMG_Q_ID, false);
 
   snprintf(cell, sizeof(cell), CLR_CYAN "%s" CLR_RESET, s->owner);
-  imagine_q_cell(line, sizeof(line), cell, IMG_Q_WHO, false);
+  imagine_cell(line, sizeof(line), cell, IMG_Q_WHO, false);
 
   snprintf(cell, sizeof(cell), CLR_WHITE "%s" CLR_RESET, s->model);
-  imagine_q_cell(line, sizeof(line), cell, w_model, false);
+  imagine_cell(line, sizeof(line), cell, w_model, false);
 
   if(running && s->begin > 0 && now >= s->begin)
     snprintf(cell, sizeof(cell), "%lds", (long)(now - s->begin));
   else
     strlcpy(cell, CLR_GRAY "—" CLR_RESET, sizeof cell);
 
-  imagine_q_cell(line, sizeof(line), cell, IMG_Q_AGE, true);
+  imagine_cell(line, sizeof(line), cell, IMG_Q_AGE, true);
 
   // Measured rather than assumed: display_align_left lets a cell wider than
   // its column win, by design, so a long nick shifts everything right of it
@@ -1925,6 +1952,7 @@ static const char imagine_cmd_help[] =
     "  imagine -n <count> ...    the same prompt on that many models at once\n"
     "  show imagine              the model and settings in force\n"
     "  show imagine queue        what is running and what is waiting\n"
+    "  show imagine history      the last ten requests finished\n"
     "\n"
     "The bot hosts the result: the image is written to a web-served\n"
     "directory and the reply is a link to it. Requires an operator to have\n"
@@ -1952,7 +1980,8 @@ static const char imagine_cmd_help[] =
     "  ig -m noctq4 a neon city skyline at dusk\n"
     "  ig -n 3 a lighthouse in a thunderstorm\n"
     "  show imagine\n"
-    "  show imagine queue";
+    "  show imagine queue\n"
+    "  show imagine hist";
 
 // NL hint. The model writes the prompt itself, so the one thing worth
 // teaching is that a request about the bot ("a selfie") is not a prompt:
@@ -2028,6 +2057,28 @@ static const cmd_decl_t show_imagine_queue_decl = {
   .abbrev      = "q",
 };
 
+static const cmd_decl_t show_imagine_history_decl = {
+  .module      = IMG_CMD_CTX,
+  .name        = "history",
+  .usage       = "show imagine history",
+  .description = "List the last ten imagine requests finished",
+  .help_long   =
+      "The last ten finished requests, newest first: how long ago, who asked,\n"
+      "the model that drew it, how many pictures came back, how long it took\n"
+      "and the prompt. A -n request is one line however many models drew it:\n"
+      "\"noctq4 +2\" is noctq4 and two more, and \"2/3\" means one failed.\n"
+      "\n"
+      "Requests made in any channel are listed. One made in a private message\n"
+      "is listed only to the person who made it, identified, in a private\n"
+      "message. What is still drawing is under show imagine queue.",
+  .group       = USERNS_GROUP_EVERYONE,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = show_imagine_history_handler,
+  .parent_path = "show/imagine",
+  .abbrev      = "hist",
+};
+
 static bool
 imagine_cmd_init(void)
 {
@@ -2044,7 +2095,8 @@ imagine_cmd_init(void)
   // A child rather than an argument: the queue is a different question
   // from the setup, and only this one changes between two reads a second
   // apart. cmd_unregister_path("show/imagine") takes the subtree with it.
-  if(cmd_register(&show_imagine_queue_decl) != SUCCESS)
+  if(cmd_register(&show_imagine_queue_decl) != SUCCESS
+      || cmd_register(&show_imagine_history_decl) != SUCCESS)
   {
     cmd_unregister_path("imagine");
     cmd_unregister_path("show/imagine");
@@ -2123,7 +2175,7 @@ const plugin_desc_t bm_plugin_desc = {
   .kv_schema       = imagine_kv_schema,
   .kv_schema_count = sizeof(imagine_kv_schema) / sizeof(imagine_kv_schema[0]),
   .init            = imagine_cmd_init,
-  .start           = NULL,
+  .start           = imagine_history_start,
   .stop            = NULL,
   .deinit          = imagine_cmd_deinit,
   .ext             = NULL,

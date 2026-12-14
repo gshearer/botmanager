@@ -30,23 +30,19 @@
 #include "util.h"
 #include "display.h"
 
+#include "imagine_priv.h"
 #include "inference.h"
 
 #include <pthread.h>
 #include <time.h>
 #include <uuid/uuid.h>
 
-#define IMG_CMD_CTX        "imagine"
-#define IMG_CMD_REPLY_SZ   640
 #define IMG_PREPEND_SZ     1024   // cap on style-prepend bytes
-#define IMG_PROMPT_SZ      1200   // cap on the assembled prompt sent to the model
 #define IMG_PATH_SZ        768    // output_dir / public_base
-#define IMG_MODEL_SZ       64     // logical model name (llm registry handle)
 #define IMG_MODEL_ID_SZ    128    // a registry model id, at its widest
 #define IMG_SIZE_SZ        32     // "1024x1024" and friends
 #define IMG_FILENAME_SZ    64     // "imagine-<uuid>.png"
 #define IMG_FULLPATH_SZ    (IMG_PATH_SZ + IMG_FILENAME_SZ + 2)  // dir + '/' + file
-#define IMG_MODELS_MAX     4      // entries in an imagine.models list
 #define IMG_TRIED_SZ       256    // "noctq4 no reply · gemini-x 503"
 #define IMG_URL_LINE_SZ    (IMG_FULLPATH_SZ + IMG_MODEL_SZ + IMG_TRIED_SZ + 40)
                                   // "[#N model Ms — tried] " + URL
@@ -76,12 +72,14 @@ typedef struct
 //
 // `claimed` is a bit per index into the legs' shared `models` list. It and
 // `refs` (legs not yet freed) are written under img_lock only; the last
-// leg to go frees the group.
+// leg to go frees the group. `hist` gathers what its legs came to, under
+// the same lock, and is recorded as the group ends.
 typedef struct
 {
-  uint32_t legs;       // as launched; 1 = an ordinary !imagine
-  uint32_t claimed;
-  uint32_t refs;
+  uint32_t   legs;     // as launched; 1 = an ordinary !imagine
+  uint32_t   claimed;
+  uint32_t   refs;
+  img_hist_t hist;
 } img_group_t;
 
 // Per-request closure, and a node in exactly one of the two lists below:
@@ -114,6 +112,7 @@ typedef struct img_req
   char            public_base[IMG_PATH_SZ];
   uint32_t        id;                      // monotonic within a busy period
   time_t          begin;                   // first submit, for elapsed reporting
+  bool            drew;                    // its picture was posted
 } img_req_t;
 
 // What submitting a leg on its current model came to. SENT is 0 so a
@@ -196,10 +195,6 @@ typedef struct
 #define IMG_Q_WHO    12
 #define IMG_Q_MODEL   7     // the floor; the queue view measures its rows
 #define IMG_Q_AGE     5     // "132s"
-
-// A fitted cell: display_fit bounds it by columns, this bounds it by
-// bytes, and 90 columns of UTF-8 fits inside either way.
-#define IMG_CELL_SZ      256
 
 // A card line carries its value plus the indent, the label and ": ".
 #define IMG_CARD_LINE_SZ (IMG_CMD_REPLY_SZ + 64)
