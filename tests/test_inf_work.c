@@ -1,5 +1,5 @@
 // botmanager — MIT
-// The inference engine's worker: in order, one at a time, nothing lost.
+// The inference engine's workers: in order, one at a time, nothing lost.
 
 #include "test.h"
 #include "work_priv.h"
@@ -10,9 +10,11 @@
 #include "task.h"
 
 #include <pthread.h>
+#include <semaphore.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 
 #define SUITE      "inf_work"
 #define SENDERS    4
@@ -30,6 +32,7 @@ static uint32_t         ran;                 // is what makes these safe
 static bool             in_order = true;
 static _Atomic uint32_t inside;
 static _Atomic bool     overlapped;
+static bool             lanes_apart;
 
 static void
 piece_run(void *arg)
@@ -54,7 +57,7 @@ sender_run(void *arg)
   for(uint32_t i = 0; i < PER_SENDER; i++)
   {
     pieces[me][i] = (piece_t){ .sender = me, .seq = i };
-    inf_work_submit(piece_run, &pieces[me][i]);
+    inf_work_submit(INF_WORK_STORE, piece_run, &pieces[me][i]);
   }
 
   return(NULL);
@@ -67,7 +70,24 @@ piece_chain(void *arg)
   uint32_t *left = arg;
 
   if(--*left > 0)
-    inf_work_submit(piece_chain, left);
+    inf_work_submit(INF_WORK_STORE, piece_chain, left);
+}
+
+// Holds its lane until the other one has run something.
+static void
+wait_for_search(void *arg)
+{
+  struct timespec deadline;
+
+  clock_gettime(CLOCK_REALTIME, &deadline);
+  deadline.tv_sec += 5;
+  lanes_apart = sem_timedwait((sem_t *)arg, &deadline) == 0;
+}
+
+static void
+search_run(void *arg)
+{
+  sem_post((sem_t *)arg);
 }
 
 static void
@@ -83,11 +103,16 @@ main(void)
   uint32_t  ids[SENDERS];
   uint32_t  chain = 50;
   bool      late  = false;
+  sem_t     searched;
 
   mem_init();
   clam_init();
   task_init();
   pool_init();
+
+  sem_init(&searched, 0, 0);
+  inf_work_submit(INF_WORK_STORE, wait_for_search, &searched);
+  inf_work_submit(INF_WORK_SEARCH, search_run, &searched);
 
   for(uint32_t i = 0; i < SENDERS; i++)
   {
@@ -98,15 +123,17 @@ main(void)
   for(uint32_t i = 0; i < SENDERS; i++)
     pthread_join(th[i], NULL);
 
-  inf_work_submit(piece_chain, &chain);
+  inf_work_submit(INF_WORK_STORE, piece_chain, &chain);
 
   test_check_sz(SUITE, "stop leaves nothing waiting", 0, inf_work_stop());
   test_check_sz(SUITE, "every piece ran", SENDERS * PER_SENDER, ran);
   test_check_bool(SUITE, "each sender's pieces ran in order", true, in_order);
   test_check_bool(SUITE, "never two at once", false, overlapped);
+  test_check_bool(SUITE, "a busy lane does not hold up the other", true,
+      lanes_apart);
   test_check_sz(SUITE, "a piece handed over by a piece ran", 0, chain);
 
-  inf_work_submit(mark, &late);
+  inf_work_submit(INF_WORK_STORE, mark, &late);
   test_check_bool(SUITE, "after stop a piece runs where it is handed over",
       true, late);
 

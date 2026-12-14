@@ -609,7 +609,7 @@ verb_llm_knowledge(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   }
 
   // Query path: real RAG across every corpus in the list. The callback
-  // fires asynchronously on the curl worker thread, so we can't rely on
+  // fires asynchronously on the engine's search worker, so we can't rely on
   // `ctx` (stack-lifetime) or a stack-resident accumulator — snapshot
   // the reply target into heap state that the cb frees when done.
   if(ctx->msg == NULL || ctx->msg->inst_name[0] == '\0')

@@ -4131,7 +4131,7 @@ knowledge_gather_images(chatbot_req_t *r,
 }
 
 // knowledge_retrieve callback — sync (no corpus / empty short-circuit) or
-// from the curl worker thread. Consumes the memory results stashed on r
+// from the engine's search worker. Consumes the memory results stashed on r
 // and builds the full prompt.
 static void
 knowledge_cb(const knowledge_chunk_t *chunks, size_t n, void *user)

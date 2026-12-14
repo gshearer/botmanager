@@ -313,7 +313,7 @@ test_knowledge_corpus = executable('test_knowledge_corpus',
   link_with : [test_harness],
 )
 
-# The engine's worker. Two digests of one page stored side by side delete
+# The engine's workers. Two digests of one page stored side by side delete
 # each other, so "one at a time" is a data-loss promise, and a piece lost at
 # stop is a job ctx nobody frees.
 test_inf_work = executable('test_inf_work',

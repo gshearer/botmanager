@@ -215,7 +215,7 @@ acq_job_release_source(acq_job_ctx_t *ctx)
   pthread_mutex_unlock(&ctx->lock);
 
   if(last)
-    inf_work_submit(acq_job_finish, ctx);
+    inf_work_submit(INF_WORK_STORE, acq_job_finish, ctx);
 }
 
 // Per-source ctx (I1).
@@ -791,7 +791,7 @@ acq_reactive_sxng_done(const sxng_response_t *resp)
   for(size_t i = 0; i < res->n; i++)
     strlcpy(res->url[i], resp->results[i].url, sizeof(res->url[i]));
 
-  inf_work_submit(acq_reactive_take_results, res);
+  inf_work_submit(INF_WORK_STORE, acq_reactive_take_results, res);
 }
 
 // Worker half of a search: choose the pages worth reading, fetch them.

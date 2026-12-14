@@ -683,7 +683,7 @@ knowledge_batch_done_cb(const llm_embed_response_t *resp)
     memcpy(ctx->vecs + i * ctx->dim, resp->vectors[i],
         ctx->dim * sizeof(*ctx->vecs));
 
-  inf_work_submit(knowledge_batch_store, ctx);
+  inf_work_submit(INF_WORK_STORE, knowledge_batch_store, ctx);
 }
 
 // Worker half: write one embedding row per returned vector.
@@ -1990,6 +1990,8 @@ typedef struct
   uint32_t                 lexical_k;
   knowledge_retrieve_cb_t  cb;
   void                    *user;
+  float                   *qvec;                  // NULL: the embed failed
+  uint32_t                 dim;
 } knowledge_retrieval_ctx_t;
 
 static void
@@ -1998,7 +2000,27 @@ knowledge_retrieval_ctx_free(knowledge_retrieval_ctx_t *c)
   if(c->query != NULL)
     mem_free(c->query);
 
+  if(c->qvec != NULL)
+    mem_free(c->qvec);
+
   mem_free(c);
+}
+
+// Worker half of a retrieval: scan, then tell the caller. A failed embed
+// comes this way too, because the caller's callback may query as well.
+static void
+knowledge_retrieve_run(void *arg)
+{
+  knowledge_retrieval_ctx_t *c = arg;
+
+  if(c->qvec != NULL)
+    knowledge_retrieve_with_vec(c->corpus, c->query, c->model, c->dim,
+        c->qvec, c->top_k, c->lexical_k, c->cb, c->user);
+
+  else
+    c->cb(NULL, 0, c->user);
+
+  knowledge_retrieval_ctx_free(c);
 }
 
 static void
@@ -2006,19 +2028,18 @@ knowledge_retrieve_embed_done(const llm_embed_response_t *resp)
 {
   knowledge_retrieval_ctx_t *c = resp->user_data;
 
-  if(!resp->ok || resp->n_vectors < 1 || resp->dim == 0)
+  if(resp->ok && resp->n_vectors > 0 && resp->dim > 0)
   {
-    clam(CLAM_WARN, "knowledge", "retrieve embed failed: %s",
-        resp->error ? resp->error : "(no detail)");
-    c->cb(NULL, 0, c->user);
-    knowledge_retrieval_ctx_free(c);
-    return;
+    c->dim  = resp->dim;
+    c->qvec = mem_alloc("knowledge", "rag_qvec", c->dim * sizeof(*c->qvec));
+    memcpy(c->qvec, resp->vectors[0], c->dim * sizeof(*c->qvec));
   }
 
-  knowledge_retrieve_with_vec(c->corpus, c->query, c->model, resp->dim,
-      resp->vectors[0], c->top_k, c->lexical_k, c->cb, c->user);
+  else
+    clam(CLAM_WARN, "knowledge", "retrieve embed failed: %s",
+        resp->error ? resp->error : "(no detail)");
 
-  knowledge_retrieval_ctx_free(c);
+  inf_work_submit(INF_WORK_SEARCH, knowledge_retrieve_run, c);
 }
 
 bool
@@ -2052,13 +2073,15 @@ knowledge_retrieve(const char *corpus, const char *query,
   snprintf(c->corpus, sizeof(c->corpus), "%s", corpus);
   snprintf(c->model,  sizeof(c->model),  "%s", model);
 
-  // The lexical channel runs off the query text, on the embed
-  // callback's thread, long after the caller's buffer may be gone.
+  // The lexical channel runs off the query text, on the search worker,
+  // long after the caller's buffer may be gone.
   c->query = mem_strdup("knowledge", "rag_query", query);
   c->top_k     = top_k;
   c->lexical_k = lexical_k;
   c->cb    = cb;
   c->user  = user;
+  c->qvec  = NULL;
+  c->dim   = 0;
 
   memcpy(inputs, (const char *[1]){ query }, sizeof(inputs));
 

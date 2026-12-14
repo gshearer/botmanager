@@ -620,7 +620,7 @@ acq_feed_fetch_done(const curl_response_t *resp)
   memcpy(f->body, resp->body, f->body_len);
   f->body[f->body_len] = '\0';
 
-  inf_work_submit(acq_feed_process, f);
+  inf_work_submit(INF_WORK_STORE, acq_feed_process, f);
 }
 
 // Worker half of a fetch: parse the document and look each item up.

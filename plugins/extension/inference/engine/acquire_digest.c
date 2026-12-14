@@ -246,7 +246,7 @@ acquire_digest_done_cb(const llm_chat_response_t *r)
         "digest topic='%s' relevance=%u summary_len=%zu",
         ctx->topic_name, ctx->relevance, strlen(ctx->summary));
 
-  inf_work_submit(acquire_digest_deliver, ctx);
+  inf_work_submit(INF_WORK_STORE, acquire_digest_deliver, ctx);
 }
 
 const char *

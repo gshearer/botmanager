@@ -1,5 +1,5 @@
 // botmanager — MIT
-// The engine's worker: work a completion callback must not wait on.
+// The engine's workers: work a completion callback must not wait on.
 
 #define INF_WORK_INTERNAL
 #include "work_priv.h"
@@ -14,19 +14,20 @@
 #include <time.h>
 
 // Never destroyed: a late completion may still take the lock after stop.
-static pthread_mutex_t inf_work_mutex   = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  inf_work_cond    = PTHREAD_COND_INITIALIZER;
-static inf_work_t     *inf_work_head    = NULL;
-static inf_work_t     *inf_work_tail    = NULL;
-static uint32_t        inf_work_waiting = 0;
-static bool            inf_work_running = false;
-static bool            inf_work_stopped = false;
+static pthread_mutex_t  inf_work_mutex   = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t   inf_work_cond    = PTHREAD_COND_INITIALIZER;
+static bool             inf_work_stopped = false;
+static inf_work_queue_t inf_work_queues[INF_WORK__COUNT] = {
+  [INF_WORK_STORE]  = { .name = "inference_store"  },
+  [INF_WORK_SEARCH] = { .name = "inference_search" },
+};
 
 void
-inf_work_submit(inf_work_fn_t fn, void *arg)
+inf_work_submit(inf_work_lane_t lane, inf_work_fn_t fn, void *arg)
 {
-  inf_work_t *w = mem_alloc("inference", "work", sizeof(*w));
-  bool        start;
+  inf_work_queue_t *q = &inf_work_queues[lane];
+  inf_work_t       *w = mem_alloc("inference", "work", sizeof(*w));
+  bool              start;
 
   w->fn   = fn;
   w->arg  = arg;
@@ -42,26 +43,28 @@ inf_work_submit(inf_work_fn_t fn, void *arg)
     return;
   }
 
-  if(inf_work_tail != NULL)
-    inf_work_tail->next = w;
+  if(q->tail != NULL)
+    q->tail->next = w;
 
   else
-    inf_work_head = w;
+    q->head = w;
 
-  inf_work_tail = w;
-  inf_work_waiting++;
+  q->tail = w;
+  q->waiting++;
 
-  start            = !inf_work_running;
-  inf_work_running = true;
+  start      = !q->running;
+  q->running = true;
   pthread_mutex_unlock(&inf_work_mutex);
 
   if(start)
-    task_add("inference_work", TASK_THREAD, 100, inf_work_run, NULL);
+    task_add(q->name, TASK_THREAD, 100, inf_work_run, q);
 }
 
 static void
 inf_work_run(task_t *t)
 {
+  inf_work_queue_t *q = t->data;
+
   t->state = TASK_ENDED;
 
   for(;;)
@@ -69,22 +72,22 @@ inf_work_run(task_t *t)
     inf_work_t *w;
 
     pthread_mutex_lock(&inf_work_mutex);
-    w = inf_work_head;
+    w = q->head;
 
     if(w == NULL)
     {
-      inf_work_running = false;
+      q->running = false;
       pthread_cond_broadcast(&inf_work_cond);
       pthread_mutex_unlock(&inf_work_mutex);
       return;
     }
 
-    inf_work_head = w->next;
+    q->head = w->next;
 
-    if(inf_work_head == NULL)
-      inf_work_tail = NULL;
+    if(q->head == NULL)
+      q->tail = NULL;
 
-    inf_work_waiting--;
+    q->waiting--;
     pthread_mutex_unlock(&inf_work_mutex);
 
     w->fn(w->arg);
@@ -96,8 +99,8 @@ uint32_t
 inf_work_stop(void)
 {
   struct timespec deadline;
-  uint32_t        left;
-  bool            running;
+  uint32_t        left = 0;
+  bool            busy = false;
 
   clock_gettime(CLOCK_REALTIME, &deadline);
   deadline.tv_sec += INF_WORK_STOP_SECS;
@@ -105,18 +108,24 @@ inf_work_stop(void)
   pthread_mutex_lock(&inf_work_mutex);
   inf_work_stopped = true;
 
-  while(inf_work_running)
-    if(pthread_cond_timedwait(&inf_work_cond, &inf_work_mutex, &deadline)
-        == ETIMEDOUT)
-      break;
+  for(size_t i = 0; i < INF_WORK__COUNT; i++)
+  {
+    const inf_work_queue_t *q = &inf_work_queues[i];
 
-  left    = inf_work_waiting;
-  running = inf_work_running;
+    while(q->running)
+      if(pthread_cond_timedwait(&inf_work_cond, &inf_work_mutex, &deadline)
+          == ETIMEDOUT)
+        break;
+
+    left += q->waiting;
+    busy |= q->running;
+  }
+
   pthread_mutex_unlock(&inf_work_mutex);
 
-  if(running)
-    clam(CLAM_WARN, "inference", "worker still busy after %d s, %u piece(s)"
-        " of work behind it; the unload will refuse rather than crash",
+  if(busy)
+    clam(CLAM_WARN, "inference", "workers still busy after %d s, %u piece(s)"
+        " of work behind them; the unload will refuse rather than crash",
         INF_WORK_STOP_SECS, left);
 
   return(left);
