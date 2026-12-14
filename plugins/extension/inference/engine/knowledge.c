@@ -1571,6 +1571,9 @@ knowledge_build_corpus_in_clause(const knowledge_corpus_weight_t *w,
 // out of an 'english' tsvector already stemmed, so re-stemming them is
 // wrong, and 'simple' also spares us quoting whatever punctuation
 // survived into a lexeme.
+//
+// `df` is MATERIALIZED because PostgreSQL otherwise folds it into the last
+// SELECT and counts a term's chunks again for every chunk that matches it.
 #define KNOWLEDGE_LEXICAL_SQL \
     "WITH ql AS (" \
     "  SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', '%s'))" \
@@ -1578,7 +1581,7 @@ knowledge_build_corpus_in_clause(const knowledge_corpus_weight_t *w,
     "), tot AS (" \
     "  SELECT GREATEST(COUNT(*), 1)::float8 AS n" \
     "    FROM knowledge_chunks WHERE corpus IN %s" \
-    "), df AS (" \
+    "), df AS MATERIALIZED (" \
     "  SELECT ql.lexeme," \
     "         (SELECT COUNT(*) FROM knowledge_chunks k" \
     "           WHERE k.corpus IN %s" \
