@@ -89,7 +89,7 @@ static const cmd_decl_t show_contracts_decl = {
       "names, one row each with the name and description from the\n"
       "file's header. A file whose header does not parse is shown in\n"
       "red with the error. Only headers are read, never the body.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

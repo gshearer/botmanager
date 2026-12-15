@@ -454,7 +454,7 @@ static const cmd_decl_t feature_decl = {
       "  feature let weather show the UV index\n"
       "  feature --type change make dice default to a d6\n"
       "  feature status 42 completed",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = fr_cmd_feature,
@@ -476,7 +476,7 @@ static const cmd_decl_t bug_decl = {
       "\n"
       "Example:\n"
       "  bug weather -d shows yesterday as today",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = fr_cmd_bug,
@@ -498,7 +498,7 @@ static const cmd_decl_t feature_status_decl = {
       "Examples:\n"
       "  feature status 42 in-prog\n"
       "  feature status 42 completed",
-  .group       = USERNS_GROUP_OWNER,
+  .group       = NAMESPACE_GROUP_OWNER,
   .level       = 65535,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -524,7 +524,7 @@ static const cmd_decl_t feature_note_decl = {
       "Examples:\n"
       "  feature note 42 fixed in the weather rewrite\n"
       "  feature note 42 --clear",
-  .group       = USERNS_GROUP_OWNER,
+  .group       = NAMESPACE_GROUP_OWNER,
   .level       = 65535,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

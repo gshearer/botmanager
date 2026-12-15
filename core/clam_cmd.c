@@ -9,7 +9,7 @@
 #include "clam.h"
 #include "cmd.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -841,7 +841,7 @@ static const cmd_decl_t clam_decl = {
       "the messages you pick to one or more destinations until you\n"
       "unsubscribe or the daemon restarts; subscriptions are not saved.\n"
       "List them with show clam.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -870,7 +870,7 @@ static const cmd_decl_t clam_subscribe_decl = {
       "  clam subscribe warns 1\n"
       "  clam subscribe curl 7 ^curl botman:irc:#botman\n"
       "  clam subscribe all 2 - file:/tmp/botman-info.log",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -886,7 +886,7 @@ static const cmd_decl_t clam_unsubscribe_decl = {
   .name        = "unsubscribe",
   .usage       = "clam unsubscribe <name>",
   .description = "Remove a CLAM subscription by name",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -902,7 +902,7 @@ static const cmd_decl_t show_clam_decl = {
   .name        = "clam",
   .usage       = "show clam",
   .description = "List log subscriptions",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

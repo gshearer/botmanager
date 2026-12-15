@@ -68,7 +68,7 @@ void
 imagine_history_who(const cmd_ctx_t *ctx, img_hist_t *h)
 {
   const method_msg_t *m  = ctx->msg;
-  const userns_t     *ns = ctx->bot != NULL ? bot_get_userns(ctx->bot)
+  const namespace_t  *ns = ctx->bot != NULL ? bot_get_namespace(ctx->bot)
       : ctx->ns;
   method_inst_t      *inst;
 

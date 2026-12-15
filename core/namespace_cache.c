@@ -1,18 +1,18 @@
 // botmanager — MIT
 // In-memory MFA cache: pattern → (username, uuid), populated lazily from DB.
 
-#define USERNS_INTERNAL
-#include "userns.h"
+#define NAMESPACE_INTERNAL
+#include "namespace.h"
 #include "util.h"
 
 #include <string.h>
 
 // MFA cache management
 
-userns_cache_t *
-userns_cache_create(void)
+namespace_cache_t *
+namespace_cache_create(void)
 {
-  userns_cache_t *c = mem_alloc("userns", "mfa_cache", sizeof(*c));
+  namespace_cache_t *c = mem_alloc("namespace", "mfa_cache", sizeof(*c));
   memset(c, 0, sizeof(*c));
   pthread_rwlock_init(&c->lock, NULL);
   return(c);
@@ -20,7 +20,7 @@ userns_cache_create(void)
 
 // Free all entries and the cache itself.
 void
-userns_cache_destroy(userns_cache_t *c)
+namespace_cache_destroy(namespace_cache_t *c)
 {
   if(c == NULL)
     return;
@@ -50,7 +50,7 @@ userns_cache_destroy(userns_cache_t *c)
 
 // Clear all entries without destroying the cache.
 void
-userns_cache_clear(userns_cache_t *c)
+namespace_cache_clear(namespace_cache_t *c)
 {
   if(c == NULL)
     return;
@@ -74,16 +74,16 @@ userns_cache_clear(userns_cache_t *c)
 
 // Populate the cache from the database. Caller must hold write lock.
 void
-userns_cache_populate(userns_cache_t *c, uint32_t ns_id)
+namespace_cache_populate(namespace_cache_t *c, uint32_t ns_id)
 {
   char         sql[256];
   db_result_t *r;
 
-  userns_cache_clear(c);
+  namespace_cache_clear(c);
 
   snprintf(sql, sizeof(sql),
       "SELECT u.uuid, u.username, m.pattern "
-      "FROM userns_user u "
+      "FROM namespace_user u "
       "JOIN user_mfa m ON u.id = m.user_id "
       "WHERE u.ns_id = %u ORDER BY u.id, m.id",
       ns_id);
@@ -107,13 +107,13 @@ userns_cache_populate(userns_cache_t *c, uint32_t ns_id)
     if(uuid == NULL || username == NULL || pattern == NULL)
       continue;
 
-    e = mem_alloc("userns", "mfa_cache_entry", sizeof(*e));
+    e = mem_alloc("namespace", "mfa_cache_entry", sizeof(*e));
 
-    strlcpy(e->pattern, pattern, USERNS_MFA_PATTERN_SZ);
+    strlcpy(e->pattern, pattern, NAMESPACE_MFA_PATTERN_SZ);
 
-    strlcpy(e->username, username, USERNS_USER_SZ);
+    strlcpy(e->username, username, NAMESPACE_USER_SZ);
 
-    strlcpy(e->uuid, uuid, USERNS_UUID_SZ);
+    strlcpy(e->uuid, uuid, NAMESPACE_UUID_SZ);
 
     bucket = util_fnv1a_ci(pattern) % MFA_CACHE_BUCKETS;
     e->next = c->buckets[bucket];
@@ -126,32 +126,32 @@ userns_cache_populate(userns_cache_t *c, uint32_t ns_id)
 
 // Invalidate (repopulate) a namespace's cache.
 void
-userns_cache_invalidate(const userns_t *ns)
+namespace_cache_invalidate(const namespace_t *ns)
 {
-  userns_cache_t *c;
+  namespace_cache_t *c;
 
   if(ns == NULL || ns->mfa_cache == NULL)
     return;
 
-  c = (userns_cache_t *)ns->mfa_cache;
+  c = (namespace_cache_t *)ns->mfa_cache;
 
   pthread_rwlock_wrlock(&c->lock);
-  userns_cache_populate(c, ns->id);
+  namespace_cache_populate(c, ns->id);
   pthread_rwlock_unlock(&c->lock);
 }
 
 void
-userns_cache_ensure(userns_t *ns)
+namespace_cache_ensure(namespace_t *ns)
 {
-  userns_cache_t *c;
+  namespace_cache_t *c;
 
   if(ns->mfa_cache != NULL)
     return;
 
-  c = userns_cache_create();
+  c = namespace_cache_create();
 
   pthread_rwlock_wrlock(&c->lock);
-  userns_cache_populate(c, ns->id);
+  namespace_cache_populate(c, ns->id);
   pthread_rwlock_unlock(&c->lock);
 
   ns->mfa_cache = c;

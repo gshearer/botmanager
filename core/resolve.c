@@ -1114,7 +1114,7 @@ static const cmd_decl_t resolve_decl = {
       "  resolve google.com -v\n"
       "  resolve 8.8.8.8\n"
       "  resolve 2001:4860:4860::8888",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = resolve_cmd_resolve,

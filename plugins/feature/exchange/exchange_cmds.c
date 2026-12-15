@@ -28,7 +28,7 @@
 #include "cmd.h"
 #include "colors.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -388,7 +388,7 @@ static const cmd_decl_t exchange_decl = {
       "\n"
       "Example:\n"
       "  exchange tickers kraken",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -410,7 +410,7 @@ static const cmd_decl_t exchange_tickers_decl = {
       "\n"
       "Example:\n"
       "  exchange tickers coinbase",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

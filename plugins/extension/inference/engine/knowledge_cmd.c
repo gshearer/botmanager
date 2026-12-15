@@ -7,7 +7,7 @@
 #include "cmd.h"
 #include "colors.h"
 #include "db.h"
-#include "userns.h"
+#include "namespace.h"
 #include "method.h"
 #include "util.h"
 
@@ -491,7 +491,7 @@ static const cmd_decl_t knowledge_decl = {
   .name        = "knowledge",
   .usage       = "knowledge",
   .description = "Knowledge corpus administration",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -523,7 +523,7 @@ static const cmd_decl_t knowledge_ingest_decl = {
       "Examples:\n"
       "  knowledge ingest archwiki /srv/archwiki https://wiki.archlinux.org/title\n"
       "  knowledge ingest notes https://example.com/release-notes",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -539,7 +539,7 @@ static const cmd_decl_t knowledge_corpus_decl = {
   .name        = "corpus",
   .usage       = "knowledge corpus",
   .description = "Create, delete or prune a corpus",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -560,7 +560,7 @@ static const cmd_decl_t knowledge_corpus_upsert_decl = {
       "\n"
       "Example:\n"
       "  knowledge corpus upsert hedgehogg_acquired",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -583,7 +583,7 @@ static const cmd_decl_t knowledge_corpus_del_decl = {
       "\n"
       "Example:\n"
       "  knowledge corpus del scratch",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -614,7 +614,7 @@ static const cmd_decl_t knowledge_corpus_prune_decl = {
       "\n"
       "Example:\n"
       "  knowledge corpus prune hedgehogg_acquired https://www.coindesk.com/",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -638,7 +638,7 @@ static const cmd_decl_t knowledge_stats_decl = {
       "Examples:\n"
       "  knowledge stats\n"
       "  knowledge stats archwiki",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -654,7 +654,7 @@ static const cmd_decl_t show_knowledge_decl = {
   .name        = "knowledge",
   .usage       = "show knowledge",
   .description = "Show knowledge subsystem state",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -668,7 +668,7 @@ static const cmd_decl_t show_knowledge_corpora_decl = {
   .name        = "corpora",
   .usage       = "show knowledge corpora",
   .description = "List all ingested corpora",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -687,7 +687,7 @@ static const cmd_decl_t show_knowledge_corpus_decl = {
       "\n"
       "Example:\n"
       "  show knowledge corpus archwiki",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

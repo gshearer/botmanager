@@ -825,7 +825,7 @@ static const cmd_decl_t show_bot_reception_decl = {
       "Examples:\n"
       "  show bot mybot reception\n"
       "  show bot mybot reception 30",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -24,7 +24,7 @@
 #include "market.h"
 #include "dl_commands.h"
 #include "wm_exch_query.h"
-#include "userns.h"
+#include "namespace.h"
 #include "exchange_api.h"
 #include "cmd.h"
 #include "colors.h"
@@ -291,7 +291,7 @@ static const cmd_decl_t show_whenmoon_orders_decl = {
       "Examples:\n"
       "  show whenmoon orders\n"
       "  show whenmoon orders coinbase",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -312,7 +312,7 @@ static const cmd_decl_t show_whenmoon_exchange_decl = {
       "Examples:\n"
       "  show whenmoon exchange\n"
       "  show whenmoon exchange kraken",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

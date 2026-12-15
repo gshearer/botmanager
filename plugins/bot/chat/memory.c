@@ -11,7 +11,7 @@
 #include "inference.h"
 #include "method.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -783,8 +783,8 @@ memory_ensure_tables(void)
   memory_run_ddl(
       "CREATE TABLE IF NOT EXISTS conversation_log ("
       " id         BIGSERIAL    PRIMARY KEY,"
-      " user_id    INTEGER      REFERENCES userns_user(id) ON DELETE SET NULL,"
-      " ns_id      INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " user_id    INTEGER      REFERENCES namespace_user(id) ON DELETE SET NULL,"
+      " ns_id      INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " bot_name   VARCHAR(64)  NOT NULL,"
       " method     VARCHAR(64)  NOT NULL,"
       " channel    VARCHAR(128) NOT NULL DEFAULT '',"
@@ -849,7 +849,7 @@ memory_ensure_tables(void)
 // Dossier-keyed facts
 //
 // The only fact store. Facts hang off dossier.id -- what the bot has
-// learned about a human -- never off userns_user.id, which identifies
+// learned about a human -- never off namespace_user.id, which identifies
 // an auth principal and says nothing about who was talking.
 //
 // Facts carry no embeddings: they are retrieved by dossier id, and only

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #define BOT_NAME_SZ       64
 
@@ -104,14 +104,14 @@ bool bot_bind_method(bot_inst_t *inst, const char *method_name,
 bool bot_unbind_method(bot_inst_t *inst, const char *method_name);
 
 // Can only be called while CREATED. The namespace must already exist
-// (use userns_find). ns_name NULL clears.
-bool bot_set_userns(bot_inst_t *inst, const char *ns_name);
+// (use namespace_find). ns_name NULL clears.
+bool bot_set_namespace(bot_inst_t *inst, const char *ns_name);
 
-userns_t *bot_get_userns(const bot_inst_t *inst);
+namespace_t *bot_get_namespace(const bot_inst_t *inst);
 
-// Clear the userns pointer on all bots bound to the named namespace.
+// Clear the namespace pointer on all bots bound to the named namespace.
 // Used when a namespace is deleted. Works regardless of bot state.
-void bot_clear_userns(const char *ns_name);
+void bot_clear_namespace(const char *ns_name);
 
 // Stateless per-message identity resolution: exact temporary-MFA
 // match first (lazy expiry — the one-time "identity expired" notice
@@ -135,7 +135,7 @@ void bot_identity_gone(bot_inst_t *inst, method_inst_t *method,
     const char *metadata);
 
 // Attempt user discovery from an MFA string. If the bot has user
-// discovery enabled (bot.<name>.userdiscovery != 0), a user namespace
+// discovery enabled (bot.<name>.userdiscovery != 0), a namespace
 // bound, and the MFA string does not match any existing user, auto-
 // creates a user from the handle portion of the MFA string, adds the
 // MFA pattern, and returns the new username (static buffer).
@@ -160,7 +160,7 @@ void bot_get_stats(bot_stats_t *out);
 // bot_driver_name() and there is only one of those.
 typedef void (*bot_iter_cb_t)(const char *name, const char *method_kinds,
     bot_state_t state, uint32_t method_count,
-    const char *userns_name, uint64_t cmd_count, time_t last_activity,
+    const char *namespace_name, uint64_t cmd_count, time_t last_activity,
     void *data);
 
 void bot_iterate(bot_iter_cb_t cb, void *data);
@@ -477,7 +477,7 @@ void bot_audit_iterate_bindings(bot_audit_cb_t cb, void *data);
 bool bot_ensure_tables(void);
 
 // Restore bot instances from database. Creates instances, binds
-// methods, sets user namespaces, and auto-starts previously running
+// methods, sets namespaces, and auto-starts previously running
 // bots. Must be called after plugins are started and KV is loaded.
 bool bot_restore(void);
 
@@ -580,11 +580,11 @@ struct bot_inst
   // atomicity. Lifetime is a separate question, and `refs` below is its
   // answer.
   const bot_driver_t * _Atomic driver;
-  void * _Atomic         handle;       // driver-specific state
+  void * _Atomic         handle;         // driver-specific state
   _Atomic bot_state_t    state;
-  bot_method_t          *methods;      // linked list of bound methods
+  bot_method_t          *methods;        // linked list of bound methods
   uint32_t               method_count;
-  userns_t              *userns;       // optional user namespace
+  namespace_t           *namespace;      // optional namespace
   // The three counters below are written from a method's delivery
   // thread and read from a command thread, so every access to them
   // goes through __atomic_* with relaxed ordering — never a plain

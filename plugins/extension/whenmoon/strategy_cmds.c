@@ -14,7 +14,7 @@
 #include "colors.h"
 #include "common.h"
 #include "kv.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <inttypes.h>
 #include <stdint.h>
@@ -664,7 +664,7 @@ static const cmd_decl_t whenmoon_strategy_decl = {
       "Examples:\n"
       "  whenmoon strategy attach coinbase-btc-usd example_sma_cross\n"
       "  whenmoon strategy reload example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -692,7 +692,7 @@ static const cmd_decl_t whenmoon_strategy_attach_decl = {
       "\n"
       "Example:\n"
       "  whenmoon strategy attach coinbase-btc-usd example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -714,7 +714,7 @@ static const cmd_decl_t whenmoon_strategy_detach_decl = {
       "\n"
       "Example:\n"
       "  whenmoon strategy detach coinbase-btc-usd example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -738,7 +738,7 @@ static const cmd_decl_t whenmoon_strategy_reload_decl = {
       "\n"
       "Example:\n"
       "  whenmoon strategy reload example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -761,7 +761,7 @@ static const cmd_decl_t show_whenmoon_strategy_decl = {
       "Examples:\n"
       "  show whenmoon strategy\n"
       "  show whenmoon strategy example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

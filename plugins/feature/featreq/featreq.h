@@ -6,7 +6,7 @@
 // `show feature` reads the board back, `feature status` moves a row
 // along and `feature note` writes the answer onto it. The table is
 // GLOBAL — one board for the whole daemon, not one
-// per userns — because a request is about the software, not about the
+// per namespace — because a request is about the software, not about the
 // room it was mentioned in.
 
 // ---- Public-facing: nothing. Everything below is internal, gated on
@@ -21,7 +21,7 @@
 #include "db.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stddef.h>
 #include <stdint.h>

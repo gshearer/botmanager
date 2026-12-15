@@ -82,8 +82,8 @@ dossier_ensure_tables(void)
   dossier_run_ddl(
       "CREATE TABLE IF NOT EXISTS dossier ("
       " id             BIGSERIAL    PRIMARY KEY,"
-      " ns_id          INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
-      " user_id        INTEGER               REFERENCES userns_user(id) ON DELETE SET NULL,"
+      " ns_id          INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
+      " user_id        INTEGER               REFERENCES namespace_user(id) ON DELETE SET NULL,"
       " display_label  VARCHAR(128) NOT NULL DEFAULT '',"
       " first_seen     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
       " last_seen      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
@@ -480,7 +480,7 @@ dossier_resolve(uint32_t ns_id, const dossier_sig_t *sig,
   return(0);
 }
 
-// Attach / detach userns_user link
+// Attach / detach namespace_user link
 
 bool
 dossier_set_user(dossier_id_t dossier_id, int user_id)
@@ -1129,7 +1129,7 @@ dossier_find_mentions(uint32_t ns_id, const char *method_kind,
   if(n_tokens == 0) return(0);
 
   // Candidate dossiers: seen anywhere in ns_id within window. The
-  // namespace is the identity boundary (users are scoped to userns),
+  // namespace is the identity boundary (users are scoped to namespace),
   // so dossiers are too -- channel scoping would be wrong on methods
   // where the same display name is network-unique (e.g. IRC nicks).
   if(window_secs > 0)

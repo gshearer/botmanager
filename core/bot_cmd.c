@@ -668,7 +668,7 @@ admin_cmd_bot(const cmd_ctx_t *ctx)
 static void
 show_bots_cb(const char *name, const char *method_kinds,
     bot_state_t state, uint32_t method_count,
-    const char *userns_name, uint64_t cmd_count, time_t last_activity,
+    const char *namespace_name, uint64_t cmd_count, time_t last_activity,
     void *data)
 {
   bot_cmd_list_state_t *st = data;
@@ -694,7 +694,7 @@ show_bots_cb(const char *name, const char *method_kinds,
       (method_kinds != NULL && method_kinds[0] != '\0') ? method_kinds : "-",
       state_color, bot_state_name(state),
       (unsigned long)cmd_count,
-      userns_name ? userns_name : CLR_GRAY "\xe2\x80\x94" CLR_RESET);
+      namespace_name ? namespace_name : CLR_GRAY "\xe2\x80\x94" CLR_RESET);
 
   cmd_reply(st->ctx, line);
   st->count++;
@@ -1096,9 +1096,9 @@ cmd_show_bot(const cmd_ctx_t *ctx)
     cmd_reply(ctx, line);
   }
 
-  // User namespace.
+  // Namespace.
   {
-    const char *ns = inst->userns ? inst->userns->name : NULL;
+    const char *ns = inst->namespace ? inst->namespace->name : NULL;
 
     snprintf(line, sizeof(line),
         "  " CLR_CYAN "Namespace:" CLR_RESET "  %s",
@@ -1234,7 +1234,7 @@ static const cmd_decl_t bot_decl = {
       "Creates, starts, stops and removes bots, and runs the verbs a\n"
       "bot's plugins offer: bot <name> <verb> [args...]. help bot lists\n"
       "those verbs; help bot <name> lists the ones that bot can reach.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1255,7 +1255,7 @@ static const cmd_decl_t bot_add_decl = {
       "\n"
       "Example:\n"
       "  bot add mybot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1277,7 +1277,7 @@ static const cmd_decl_t bot_del_decl = {
       "\n"
       "Example:\n"
       "  bot del mybot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1301,7 +1301,7 @@ static const cmd_decl_t bot_start_decl = {
       "\n"
       "Example:\n"
       "  bot start mybot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1323,7 +1323,7 @@ static const cmd_decl_t bot_stop_decl = {
       "\n"
       "Example:\n"
       "  bot stop mybot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1345,7 +1345,7 @@ static const cmd_decl_t bot_addmethod_decl = {
       "\n"
       "Example:\n"
       "  bot addmethod mybot irc",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1367,7 +1367,7 @@ static const cmd_decl_t bot_delmethod_decl = {
       "\n"
       "Example:\n"
       "  bot delmethod mybot irc",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1387,7 +1387,7 @@ static const cmd_decl_t show_bots_decl = {
       "Shows a table of every bot with its methods, state (RUNNING\n"
       "or CREATED, which means stopped), commands run, and user\n"
       "namespace.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1413,7 +1413,7 @@ static const cmd_decl_t show_bot_decl = {
       "  show bot botman\n"
       "  show bot botman core\n"
       "  show bot botman model",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1437,7 +1437,7 @@ static const cmd_decl_t say_decl = {
       "\n"
       "Example:\n"
       "  say botman #botman back in five minutes",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1462,8 +1462,8 @@ static const cmd_decl_t quit_decl = {
       "\n"
       "Example:\n"
       "  quit rebuilding the kraken feed, back in two minutes",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = admin_cmd_quit,

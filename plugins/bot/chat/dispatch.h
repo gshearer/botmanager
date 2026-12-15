@@ -6,7 +6,7 @@
 // per-bot `behavior.chat.enabled` toggle is on.
 //
 // Layering (PTREE-6): this TU is the plugin's downward-facing half. It
-// speaks to the core bot/cmd/method/userns interfaces and NEVER calls
+// speaks to the core bot/cmd/method/namespace interfaces and NEVER calls
 // into the NL half. The NL half reaches commands only through the core
 // cmd registry (cmd_permits + cmd_dispatch_resolved), never into here.
 // Keep that direction — it is the in-module image of PLUGIN.md Rule 2.
@@ -67,12 +67,12 @@ void text_dispatch_summary(const cmd_ctx_t *ctx, bot_inst_t *bot);
 #include "common.h"
 #include "kv.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 // Argument descriptors for the authentication commands.
 static const cmd_arg_desc_t text_ad_identify[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "password", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "password", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t text_ad_register[] = {

@@ -1873,7 +1873,7 @@ soul_ensure_schema(void)
   (void)db_exec(
       "CREATE TABLE IF NOT EXISTS chat_soul_claims ("
       " claim_key  VARCHAR(256) NOT NULL,"
-      " ns_id      INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id      INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " claimed_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),"
       " expires    TIMESTAMPTZ,"
       " PRIMARY KEY(claim_key, ns_id)"

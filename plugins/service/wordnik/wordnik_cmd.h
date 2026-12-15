@@ -27,7 +27,7 @@ void wordnik_cmd_unregister(void);
 #include "common.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include "wordnik_api.h"
 

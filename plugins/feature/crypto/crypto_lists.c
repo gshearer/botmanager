@@ -1,5 +1,5 @@
 // botmanager — MIT
-// Per-userns crypto symbol lists: the storage behind `!crypto @name`.
+// Per-namespace crypto symbol lists: the storage behind `!crypto @name`.
 // Symbols are charset-validated before storage (the set deliberately
 // excludes the comma that delimits them) and every user-originated value
 // is routed through db_escape before it touches a query; the only

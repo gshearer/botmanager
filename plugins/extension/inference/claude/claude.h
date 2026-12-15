@@ -43,7 +43,7 @@
 #include "plugin.h"
 #include "proc.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <limits.h>
 #include <pthread.h>

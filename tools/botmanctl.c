@@ -710,7 +710,7 @@ print_usage(const char *prog)
   printf("  -A <bot>    Attach to a bot: stream its observe-trace\n");
   printf("              (sugar for -S 3 -r 'bot=<bot>\\b')\n");
   printf("  -u <user>   Dispatch commands asserting this username\n");
-  printf("              (default: @owner; used to test userns perms)\n");
+  printf("              (default: @owner; used to test namespace perms)\n");
   printf("  -w <ms>     After the response, keep printing late output for <ms>\n");
   printf("              (async commands answer after the prompt returns; default 0)\n");
   printf("  -h          Show this help\n");

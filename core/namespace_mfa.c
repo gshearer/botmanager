@@ -1,8 +1,8 @@
 // botmanager — MIT
 // Multi-MFA pattern management and glob matching over handle!user@host.
 
-#define USERNS_INTERNAL
-#include "userns.h"
+#define NAMESPACE_INTERNAL
+#include "namespace.h"
 
 #include <fnmatch.h>
 #include <string.h>
@@ -27,7 +27,7 @@ validate_mfa_pattern(const char *pattern)
     return(FAIL);
 
   len = strlen(pattern);
-  if(len >= USERNS_MFA_PATTERN_SZ)
+  if(len >= NAMESPACE_MFA_PATTERN_SZ)
     return(FAIL);
 
   // Find the '!' separator between handle and username.
@@ -60,9 +60,9 @@ validate_mfa_pattern(const char *pattern)
 }
 
 // Add an MFA pattern for a user. Pattern must be in handle!user@host
-// format and pass security constraints. Limited by core.userns.max_mfa.
+// format and pass security constraints. Limited by core.namespace.max_mfa.
 bool
-userns_user_add_mfa(const userns_t *ns, const char *username,
+namespace_user_add_mfa(const namespace_t *ns, const char *username,
     const char *pattern)
 {
   uint32_t user_id;
@@ -70,21 +70,21 @@ userns_user_add_mfa(const userns_t *ns, const char *username,
   char sql[512];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || username == NULL || pattern == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL || pattern == NULL)
     return(FAIL);
 
   if(validate_mfa_pattern(pattern) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns_user_add_mfa",
+    clam(CLAM_WARN, "namespace_user_add_mfa",
         "invalid MFA pattern '%s' for '%s' in '%s'",
         pattern, username, ns->name);
     return(FAIL);
   }
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
   if(user_id == 0)
   {
-    clam(CLAM_WARN, "userns_user_add_mfa",
+    clam(CLAM_WARN, "namespace_user_add_mfa",
         "user '%s' not found in '%s'", username, ns->name);
     return(FAIL);
   }
@@ -104,11 +104,11 @@ userns_user_add_mfa(const userns_t *ns, const char *username,
       const char *cnt = db_result_get(cr, 0, 0);
       uint32_t count = (cnt != NULL) ? (uint32_t)strtoul(cnt, NULL, 10) : 0;
 
-      if(count >= userns_cfg.max_mfa)
+      if(count >= namespace_cfg.max_mfa)
       {
-        clam(CLAM_WARN, "userns_user_add_mfa",
+        clam(CLAM_WARN, "namespace_user_add_mfa",
             "MFA limit (%u) reached for '%s' in '%s'",
-            userns_cfg.max_mfa, username, ns->name);
+            namespace_cfg.max_mfa, username, ns->name);
         db_result_free(cr);
         return(FAIL);
       }
@@ -131,7 +131,7 @@ userns_user_add_mfa(const userns_t *ns, const char *username,
   r = db_result_alloc();
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns_user_add_mfa",
+    clam(CLAM_WARN, "namespace_user_add_mfa",
         "cannot add MFA pattern for '%s' in '%s': %s",
         username, ns->name, r->error);
     db_result_free(r);
@@ -140,16 +140,16 @@ userns_user_add_mfa(const userns_t *ns, const char *username,
 
   db_result_free(r);
 
-  clam(CLAM_INFO, "userns_user_add_mfa",
+  clam(CLAM_INFO, "namespace_user_add_mfa",
       "added MFA pattern '%s' for '%s' in '%s'",
       pattern, username, ns->name);
 
-  userns_cache_invalidate(ns);
+  namespace_cache_invalidate(ns);
   return(SUCCESS);
 }
 
 bool
-userns_user_remove_mfa(const userns_t *ns, const char *username,
+namespace_user_remove_mfa(const namespace_t *ns, const char *username,
     const char *pattern)
 {
   uint32_t user_id;
@@ -158,13 +158,13 @@ userns_user_remove_mfa(const userns_t *ns, const char *username,
   db_result_t *r;
   bool removed;
 
-  if(!userns_ready || ns == NULL || username == NULL || pattern == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL || pattern == NULL)
     return(FAIL);
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
   if(user_id == 0)
   {
-    clam(CLAM_WARN, "userns_user_remove_mfa",
+    clam(CLAM_WARN, "namespace_user_remove_mfa",
         "user '%s' not found in '%s'", username, ns->name);
     return(FAIL);
   }
@@ -182,7 +182,7 @@ userns_user_remove_mfa(const userns_t *ns, const char *username,
   r = db_result_alloc();
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns_user_remove_mfa",
+    clam(CLAM_WARN, "namespace_user_remove_mfa",
         "cannot remove MFA pattern for '%s' in '%s': %s",
         username, ns->name, r->error);
     db_result_free(r);
@@ -194,32 +194,32 @@ userns_user_remove_mfa(const userns_t *ns, const char *username,
 
   if(!removed)
   {
-    clam(CLAM_WARN, "userns_user_remove_mfa",
+    clam(CLAM_WARN, "namespace_user_remove_mfa",
         "MFA pattern '%s' not found for '%s' in '%s'",
         pattern, username, ns->name);
     return(FAIL);
   }
 
-  clam(CLAM_INFO, "userns_user_remove_mfa",
+  clam(CLAM_INFO, "namespace_user_remove_mfa",
       "removed MFA pattern '%s' for '%s' in '%s'",
       pattern, username, ns->name);
 
-  userns_cache_invalidate(ns);
+  namespace_cache_invalidate(ns);
   return(SUCCESS);
 }
 
 void
-userns_user_list_mfa(const userns_t *ns, const char *username,
-    userns_mfa_iter_cb_t cb, void *data)
+namespace_user_list_mfa(const namespace_t *ns, const char *username,
+    namespace_mfa_iter_cb_t cb, void *data)
 {
   uint32_t user_id;
   char sql[128];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || username == NULL || cb == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL || cb == NULL)
     return;
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
   if(user_id == 0)
     return;
 
@@ -250,9 +250,9 @@ userns_user_list_mfa(const userns_t *ns, const char *username,
 // Decomposed MFA triple: handle, user, host.
 typedef struct
 {
-  char handle[USERNS_MFA_PATTERN_SZ];
-  char user[USERNS_MFA_PATTERN_SZ];
-  char host[USERNS_MFA_PATTERN_SZ];
+  char handle[NAMESPACE_MFA_PATTERN_SZ];
+  char user[NAMESPACE_MFA_PATTERN_SZ];
+  char host[NAMESPACE_MFA_PATTERN_SZ];
 } mfa_parts_t;
 
 static bool
@@ -274,9 +274,9 @@ parse_mfa_string(const char *str, mfa_parts_t *out)
   user_len   = (size_t)(at - (bang + 1));
   host_len   = strlen(at + 1);
 
-  if(handle_len >= USERNS_MFA_PATTERN_SZ ||
-     user_len   >= USERNS_MFA_PATTERN_SZ ||
-     host_len   >= USERNS_MFA_PATTERN_SZ)
+  if(handle_len >= NAMESPACE_MFA_PATTERN_SZ ||
+     user_len   >= NAMESPACE_MFA_PATTERN_SZ ||
+     host_len   >= NAMESPACE_MFA_PATTERN_SZ)
     return(FAIL);
 
   memcpy(out->handle, str, handle_len);
@@ -319,16 +319,17 @@ match_entry(const mfa_cache_entry_t *e, const mfa_parts_t *in)
 // under a READ lock — concurrent matchers would otherwise share one buffer
 // and misattribute each other's users on the auth surface.
 const char *
-userns_mfa_match(const userns_t *ns, const char *mfa_string)
+namespace_mfa_match(const namespace_t *ns, const char *mfa_string)
 {
-  userns_cache_t *c;
+  namespace_cache_t *c;
   mfa_parts_t in;
-  static _Thread_local char matched_user[USERNS_USER_SZ];
+  static _Thread_local char matched_user[NAMESPACE_USER_SZ];
 
-  if(!userns_ready || ns == NULL || mfa_string == NULL || mfa_string[0] == '\0')
+  if(!namespace_ready || ns == NULL || mfa_string == NULL
+      || mfa_string[0] == '\0')
     return(NULL);
 
-  c = (userns_cache_t *)ns->mfa_cache;
+  c = (namespace_cache_t *)ns->mfa_cache;
   if(c == NULL)
     return(NULL);
 
@@ -346,10 +347,10 @@ userns_mfa_match(const userns_t *ns, const char *mfa_string)
         continue;
 
       // Match found.
-      strlcpy(matched_user, e->username, USERNS_USER_SZ);
+      strlcpy(matched_user, e->username, NAMESPACE_USER_SZ);
 
       pthread_rwlock_unlock(&c->lock);
-      __atomic_add_fetch(&userns_stat_mfa_matches, 1, __ATOMIC_RELAXED);
+      __atomic_add_fetch(&namespace_stat_mfa_matches, 1, __ATOMIC_RELAXED);
       return(matched_user);
     }
   }
@@ -359,18 +360,18 @@ userns_mfa_match(const userns_t *ns, const char *mfa_string)
 }
 
 bool
-userns_user_mfa_match(const userns_t *ns, const char *username,
+namespace_user_mfa_match(const namespace_t *ns, const char *username,
     const char *mfa_string)
 {
-  userns_cache_t *c;
+  namespace_cache_t *c;
   mfa_parts_t in;
   bool found = false;
 
-  if(!userns_ready || ns == NULL || username == NULL ||
+  if(!namespace_ready || ns == NULL || username == NULL ||
      mfa_string == NULL || mfa_string[0] == '\0')
     return(false);
 
-  c = (userns_cache_t *)ns->mfa_cache;
+  c = (namespace_cache_t *)ns->mfa_cache;
   if(c == NULL)
     return(false);
 
@@ -399,7 +400,7 @@ userns_user_mfa_match(const userns_t *ns, const char *username,
 }
 
 bool
-userns_user_has_mfa(const userns_t *ns, const char *username)
+namespace_user_has_mfa(const namespace_t *ns, const char *username)
 {
   uint32_t user_id;
   char sql[128];
@@ -407,10 +408,10 @@ userns_user_has_mfa(const userns_t *ns, const char *username)
   const char *cnt;
   uint32_t count;
 
-  if(!userns_ready || ns == NULL || username == NULL || username[0] == '\0')
+  if(!namespace_ready || ns == NULL || username == NULL || username[0] == '\0')
     return(false);
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
   if(user_id == 0)
     return(false);
 

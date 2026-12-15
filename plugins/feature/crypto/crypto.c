@@ -8,7 +8,7 @@
 
 #include "colors.h"
 #include "display.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -575,9 +575,9 @@ static bool
 crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
     const crypto_largs_t *la)
 {
-  userns_t *ns = NULL;
-  char      err[CRYPTO_REPLY_SZ];
-  uint8_t   i;
+  namespace_t *ns = NULL;
+  char         err[CRYPTO_REPLY_SZ];
+  uint8_t      i;
 
   for(i = 0; i < la->nitems; i++)
   {
@@ -618,7 +618,7 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
       return(false);
     }
 
-    if(ns == NULL && (ns = userns_session_resolve(ctx)) == NULL)
+    if(ns == NULL && (ns = namespace_session_resolve(ctx)) == NULL)
       return(false);   // the resolver already replied
 
     rc = crypto_lists_get(ns->id, it->text, &set);
@@ -675,17 +675,17 @@ crypto_expand(const cmd_ctx_t *ctx, crypto_req_t *req,
   return(true);
 }
 
-// --add / --del. Lists are userns-scoped, so every operation needs a
+// --add / --del. Lists are namespace-scoped, so every operation needs a
 // namespace; mutating one additionally needs a known user. Reading them
 // is `show crypto list` below.
 static void
 crypto_list_cmd(const cmd_ctx_t *ctx, const crypto_largs_t *la)
 {
-  userns_t *ns = userns_session_resolve(ctx);
-  char      line[CRYPTO_REPLY_SZ];
-  uint8_t   changed = 0;
-  uint8_t   total   = 0;
-  bool      dropped = false;
+  namespace_t *ns = namespace_session_resolve(ctx);
+  char         line[CRYPTO_REPLY_SZ];
+  uint8_t      changed = 0;
+  uint8_t      total   = 0;
+  bool         dropped = false;
   crypto_list_rc_t rc;
 
   if(ns == NULL)   // the resolver already replied
@@ -1670,7 +1670,7 @@ crypto_show_cmd(const cmd_ctx_t *ctx)
 static void
 crypto_show_list_cmd(const cmd_ctx_t *ctx)
 {
-  userns_t         *ns = userns_session_resolve(ctx);
+  namespace_t      *ns = namespace_session_resolve(ctx);
   char              line[CRYPTO_REPLY_SZ];
   char              body[CRYPTO_REPLY_SZ - 64];   // leaves room for the heading
   char              name[CRYPTO_LIST_NAME_SZ] = "";
@@ -1817,7 +1817,7 @@ static const cmd_decl_t show_crypto_decl = {
       "\n"
       "Example:\n"
       "  show crypto list",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = crypto_show_cmd,
@@ -1838,7 +1838,7 @@ static const cmd_decl_t show_crypto_list_decl = {
       "Examples:\n"
       "  show crypto list\n"
       "  show crypto list bags",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = crypto_show_list_cmd,

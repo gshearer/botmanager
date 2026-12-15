@@ -429,7 +429,7 @@ static const cmd_decl_t show_memory_decl = {
       "Lists the daemon's tracked heap allocations grouped by module\n"
       "and purpose, with counts and bytes. This is process memory, not\n"
       "what the bots remember about people (see show memstore).",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

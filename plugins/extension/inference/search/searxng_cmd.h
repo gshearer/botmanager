@@ -15,7 +15,7 @@
 #include "plugin.h"
 #include "alloc.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include "searxng_api.h"
 #include "shorturl_api.h"

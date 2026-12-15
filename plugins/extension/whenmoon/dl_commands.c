@@ -17,7 +17,7 @@
 #include "cmd.h"
 #include "colors.h"
 #include "common.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -695,7 +695,7 @@ static const cmd_decl_t whenmoon_download_decl = {
       "  whenmoon download coinbase-btc-usd\n"
       "  whenmoon download coinbase-btc-usd 2025-01-01 2025-03-31\n"
       "  whenmoon download cancel 42",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -714,7 +714,7 @@ static const cmd_decl_t show_whenmoon_download_decl = {
       "\n"
       "Example:\n"
       "  show whenmoon download status",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -734,7 +734,7 @@ static const cmd_decl_t show_whenmoon_download_status_decl = {
       "\n"
       "Example:\n"
       "  show whenmoon download status",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -759,7 +759,7 @@ static const cmd_decl_t show_whenmoon_download_candles_decl = {
       "Example:\n"
       "  show whenmoon download candles coinbase-btc-usd 2025-03-01"
       " 2025-03-02",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

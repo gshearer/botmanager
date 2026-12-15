@@ -26,7 +26,7 @@
 #include "db.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdint.h>
 
@@ -57,7 +57,7 @@
 typedef struct
 {
   int64_t id;
-  char    sender[USERNS_USER_SZ];
+  char    sender[NAMESPACE_USER_SZ];
   char    body  [NOTE_BODY_SZ];
   time_t  created;
 } note_row_t;

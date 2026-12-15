@@ -1866,8 +1866,8 @@ chatbot_start(void *handle)
 {
   chatbot_state_t *st = handle;
   uint32_t interval;
-  userns_t *ns;
-  uint32_t  ns_id;
+  namespace_t *ns;
+  uint32_t     ns_id;
   const char *botname;
 
   if(st == NULL) return(SUCCESS);
@@ -1878,7 +1878,7 @@ chatbot_start(void *handle)
 
   chatbot_vision_register_channels(st);
 
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
   ns_id = ns != NULL ? ns->id : 0;
   if(ns_id == 0)
     return(SUCCESS);
@@ -2117,12 +2117,12 @@ chatbot_resolve_dossier(chatbot_state_t *st, const method_msg_t *msg)
   const char *matched_user;
   uint32_t    matched_uid;
   const char *method_kind;
-  userns_t *ns;
+  namespace_t *ns;
 
   if(st == NULL || msg == NULL || msg->inst == NULL)
     return(0);
 
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
   if(ns == NULL)
     return(0);
 
@@ -2143,9 +2143,9 @@ chatbot_resolve_dossier(chatbot_state_t *st, const method_msg_t *msg)
   matched_uid = 0;
   if(msg->metadata[0] != '\0')
   {
-    matched_user = userns_mfa_match(ns, msg->metadata);
+    matched_user = namespace_mfa_match(ns, msg->metadata);
     if(matched_user != NULL)
-      matched_uid = userns_user_id(ns, matched_user);
+      matched_uid = namespace_user_id(ns, matched_user);
   }
 
   // Anonymous-dossier toggle: when off, only MFA-matched senders get
@@ -2189,17 +2189,17 @@ chatbot_handle_nick_change(chatbot_state_t *st, const method_msg_t *msg)
   dossier_sig_t old_sig;
   dossier_id_t pid;
   const char *method_kind;
-  userns_t *ns;
+  namespace_t *ns;
 
   if(st == NULL || msg == NULL || msg->inst == NULL) return(SUCCESS);
 
   // Rename engagement slots before the dossier work. The ring is a
-  // bot-local feature — independent of userns, dossier, and method_kind
+  // bot-local feature — independent of namespace, dossier, and method_kind
   // — and we want the rename even when the old nick has no prior
   // dossier. msg->sender is the old nick, msg->text the new nick.
   chatbot_engagement_rename(&st->engagement, msg->sender, msg->text);
 
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
   if(ns == NULL) return(SUCCESS);
 
   method_kind = method_inst_kind(msg->inst);
@@ -2243,7 +2243,7 @@ static void
 chatbot_log_line(chatbot_state_t *st, const method_msg_t *msg,
     mem_msg_kind_t kind)
 {
-  userns_t *ns = bot_get_userns(st->inst);
+  namespace_t *ns = bot_get_namespace(st->inst);
   uint32_t ns_id = (ns != NULL) ? ns->id : 0;
 
   dossier_id_t pid = chatbot_resolve_dossier(st, msg);
@@ -3069,7 +3069,7 @@ static void
 chatbot_observe_command(chatbot_state_t *st, const method_msg_t *msg,
     const text_cmd_seen_t *seen)
 {
-  userns_t *ns = bot_get_userns(st->inst);
+  namespace_t *ns = bot_get_namespace(st->inst);
 
   if(ns == NULL)
     return;
@@ -3214,9 +3214,9 @@ chatbot_plugin_init(void)
 
   // Dossier subsystem (moved from libcore into the chat plugin in R4).
   // Order at init time: bring up in-memory state and register commands
-  // (cmd subsystem is already up). DDL must wait until userns_init has
-  // run -- the dossier table FKs into userns -- so dossier_register_config
-  // is called from chatbot_plugin_start, which runs after userns_init.
+  // (cmd subsystem is already up). DDL must wait until namespace_init has
+  // run -- the dossier table FKs into namespace -- so dossier_register_config
+  // is called from chatbot_plugin_start, which runs after namespace_init.
   dossier_init();
   dossier_show_register_commands();
   dossier_register_commands();
@@ -3340,12 +3340,12 @@ const plugin_desc_t bm_plugin_desc = {
   .provides             = { { .name = "bot_chat" } },
   .provides_count       = 1,
   .requires             = {
-    { .name = "inference"   },
-    { .name = "core_kv"     },
-    { .name = "core_db"     },
-    { .name = "core_userns" },
-    { .name = "core_cmd"    },
-    { .name = "core_task"   },
+    { .name = "inference"      },
+    { .name = "core_kv"        },
+    { .name = "core_db"        },
+    { .name = "core_namespace" },
+    { .name = "core_cmd"       },
+    { .name = "core_task"      },
   },
   .requires_count       = 6,
   .kv_schema            = chatbot_kv_schema,

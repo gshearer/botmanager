@@ -1,56 +1,56 @@
-#ifndef BM_USERNS_H
-#define BM_USERNS_H
+#ifndef BM_NAMESPACE_H
+#define BM_NAMESPACE_H
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
 
-#define USERNS_NAME_SZ  64
-#define USERNS_USER_SZ  31        // 30-char alphanumeric username + null
-#define USERNS_GROUP_SZ 31        // 30-char alphanumeric group name + null
-#define USERNS_DESC_SZ  101       // 100-char description + null
-#define USERNS_MFA_PATTERN_SZ 201 // 200-char MFA pattern + null
-#define USERNS_UUID_SZ  37        // 36-char UUID + null
-#define USERNS_PASS_SZ  101       // 100-char passphrase + null
+#define NAMESPACE_NAME_SZ  64
+#define NAMESPACE_USER_SZ  31        // 30-char alphanumeric username + null
+#define NAMESPACE_GROUP_SZ 31        // 30-char alphanumeric group name + null
+#define NAMESPACE_DESC_SZ  101       // 100-char description + null
+#define NAMESPACE_MFA_PATTERN_SZ 201 // 200-char MFA pattern + null
+#define NAMESPACE_UUID_SZ  37        // 36-char UUID + null
+#define NAMESPACE_PASS_SZ  101       // 100-char passphrase + null
 
 // Password policy default constraints (effective values loaded from KV).
-#define USERNS_PASS_MIN_DEFAULT  10
-#define USERNS_PASS_MAX_DEFAULT  128
+#define NAMESPACE_PASS_MIN_DEFAULT  10
+#define NAMESPACE_PASS_MAX_DEFAULT  128
 
 // Method context size for second-factor data (e.g., hostname/IP).
-#define USERNS_MCTX_SZ     256
+#define NAMESPACE_MCTX_SZ     256
 
 // Built-in group names. These are created automatically when a
 // namespace is first loaded or created, and cannot be deleted.
-#define USERNS_GROUP_OWNER    "owner"
-#define USERNS_GROUP_ADMIN    "admin"
-#define USERNS_GROUP_USER     "user"
-#define USERNS_GROUP_EVERYONE "everyone"
+#define NAMESPACE_GROUP_OWNER    "owner"
+#define NAMESPACE_GROUP_ADMIN    "admin"
+#define NAMESPACE_GROUP_USER     "user"
+#define NAMESPACE_GROUP_EVERYONE "everyone"
 
 // Hard-coded owner user. The '@' prefix prevents collision with
 // normal alphanumeric usernames. This user bypasses all permission
 // checks and is a member of all built-in groups with level 65535.
-#define USERNS_OWNER_USER   "@owner"
-#define USERNS_OWNER_LEVEL  65535
+#define NAMESPACE_OWNER_USER   "@owner"
+#define NAMESPACE_OWNER_LEVEL  65535
 
 typedef enum
 {
-  USERNS_AUTH_OK,             // authentication succeeded
-  USERNS_AUTH_BAD_USER,       // username not found
-  USERNS_AUTH_BAD_PASS,       // password mismatch
-  USERNS_AUTH_NO_HASH,        // user has no password set
-  USERNS_AUTH_ERR             // internal error (DB, hashing, etc.)
-} userns_auth_t;
+  NAMESPACE_AUTH_OK,             // authentication succeeded
+  NAMESPACE_AUTH_BAD_USER,       // username not found
+  NAMESPACE_AUTH_BAD_PASS,       // password mismatch
+  NAMESPACE_AUTH_NO_HASH,        // user has no password set
+  NAMESPACE_AUTH_ERR             // internal error (DB, hashing, etc.)
+} namespace_auth_t;
 
-typedef struct userns
+typedef struct namespace
 {
-  uint32_t      id;                   // DB primary key
-  char          name[USERNS_NAME_SZ]; // unique namespace name
-  time_t        created;
-  void         *mfa_cache;            // opaque MFA cache (userns_cache_t *)
-  void         *tmfa_cache;           // opaque temp-MFA cache (tmfa_cache_t *)
-  struct userns *next;                // linked list chain
-} userns_t;
+  uint32_t          id;                      // DB primary key
+  char              name[NAMESPACE_NAME_SZ]; // unique namespace name
+  time_t            created;
+  void             *mfa_cache;               // opaque (namespace_cache_t *)
+  void             *tmfa_cache;              // opaque (tmfa_cache_t *)
+  struct namespace *next;                    // linked list chain
+} namespace_t;
 
 typedef struct
 {
@@ -60,116 +60,116 @@ typedef struct
   uint64_t auth_failures;     // lifetime failed attempts
   uint64_t mfa_matches;       // lifetime successful MFA auto-matches
   uint64_t discoveries;       // lifetime user discovery events
-} userns_stats_t;
+} namespace_stats_t;
 
-void userns_get_stats(userns_stats_t *out);
+void namespace_get_stats(namespace_stats_t *out);
 
 // Must be called after db_init(). Loads all existing namespaces from
 // the database.
-bool userns_init(void);
+bool namespace_init(void);
 
 // Frees all in-memory records.
-void userns_exit(void);
+void namespace_exit(void);
 
 // Must be called after cmd_init().
-void userns_register_commands(void);
+void namespace_register_commands(void);
 
 // Must be called after kv_init() and kv_load().
-void userns_register_config(void);
+void namespace_register_config(void);
 
 // Find or create a namespace by name. If the namespace does not exist,
 // it is created in the database and loaded.
-userns_t *userns_get(const char *name);
+namespace_t *namespace_get(const char *name);
 
 // Does not create.
-userns_t *userns_find(const char *name);
+namespace_t *namespace_find(const char *name);
 
-userns_t *userns_find_id(uint32_t id);
+namespace_t *namespace_find_id(uint32_t id);
 
 // Deletes namespace and all its users, groups, and memberships
 // (CASCADE) and frees it.
-bool userns_delete(const char *name);
+bool namespace_delete(const char *name);
 
-uint32_t userns_count(void);
+uint32_t namespace_count(void);
 
 // Return the first loaded namespace, or NULL if none. For system-level
-// dispatchers (e.g., botmanctl) that lack a bot-bound userns but need
+// dispatchers (e.g., botmanctl) that lack a bot-bound namespace but need
 // to resolve identity against a real namespace.
-userns_t *userns_first(void);
+namespace_t *namespace_first(void);
 
 // Password is validated against policy and hashed with argon2id before
 // storage.
-bool userns_user_create(const userns_t *ns, const char *username,
+bool namespace_user_create(const namespace_t *ns, const char *username,
     const char *password);
 
 // Create a user without a password. The user must later set a password
-// via userns_user_set_password() or admin reset. Intended for user
+// via namespace_user_set_password() or admin reset. Intended for user
 // discovery: auto-created accounts from MFA patterns.
-bool userns_user_create_nopass(const userns_t *ns, const char *username);
+bool namespace_user_create_nopass(const namespace_t *ns, const char *username);
 
 // Also removes group memberships (CASCADE).
-bool userns_user_delete(const userns_t *ns, const char *username);
+bool namespace_user_delete(const namespace_t *ns, const char *username);
 
-bool userns_user_exists(const userns_t *ns, const char *username);
+bool namespace_user_exists(const namespace_t *ns, const char *username);
 
 // Case-insensitive match against a namespace's usernames. On a hit,
 // copies the canonically-stored username (not the caller's token) into
 // `out` and returns true.
-bool userns_user_lookup_ci(const userns_t *ns, const char *username,
+bool namespace_user_lookup_ci(const namespace_t *ns, const char *username,
     char *out, size_t cap);
 
 // Old password must verify first. New password is validated against
 // policy and re-hashed.
-bool userns_user_set_password(const userns_t *ns, const char *username,
+bool namespace_user_set_password(const namespace_t *ns, const char *username,
     const char *old_password, const char *new_password);
 
 // Verifies username/password against stored hash. method_ctx is
 // optional context contributed by the method plugin (e.g., hostname/IP
 // from IRC) for logging and future MFA use.
-userns_auth_t userns_auth(const userns_t *ns, const char *username,
+namespace_auth_t namespace_auth(const namespace_t *ns, const char *username,
     const char *password, const char *method_ctx);
 
-bool userns_password_check(const char *password);
+bool namespace_password_check(const char *password);
 
-bool userns_group_create(const userns_t *ns, const char *name);
+bool namespace_group_create(const namespace_t *ns, const char *name);
 
-bool userns_group_create_desc(const userns_t *ns, const char *name,
+bool namespace_group_create_desc(const namespace_t *ns, const char *name,
     const char *description);
 
 // Returns true if name is owner, admin, user, or everyone.
-bool userns_group_is_builtin(const char *name);
+bool namespace_group_is_builtin(const char *name);
 
 // Also removes all memberships (CASCADE). Built-in groups (owner,
 // admin, user, everyone) cannot be deleted.
-bool userns_group_delete(const userns_t *ns, const char *name);
+bool namespace_group_delete(const namespace_t *ns, const char *name);
 
-bool userns_group_set_description(const userns_t *ns, const char *name,
+bool namespace_group_set_description(const namespace_t *ns, const char *name,
     const char *description);
 
-bool userns_group_exists(const userns_t *ns, const char *name);
+bool namespace_group_exists(const namespace_t *ns, const char *name);
 
 // Both user and group must exist in the same namespace. Higher levels
 // grant access to more commands. level is 0-65535.
-bool userns_member_add(const userns_t *ns, const char *username,
+bool namespace_member_add(const namespace_t *ns, const char *username,
     const char *group, uint16_t level);
 
-bool userns_member_remove(const userns_t *ns, const char *username,
+bool namespace_member_remove(const namespace_t *ns, const char *username,
     const char *group);
 
 // Primary authorization primitive used by the command system. Returns
 // level (>= 0) if member, -1 if not a member or error.
-int32_t userns_member_level(const userns_t *ns, const char *username,
+int32_t namespace_member_level(const namespace_t *ns, const char *username,
     const char *group);
 
-// Equivalent to: userns_member_level(ns, username, group) >= 0.
-bool userns_member_check(const userns_t *ns, const char *username,
+// Equivalent to: namespace_member_level(ns, username, group) >= 0.
+bool namespace_member_check(const namespace_t *ns, const char *username,
     const char *group);
 
 // User must already be a member.
-bool userns_member_set_level(const userns_t *ns, const char *username,
+bool namespace_member_set_level(const namespace_t *ns, const char *username,
     const char *group, uint16_t level);
 
-bool userns_user_set_description(const userns_t *ns, const char *username,
+bool namespace_user_set_description(const namespace_t *ns, const char *username,
     const char *description);
 
 // Add an MFA pattern for a user. The pattern must be in the format
@@ -178,19 +178,19 @@ bool userns_user_set_description(const userns_t *ns, const char *username,
 // - handle must contain at least 3 non-glob characters
 // - hostname must contain at least 6 non-glob characters
 // - all-glob patterns are rejected
-// Maximum patterns per user is configurable (core.userns.max_mfa).
-bool userns_user_add_mfa(const userns_t *ns, const char *username,
+// Maximum patterns per user is configurable (core.namespace.max_mfa).
+bool namespace_user_add_mfa(const namespace_t *ns, const char *username,
     const char *pattern);
 
-bool userns_user_remove_mfa(const userns_t *ns, const char *username,
+bool namespace_user_remove_mfa(const namespace_t *ns, const char *username,
     const char *pattern);
 
-typedef void (*userns_mfa_iter_cb_t)(const char *pattern, void *data);
+typedef void (*namespace_mfa_iter_cb_t)(const char *pattern, void *data);
 
-void userns_user_list_mfa(const userns_t *ns, const char *username,
-    userns_mfa_iter_cb_t cb, void *data);
+void namespace_user_list_mfa(const namespace_t *ns, const char *username,
+    namespace_mfa_iter_cb_t cb, void *data);
 
-bool userns_user_has_mfa(const userns_t *ns, const char *username);
+bool namespace_user_has_mfa(const namespace_t *ns, const char *username);
 
 // Match an MFA string against all patterns in a namespace.
 // The input is a raw MFA string in the format handle!username@hostname
@@ -199,46 +199,46 @@ bool userns_user_has_mfa(const userns_t *ns, const char *username);
 // match exactly; handle and hostname use glob matching (* and ?).
 // First match wins. Returns username (static buffer, valid until next
 // call), or NULL.
-const char *userns_mfa_match(const userns_t *ns, const char *mfa_string);
+const char *namespace_mfa_match(const namespace_t *ns, const char *mfa_string);
 
 // Resolve the working namespace for a command context, mirroring the
 // /user cd resolution chain: bot session cd → bot binding for in-bot
 // dispatch, or per-client botmanctl session for console dispatch.
 // Returns NULL after sending a "no namespace set" error to the caller.
 struct cmd_ctx;
-userns_t *userns_session_resolve(const struct cmd_ctx *ctx);
+namespace_t *namespace_session_resolve(const struct cmd_ctx *ctx);
 
-bool userns_user_set_passphrase(const userns_t *ns, const char *username,
+bool namespace_user_set_passphrase(const namespace_t *ns, const char *username,
     const char *passphrase);
 
 // Used by subsystems that need to attach per-user rows (e.g.,
 // memory.conversation_log). Returns user id, or 0 if not found.
-uint32_t userns_user_id(const userns_t *ns, const char *username);
+uint32_t namespace_user_id(const namespace_t *ns, const char *username);
 
 // Called when any user event is witnessed that matches an MFA pattern.
-bool userns_user_touch_lastseen(const userns_t *ns, const char *username,
+bool namespace_user_touch_lastseen(const namespace_t *ns, const char *username,
     const char *method, const char *mfa_string);
 
 // ts_out is set to 0 if never seen.
-bool userns_user_get_lastseen(const userns_t *ns, const char *username,
+bool namespace_user_get_lastseen(const namespace_t *ns, const char *username,
     time_t *ts_out, char *method_out, size_t method_sz,
     char *mfa_out, size_t mfa_sz);
 
 // When enabled, the bot will automatically create a session for a user
 // whose MFA pattern matches.
-bool userns_user_get_autoidentify(const userns_t *ns,
+bool namespace_user_get_autoidentify(const namespace_t *ns,
     const char *username);
 
-bool userns_user_set_autoidentify(const userns_t *ns,
+bool namespace_user_set_autoidentify(const namespace_t *ns,
     const char *username, bool value);
 
 // Per-user /user cd override — the namespace name a user's admin
 // commands operate on, persistent across identities and restarts.
 // Empty string means "use the bot's bound namespace".
-bool userns_user_get_cd(const userns_t *ns, const char *username,
+bool namespace_user_get_cd(const namespace_t *ns, const char *username,
     char *out, size_t out_sz);
 
-bool userns_user_set_cd(const userns_t *ns, const char *username,
+bool namespace_user_set_cd(const namespace_t *ns, const char *username,
     const char *cd_name);
 
 // Temporary MFAs — the logins minted by !identify.
@@ -253,7 +253,7 @@ bool userns_user_set_cd(const userns_t *ns, const char *username,
 // bot.<bot>.<kind>.identtimeout, read live (0 = never expires).
 //
 // Its clock is reset three ways: a resolve (the sender acted as the
-// user), userns_tmfa_seen (the method saw the sender do anything), and
+// user), namespace_tmfa_seen (the method saw the sender do anything), and
 // the sweep (the sender still shares a group chat with the bot). None
 // of the three revives an entry already past its window — presence
 // vouches for continuity only while sweeps come often enough to see
@@ -273,33 +273,34 @@ typedef enum
 } tmfa_result_t;
 
 // Upsert a temp MFA for the user (re-identify refreshes the stamp).
-// Capped at USERNS_TMFA_MAX entries per user; the stalest is evicted.
-bool userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
+// Capped at NAMESPACE_TMFA_MAX entries per user; the stalest is evicted.
+bool namespace_tmfa_add(namespace_t *ns, const char *username, const char *bot,
     const char *kind, const char *key);
 
 // The per-message hot path: cache only, no DB query on hit. user_out
 // receives the username for OK and EXPIRED.
-tmfa_result_t userns_tmfa_resolve(userns_t *ns, const char *kind,
+tmfa_result_t namespace_tmfa_resolve(namespace_t *ns, const char *kind,
     const char *key, char *user_out, size_t user_sz);
 
 // The method saw this key act. Refreshes every entry still inside its
 // window and deletes none, so the resolve that follows a user's own
 // line is still the one that tells them they expired.
-void userns_tmfa_seen(userns_t *ns, const char *kind, const char *key);
+void namespace_tmfa_seen(namespace_t *ns, const char *kind, const char *key);
 
 // The key left the method entirely (IRC QUIT): every entry bound to it
 // ends. returns: number of entries removed
-uint32_t userns_tmfa_drop(userns_t *ns, const char *kind, const char *key);
+uint32_t namespace_tmfa_drop(namespace_t *ns, const char *kind,
+    const char *key);
 
 // key == NULL removes every entry the user holds.
 // returns: number of entries removed
-uint32_t userns_tmfa_del(const userns_t *ns, const char *username,
+uint32_t namespace_tmfa_del(const namespace_t *ns, const char *username,
     const char *key);
 
-typedef void (*userns_tmfa_iter_cb_t)(const char *username,
+typedef void (*namespace_tmfa_iter_cb_t)(const char *username,
     const char *key, time_t created, time_t last_seen, void *data);
 
-void userns_tmfa_iterate(const userns_t *ns, userns_tmfa_iter_cb_t cb,
+void namespace_tmfa_iterate(const namespace_t *ns, namespace_tmfa_iter_cb_t cb,
     void *data);
 
 // What the sweep learns about one entry from the bot that minted it.
@@ -312,68 +313,68 @@ typedef enum
   TMFA_ORPHAN                 // the minting bot is gone
 } tmfa_presence_t;
 
-// Called with no userns lock held; may call into method drivers.
-typedef tmfa_presence_t (*userns_tmfa_presence_cb_t)(const char *bot,
+// Called with no namespace lock held; may call into method drivers.
+typedef tmfa_presence_t (*namespace_tmfa_presence_cb_t)(const char *bot,
     const char *kind, const char *key, void *data);
 
-#define USERNS_TMFA_SWEEP_SEC 300 // min seconds between sweeps
+#define NAMESPACE_TMFA_SWEEP_SEC 300 // min seconds between sweeps
 
-// True at most once per USERNS_TMFA_SWEEP_SEC per namespace — the
-// caller that gets true owes one userns_tmfa_sweep().
-bool userns_tmfa_sweep_due(userns_t *ns);
+// True at most once per NAMESPACE_TMFA_SWEEP_SEC per namespace — the
+// caller that gets true owes one namespace_tmfa_sweep().
+bool namespace_tmfa_sweep_due(namespace_t *ns);
 
 // Expire every entry past its window or orphaned; refresh every entry
 // inside it whose key `presence` reports PRESENT. Deletes and DB
 // writes happen here, so run it on a worker, not a socket thread.
-void userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
-    void *data);
+void namespace_tmfa_sweep(namespace_t *ns,
+    namespace_tmfa_presence_cb_t presence, void *data);
 
-// Unlike userns_mfa_match() which searches all users, this checks only
+// Unlike namespace_mfa_match() which searches all users, this checks only
 // the patterns belonging to the specified user.
-bool userns_user_mfa_match(const userns_t *ns, const char *username,
+bool namespace_user_mfa_match(const namespace_t *ns, const char *username,
     const char *mfa_string);
 
-typedef void (*userns_user_iter_cb_t)(const char *username,
+typedef void (*namespace_user_iter_cb_t)(const char *username,
     const char *uuid, const char *description, void *data);
 
-void userns_user_iterate(const userns_t *ns,
-    userns_user_iter_cb_t cb, void *data);
+void namespace_user_iterate(const namespace_t *ns,
+    namespace_user_iter_cb_t cb, void *data);
 
-typedef void (*userns_group_iter_cb_t)(const char *name,
+typedef void (*namespace_group_iter_cb_t)(const char *name,
     const char *description, void *data);
 
-void userns_group_iterate(const userns_t *ns,
-    userns_group_iter_cb_t cb, void *data);
+void namespace_group_iterate(const namespace_t *ns,
+    namespace_group_iter_cb_t cb, void *data);
 
-typedef void (*userns_membership_iter_cb_t)(const char *group,
+typedef void (*namespace_membership_iter_cb_t)(const char *group,
     uint16_t level, void *data);
 
-void userns_membership_iterate(const userns_t *ns, const char *username,
-    userns_membership_iter_cb_t cb, void *data);
+void namespace_membership_iterate(const namespace_t *ns, const char *username,
+    namespace_membership_iter_cb_t cb, void *data);
 
-typedef void (*userns_group_members_iter_cb_t)(const char *username,
+typedef void (*namespace_group_members_iter_cb_t)(const char *username,
     uint16_t level, void *data);
 
-void userns_group_members_iterate(const userns_t *ns,
+void namespace_group_members_iterate(const namespace_t *ns,
     const char *groupname,
-    userns_group_members_iter_cb_t cb, void *data);
+    namespace_group_members_iter_cb_t cb, void *data);
 
-bool userns_user_get_info(const userns_t *ns, const char *username,
+bool namespace_user_get_info(const namespace_t *ns, const char *username,
     char *uuid_out, size_t uuid_sz,
     char *desc_out, size_t desc_sz);
 
 // Intended for administrative use only. New password must meet policy.
-bool userns_user_reset_password(const userns_t *ns, const char *username,
+bool namespace_user_reset_password(const namespace_t *ns, const char *username,
     const char *new_password);
 
-typedef void (*userns_iter_cb_t)(const char *name, void *data);
+typedef void (*namespace_iter_cb_t)(const char *name, void *data);
 
-void userns_iterate(userns_iter_cb_t cb, void *data);
+void namespace_iterate(namespace_iter_cb_t cb, void *data);
 
-// Returns true if username matches USERNS_OWNER_USER. NULL returns false.
-bool userns_is_owner(const char *username);
+// Returns true if username matches NAMESPACE_OWNER_USER. NULL returns false.
+bool namespace_is_owner(const char *username);
 
-#ifdef USERNS_INTERNAL
+#ifdef NAMESPACE_INTERNAL
 
 #include "common.h"
 #include "clam.h"
@@ -384,17 +385,17 @@ bool userns_is_owner(const char *username);
 #include <argon2.h>
 #include <uuid/uuid.h>
 
-// Shared internal state — defined in userns.c, used across split files.
-extern userns_t        *userns_list;
-extern pthread_mutex_t  userns_mutex;
-extern uint32_t         userns_total;
-extern bool             userns_ready;
+// Shared internal state — defined in namespace.c, used across split files.
+extern namespace_t     *namespace_list;
+extern pthread_mutex_t  namespace_mutex;
+extern uint32_t         namespace_total;
+extern bool             namespace_ready;
 
 // Atomic, no lock needed.
-extern uint64_t         userns_stat_auth_attempts;
-extern uint64_t         userns_stat_auth_failures;
-extern uint64_t         userns_stat_mfa_matches;
-extern uint64_t         userns_stat_discoveries;
+extern uint64_t         namespace_stat_auth_attempts;
+extern uint64_t         namespace_stat_auth_failures;
+extern uint64_t         namespace_stat_mfa_matches;
+extern uint64_t         namespace_stat_discoveries;
 
 // Argon2id parameters.
 #define ARGON2_T_COST    3          // iterations
@@ -409,19 +410,19 @@ typedef struct
   uint32_t pass_min;
   uint32_t pass_max;
   uint32_t max_mfa;
-} userns_cfg_t;
+} namespace_cfg_t;
 
-#define USERNS_MAX_MFA_DEFAULT  10
+#define NAMESPACE_MAX_MFA_DEFAULT  10
 
-extern userns_cfg_t userns_cfg;
+extern namespace_cfg_t namespace_cfg;
 
 #define MFA_CACHE_BUCKETS  64
 
 typedef struct mfa_cache_entry
 {
-  char                     pattern[USERNS_MFA_PATTERN_SZ];
-  char                     username[USERNS_USER_SZ];
-  char                     uuid[USERNS_UUID_SZ];
+  char                     pattern[NAMESPACE_MFA_PATTERN_SZ];
+  char                     username[NAMESPACE_USER_SZ];
+  char                     uuid[NAMESPACE_UUID_SZ];
   struct mfa_cache_entry  *next;     // hash chain
 } mfa_cache_entry_t;
 
@@ -430,30 +431,30 @@ typedef struct
   mfa_cache_entry_t  *buckets[MFA_CACHE_BUCKETS];
   uint32_t            count;         // total entries
   pthread_rwlock_t    lock;
-} userns_cache_t;
+} namespace_cache_t;
 
-// Cache lifecycle (userns_cache.c).
-userns_cache_t *userns_cache_create(void);
-void userns_cache_destroy(userns_cache_t *c);
-void userns_cache_clear(userns_cache_t *c);
-void userns_cache_populate(userns_cache_t *c, uint32_t ns_id);
-void userns_cache_invalidate(const userns_t *ns);
-void userns_cache_ensure(userns_t *ns);
+// Cache lifecycle (namespace_cache.c).
+namespace_cache_t *namespace_cache_create(void);
+void namespace_cache_destroy(namespace_cache_t *c);
+void namespace_cache_clear(namespace_cache_t *c);
+void namespace_cache_populate(namespace_cache_t *c, uint32_t ns_id);
+void namespace_cache_invalidate(const namespace_t *ns);
+void namespace_cache_ensure(namespace_t *ns);
 
-// Temp-MFA cache (userns_tmfa.c). One flat list per namespace — entry
-// counts are tiny (USERNS_TMFA_MAX per user), exact-match scan only.
-#define USERNS_TMFA_MAX          8    // temp MFAs per user; stalest evicted
-#define USERNS_TMFA_PERSIST_SEC  60   // min seconds between last_seen writes
-#define USERNS_TMFA_BOT_SZ       64   // == BOT_NAME_SZ
-#define USERNS_TMFA_KIND_SZ      64   // == METHOD_NAME_SZ
+// Temp-MFA cache (namespace_tmfa.c). One flat list per namespace — entry
+// counts are tiny (NAMESPACE_TMFA_MAX per user), exact-match scan only.
+#define NAMESPACE_TMFA_MAX          8    // temp MFAs per user; stalest evicted
+#define NAMESPACE_TMFA_PERSIST_SEC  60   // min seconds between last_seen writes
+#define NAMESPACE_TMFA_BOT_SZ       64   // == BOT_NAME_SZ
+#define NAMESPACE_TMFA_KIND_SZ      64   // == METHOD_NAME_SZ
 
 typedef struct tmfa_entry
 {
   uint32_t           user_id;
-  char               username[USERNS_USER_SZ];
-  char               key[USERNS_MFA_PATTERN_SZ];
-  char               bot[USERNS_TMFA_BOT_SZ];     // minting bot
-  char               kind[USERNS_TMFA_KIND_SZ];   // minting method kind
+  char               username[NAMESPACE_USER_SZ];
+  char               key[NAMESPACE_MFA_PATTERN_SZ];
+  char               bot[NAMESPACE_TMFA_BOT_SZ];     // minting bot
+  char               kind[NAMESPACE_TMFA_KIND_SZ];   // minting method kind
   time_t             created;
   time_t             last_seen;
   time_t             persisted_at;    // last_seen value last written to DB
@@ -465,18 +466,18 @@ typedef struct
   tmfa_entry_t     *entries;
   uint32_t          count;
   pthread_rwlock_t  lock;
-  int64_t           last_sweep;       // __atomic; claimed by userns_tmfa_sweep_due
+  int64_t           last_sweep;       // __atomic; claimed by namespace_tmfa_sweep_due
 } tmfa_cache_t;
 
-void userns_tmfa_ensure(userns_t *ns);    // create + populate from DB
-void userns_tmfa_destroy(userns_t *ns);   // flush dirty stamps, free
+void namespace_tmfa_ensure(namespace_t *ns);    // create + populate from DB
+void namespace_tmfa_destroy(namespace_t *ns);   // flush dirty stamps, free
 
-// DB user id lookup (userns.c).
-uint32_t userns_get_user_id(const userns_t *ns, const char *username);
+// DB user id lookup (namespace.c).
+uint32_t namespace_get_user_id(const namespace_t *ns, const char *username);
 
-#endif // USERNS_INTERNAL
+#endif // NAMESPACE_INTERNAL
 
-#ifdef USERNS_CMD_INTERNAL
+#ifdef NAMESPACE_CMD_INTERNAL
 
 #include "common.h"
 #include "bot.h"
@@ -497,20 +498,20 @@ typedef struct
 {
   const cmd_ctx_t *ctx;
   uint32_t         count;
-} userns_cmd_list_state_t;
+} namespace_cmd_list_state_t;
 
 typedef struct
 {
   const cmd_ctx_t *ctx;
   uint32_t         count;
-} userns_cmd_group_state_t;
+} namespace_cmd_group_state_t;
 
 typedef struct
 {
   const cmd_ctx_t *ctx;
   uint32_t         count;
-} userns_cmd_mfa_state_t;
+} namespace_cmd_mfa_state_t;
 
-#endif // USERNS_CMD_INTERNAL
+#endif // NAMESPACE_CMD_INTERNAL
 
-#endif // BM_USERNS_H
+#endif // BM_NAMESPACE_H

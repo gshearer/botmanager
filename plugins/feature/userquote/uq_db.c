@@ -95,7 +95,7 @@ uq_schema_ensure(void)
     return(FAIL);
   }
 
-  // Quotes are userns-scoped: recall filters on ns_id, never on channel.
+  // Quotes are namespace-scoped: recall filters on ns_id, never on channel.
   // method/channel are kept for the verbose card and provenance only.
   snprintf(sql, sizeof(sql),
       "CREATE TABLE IF NOT EXISTS %s ("

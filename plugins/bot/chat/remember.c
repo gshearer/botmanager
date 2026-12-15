@@ -13,7 +13,7 @@
 #include "identity.h"
 #include "memory.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -107,12 +107,12 @@ remember_trim(char *s)
 int64_t
 chatbot_sender_dossier(const cmd_ctx_t *ctx, bool create)
 {
-  userns_t *ns;
+  namespace_t *ns;
 
   if(ctx == NULL || ctx->msg == NULL || ctx->bot == NULL)
     return(0);
 
-  ns = bot_get_userns(ctx->bot);
+  ns = bot_get_namespace(ctx->bot);
 
   if(ns == NULL)
     return(0);
@@ -376,7 +376,7 @@ static const cmd_decl_t remember_decl = {
       "  remember postal_code 45069\n"
       "  remember location West Chester, OH\n"
       "  remember birthday 03-14",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_remember,
@@ -401,7 +401,7 @@ static const cmd_decl_t forget_decl = {
       "Examples:\n"
       "  forget vehicle\n"
       "  forget location",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_forget,
@@ -446,13 +446,13 @@ chatbot_remember_event(void *handle, const char *method_kind,
     const char *channel, const char *text)
 {
   chatbot_state_t *st = handle;
-  userns_t        *ns;
+  namespace_t     *ns;
   mem_msg_t        out = {0};
 
   if(st == NULL || text == NULL || text[0] == '\0')
     return(false);
 
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
 
   if(ns == NULL)
     return(false);

@@ -97,7 +97,7 @@ note_schema_ensure(void)
     return(FAIL);
   }
 
-  // Notes are userns-scoped: both parties are users of the same
+  // Notes are namespace-scoped: both parties are users of the same
   // namespace. method/channel record where the note was *left*, purely
   // as provenance — delivery happens wherever the recipient turns up.
   // delivered_at NULL is the whole pending state; there is no flag to

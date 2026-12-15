@@ -313,13 +313,13 @@ mem_rag_cb(const mem_fact_t *facts, size_t n_facts,
 static void
 verb_llm_memories(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
 {
-  userns_t *ns = bot_get_userns(bot);
+  namespace_t *ns = bot_get_namespace(bot);
   verb_reply_to_t *st;
 
   if(ns == NULL)
   {
     cmd_result_set(ctx, CMD_RESULT_REFUSED);
-    cmd_reply(ctx, "bot has no userns bound");
+    cmd_reply(ctx, "bot has no namespace bound");
     return;
   }
 
@@ -401,7 +401,7 @@ verb_stats(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   uint32_t in_flight;
   char line[256];
   const char *name;
-  userns_t *ns;
+  namespace_t *ns;
 
   (void)rest;
 
@@ -411,7 +411,7 @@ verb_stats(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   // case lands.
 
   name = bot_inst_name(bot);
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   cmd_reply(ctx, CLR_BOLD "chat bot stats" CLR_RESET);
   snprintf(line, sizeof(line),
@@ -427,7 +427,7 @@ verb_stats(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
   snprintf(line, sizeof(line), "  in_flight_replies=%u", in_flight);
   cmd_reply(ctx, line);
 
-  // Dossier / memory counters keyed by this bot's userns.
+  // Dossier / memory counters keyed by this bot's namespace.
   if(ns != NULL)
   {
     db_result_t *r = db_result_alloc();
@@ -1052,7 +1052,7 @@ static const cmd_decl_t show_bot_default_decl = {
       "\n"
       "Example:\n"
       "  show bot mybot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1072,7 +1072,7 @@ static const cmd_decl_t show_bot_personas_decl = {
       "\n"
       "Example:\n"
       "  show bot mybot personas",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1096,7 +1096,7 @@ static const cmd_decl_t show_bot_memories_decl = {
       "Examples:\n"
       "  show bot mybot memories\n"
       "  show bot mybot memories who has a new dog",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1114,7 +1114,7 @@ static const cmd_decl_t show_bot_stats_decl = {
       "The bot's namespace, how many replies it is generating right\n"
       "now, and how many dossiers and dossier facts its namespace\n"
       "holds.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1137,7 +1137,7 @@ static const cmd_decl_t show_bot_knowledge_decl = {
       "Examples:\n"
       "  show bot mybot knowledge\n"
       "  show bot mybot knowledge opening hours",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1176,7 +1176,7 @@ static const cmd_decl_t show_bot_interests_decl = {
       "\n"
       "Example:\n"
       "  show bot hedgehogg interests",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1196,7 +1196,7 @@ static const cmd_decl_t show_bot_model_decl = {
       "\n"
       "Example:\n"
       "  show bot mybot model",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = verb_model_wrapper,
@@ -1213,7 +1213,7 @@ static const cmd_decl_t show_extract_decl = {
       "Fact extraction is the sweep that reads conversation and keeps\n"
       "what people say about themselves. 'show extract stats' has its\n"
       "counters; 'bot <name> dossiersweep' runs one sweep now.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1230,7 +1230,7 @@ static const cmd_decl_t show_extract_stats_decl = {
       "Since the chat plugin last loaded: sweeps run, sweeps skipped by the\n"
       "per-hour limit, model calls and model errors, facts written,\n"
       "and facts the model offered that failed validation.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

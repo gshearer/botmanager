@@ -4,7 +4,7 @@
 // botmanager — MIT
 // attack: the duelling pit. `!attack <nick>` rolls damage against
 // another registered user; hit points, waves, and per-round + lifetime
-// scores persist in the caller's user namespace. The first death ends
+// scores persist in the caller's namespace. The first death ends
 // the round, and where the protocol allows it the fallen are removed
 // from the room through the generic method eject primitive.
 //
@@ -20,7 +20,7 @@
 #include "common.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -131,7 +131,7 @@
 // validated as strict alnum/underscore before it can reach a query.
 #define ATK_PREFIX_SZ      32                 // table-name prefix
 #define ATK_TABLE_SZ       64                 // prefix + "_players"
-#define ATK_USER_SZ        USERNS_USER_SZ     // 31
+#define ATK_USER_SZ        NAMESPACE_USER_SZ  // 31
 #define ATK_NICK_SZ        METHOD_NICKNAME_SZ // 64
 #define ATK_CHAN_SZ        METHOD_CHANNEL_SZ  // 128
 #define ATK_METHOD_SZ      64                 // method instance name
@@ -1251,7 +1251,7 @@ void atk_dot_stop(void);
 // ---- A bot in the pit (attack_bot.c) ------------------------------- //
 //
 // A bot combatant is a person as far as every other part of this plugin
-// is concerned: it holds a userns account, enrols, is dealt a sheet,
+// is concerned: it holds a namespace account, enrols, is dealt a sheet,
 // bleeds and dies on the same paths. This file owns only the two things
 // that differ -- how the pit learns its name, and (ATK-BOT-2) who takes
 // its turn.
@@ -1348,7 +1348,7 @@ void atk_quick_lapse(const atk_bot_due_t *d, const atk_tunables_t *t);
 // without a password: a combatant that never authenticates has no use
 // for one, and the account is what makes <p>_scores key the lifetime
 // record the same way it keys everybody else's.
-bool atk_bot_account(const userns_t *ns, const char *botname,
+bool atk_bot_account(const namespace_t *ns, const char *botname,
     char *out, size_t cap);
 
 // ---- Command surface (attack_cmds.c) ------------------------------- //

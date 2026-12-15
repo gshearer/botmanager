@@ -24,7 +24,7 @@
 #include "cmd.h"
 #include "colors.h"
 #include "kv.h"
-#include "userns.h"
+#include "namespace.h"
 #include "exchange_api.h"
 #include "alloc.h"
 
@@ -376,7 +376,7 @@ static const cmd_decl_t whenmoon_decl = {
       "Examples:\n"
       "  whenmoon market start coinbase-btc-usd\n"
       "  whenmoon manual",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -403,7 +403,7 @@ static const cmd_decl_t whenmoon_manual_decl = {
       "\n"
       "Example:\n"
       "  whenmoon manual",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -432,7 +432,7 @@ static const cmd_decl_t show_whenmoon_decl = {
       "Examples:\n"
       "  show whenmoon markets\n"
       "  show whenmoon market coinbase-btc-usd",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -485,7 +485,7 @@ static const cmd_decl_t show_whenmoon_balances_decl = {
       "Examples:\n"
       "  show whenmoon balances\n"
       "  show whenmoon balances coinbase fresh",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

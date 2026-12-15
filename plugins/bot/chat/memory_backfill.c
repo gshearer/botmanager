@@ -11,7 +11,7 @@
 #include "inference.h"
 #include "method.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -633,14 +633,14 @@ memory_backfill_status(char *out, size_t out_sz)
 static void
 memory_verb_embedbackfill(const cmd_ctx_t *ctx)
 {
-  bot_inst_t *bot = ctx->bot;
-  userns_t   *ns  = bot_get_userns(bot);
-  char        err[160];
-  char        buf[256];
+  bot_inst_t  *bot = ctx->bot;
+  namespace_t *ns  = bot_get_namespace(bot);
+  char         err[160];
+  char         buf[256];
 
   if(ns == NULL)
   {
-    cmd_reply(ctx, "bot has no userns bound");
+    cmd_reply(ctx, "bot has no namespace bound");
     return;
   }
 
@@ -675,7 +675,7 @@ static const cmd_decl_t bot_embedbackfill_decl = {
       "\n"
       "Example:\n"
       "  bot mybot embedbackfill",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -1801,7 +1801,7 @@ static const cmd_decl_t show_odds_decl = {
                  "or futures) with its age. Credits are unknown until the\n"
                  "bot has made at least one request. Reads only what the bot\n"
                  "already holds, so it costs nothing. Takes no arguments.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = oddsapi_show_cmd,
@@ -1844,7 +1844,7 @@ static const cmd_decl_t odds_decl = {
       "  odds nba\n"
       "  odds chiefs\n"
       "  odds mlb --futures",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = oddsapi_odds_cmd,
@@ -1875,7 +1875,7 @@ static const cmd_decl_t scores_decl = {
       "Examples:\n"
       "  scores nhl\n"
       "  scores yankees",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = oddsapi_scores_cmd,

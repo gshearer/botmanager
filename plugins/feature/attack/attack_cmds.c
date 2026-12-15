@@ -76,7 +76,7 @@ atk_target_present(const cmd_ctx_t *ctx, const char *nick)
 // context map), then by taking the token as a username outright.
 // Anything else is a ghost.
 static bool
-atk_resolve_target(const cmd_ctx_t *ctx, const userns_t *ns,
+atk_resolve_target(const cmd_ctx_t *ctx, const namespace_t *ns,
     const char *nick, char *out, size_t cap, char *bot, size_t bot_cap)
 {
   char name[ATK_BOT_SZ];
@@ -99,7 +99,7 @@ atk_resolve_target(const cmd_ctx_t *ctx, const userns_t *ns,
     return(true);
   }
 
-  if(userns_user_lookup_ci(ns, nick, out, cap))
+  if(namespace_user_lookup_ci(ns, nick, out, cap))
     return(true);
 
   return(false);
@@ -120,7 +120,7 @@ atk_resolve_target(const cmd_ctx_t *ctx, const userns_t *ns,
 // it" is satisfied by construction. And an IRC nickname can never begin
 // with '-' (RFC 2812), so the comparison cannot shadow a real target.
 static void
-atk_cmd_end(const cmd_ctx_t *ctx, const userns_t *ns)
+atk_cmd_end(const cmd_ctx_t *ctx, const namespace_t *ns)
 {
   atk_round_t round;
   char        age [UTIL_DURATION_SZ];
@@ -529,7 +529,7 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   // run after the lock is released and after every death line has gone.
   atk_victim_t    victim[ATK_MAX_PLAYERS];
   uint32_t        n_victim = 0;
-  userns_t       *ns;
+  namespace_t    *ns;
   const char     *nick;
   const char     *method;
   const char     *channel;
@@ -560,12 +560,12 @@ atk_cmd_attack(const cmd_ctx_t *ctx)
   bool            quick     = false;  // `--quick`: open a quick round
   bool            tgt_fresh = false;  // ... and/or the target
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)          // the resolver already replied
     return;
 
-  // USERNS_GROUP_USER means dispatch has already rejected anonymous
+  // NAMESPACE_GROUP_USER means dispatch has already rejected anonymous
   // callers; a NULL here would be a gate regression, not user input.
   if(ctx->username == NULL || ctx->username[0] == '\0')
   {
@@ -1155,7 +1155,7 @@ atk_cmd_heal(const cmd_ctx_t *ctx)
   atk_player_t   tgt;
   atk_heal_t     heal;
   atk_move_t     move;
-  userns_t      *ns;
+  namespace_t   *ns;
   const char    *nick;
   const char    *src_nick;
   char           tgt_user[ATK_USER_SZ];
@@ -1169,7 +1169,7 @@ atk_cmd_heal(const cmd_ctx_t *ctx)
   bool           major;
   bool           spoken;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)          // the resolver already replied
     return;
@@ -1413,14 +1413,14 @@ atk_cmd_defer(const cmd_ctx_t *ctx)
   atk_tunables_t t;
   atk_round_t    round;
   atk_player_t   src;
-  userns_t      *ns;
+  namespace_t   *ns;
   const char    *src_nick;
   char           line  [ATK_LINE_SZ];
   char           roster[ATK_ROSTER_SZ];
   uint32_t       step;
   uint32_t       next;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)          // the resolver already replied
     return;
@@ -1617,7 +1617,7 @@ static const cmd_decl_t attack_decl = {
       "  attack pops\n"
       "  attack --quick pops\n"
       "  attack --end",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,
   .cb          = atk_cmd_attack,
@@ -1638,7 +1638,7 @@ static const cmd_decl_t attack_reload_decl = {
       "the log carries the line and the reason. Admin only, no\n"
       "arguments. Because of this subcommand, a player nicknamed reload\n"
       "cannot be attacked.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = atk_cmd_reload,
@@ -1665,7 +1665,7 @@ static const cmd_decl_t heal_decl = {
       "Examples:\n"
       "  heal\n"
       "  heal pops",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,
   .cb          = atk_cmd_heal,
@@ -1690,7 +1690,7 @@ static const cmd_decl_t defer_decl = {
       "\n"
       "Example:\n"
       "  defer",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_PUBLIC,
   .methods     = METHOD_T_ANY,
   .cb          = atk_cmd_defer,

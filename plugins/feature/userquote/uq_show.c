@@ -1,6 +1,6 @@
 // botmanager — MIT
 // `show quotes`: a telemetry card for the quote book — size, reach, the
-// span it covers, and who owns most of it. Read-only and userns-scoped,
+// span it covers, and who owns most of it. Read-only and namespace-scoped,
 // so it answers for exactly the book the caller's `!quote` recalls from.
 
 #define USERQUOTE_INTERNAL
@@ -8,7 +8,7 @@
 
 #include "colors.h"
 #include "display.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -180,21 +180,21 @@ uq_show_leaderboard(const cmd_ctx_t *ctx, const uq_stats_t *st)
 static void
 uq_cmd_show(const cmd_ctx_t *ctx)
 {
-  userns_t  *ns = userns_session_resolve(ctx);
-  uq_stats_t st;
-  char       line[512];
-  char       rule[DISPLAY_COLS * 3 + 16];
-  char       v_total[24];
-  char       v_sayers[24];
-  char       v_quoters[24];
-  char       v_span[48];
-  char       v_avg[32];
-  char       v_max[32];
-  char       v_chans[24];
-  char       v_recent[32];
-  char       v_unseen[48];
-  char       v_busy[48];
-  char       scratch[24];
+  namespace_t *ns = namespace_session_resolve(ctx);
+  uq_stats_t   st;
+  char         line[512];
+  char         rule[DISPLAY_COLS * 3 + 16];
+  char         v_total[24];
+  char         v_sayers[24];
+  char         v_quoters[24];
+  char         v_span[48];
+  char         v_avg[32];
+  char         v_max[32];
+  char         v_chans[24];
+  char         v_recent[32];
+  char         v_unseen[48];
+  char         v_busy[48];
+  char         scratch[24];
 
   if(ns == NULL)   // the resolver already replied
     return;
@@ -295,7 +295,7 @@ static const cmd_decl_t show_quotes_decl = {
                  "much of it has never been recalled, the busiest year, and the\n"
                  "five people quoted most. Covers the same book quote recalls\n"
                  "from. Takes no arguments. Short form: show \"",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = uq_cmd_show,

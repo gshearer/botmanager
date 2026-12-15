@@ -126,7 +126,7 @@ atk_bot_answers_to(const char *botname, const char *kind, const char *nick)
 
 static void
 atk_bot_match_cb(const char *name, const char *method_kinds,
-    bot_state_t state, uint32_t method_count, const char *userns_name,
+    bot_state_t state, uint32_t method_count, const char *namespace_name,
     uint64_t cmd_count, time_t last_activity, void *data)
 {
   atk_bot_match_t *m = data;
@@ -134,7 +134,7 @@ atk_bot_match_cb(const char *name, const char *method_kinds,
   (void)method_kinds;
   (void)state;
   (void)method_count;
-  (void)userns_name;
+  (void)namespace_name;
   (void)cmd_count;
   (void)last_activity;
 
@@ -181,11 +181,12 @@ atk_bot_resolve(method_inst_t *inst, const char *nick, char *out, size_t cap)
 // Created without a password, because a combatant that never
 // authenticates has no use for one, and created lazily, because an
 // account is owed only to a bot somebody has actually swung at. From
-// here on userns_user_lookup_ci() finds it and the bot needs no
+// here on namespace_user_lookup_ci() finds it and the bot needs no
 // resolver of its own — including in <p>_scores, which keys the
 // lifetime record on (ns_id, username) like everybody else's.
 bool
-atk_bot_account(const userns_t *ns, const char *botname, char *out, size_t cap)
+atk_bot_account(const namespace_t *ns, const char *botname, char *out,
+    size_t cap)
 {
   if(ns == NULL || botname == NULL || botname[0] == '\0')
     return(false);
@@ -204,8 +205,8 @@ atk_bot_account(const userns_t *ns, const char *botname, char *out, size_t cap)
   // SUCCESS is false in this tree (common.h), so the create is compared
   // against it rather than negated: `!create()` reads as "it failed" and
   // means the exact opposite.
-  if(!userns_user_exists(ns, botname) &&
-      userns_user_create_nopass(ns, botname) != SUCCESS)
+  if(!namespace_user_exists(ns, botname) &&
+      namespace_user_create_nopass(ns, botname) != SUCCESS)
   {
     clam(CLAM_WARN, ATK_CTX, "bot '%s': pit account could not be created",
         botname);
@@ -327,7 +328,7 @@ atk_bot_situation(const char *botname, const char *method_name,
   atk_dot_mark_t  marks[ATK_MAX_PLAYERS];
   atk_card_t      card;
   atk_tunables_t  tun;
-  userns_t       *ns;
+  namespace_t    *ns;
   bot_inst_t     *inst;
   char            others[ATK_ROSTER_SZ];
   char            ails[ATK_TALLY_SZ];
@@ -350,7 +351,7 @@ atk_bot_situation(const char *botname, const char *method_name,
   if(inst == NULL)
     return(0);
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return(0);

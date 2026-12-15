@@ -18,7 +18,7 @@
 #include "resolve.h"
 #include "sock.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 #include "version.h"
 
@@ -620,9 +620,9 @@ show_identity_cb(const char *username, const char *key,
 static void
 cmd_show_identities(const cmd_ctx_t *ctx)
 {
-  const char *botname = ctx->parsed->argv[0];
-  bot_inst_t *bot;
-  userns_t   *ns;
+  const char  *botname = ctx->parsed->argv[0];
+  bot_inst_t  *bot;
+  namespace_t *ns;
   char hdr[128];
   show_iter_state_t st = { .ctx = ctx, .count = 0 };
 
@@ -633,11 +633,11 @@ cmd_show_identities(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   if(ns == NULL)
   {
-    cmd_reply(ctx, "no user namespace bound");
+    cmd_reply(ctx, "no namespace bound");
     return;
   }
 
@@ -648,7 +648,7 @@ cmd_show_identities(const cmd_ctx_t *ctx)
       "USERNAME             IDENTITY                                 "
       "AGE        IDLE" CLR_RESET);
 
-  userns_tmfa_iterate(ns, show_identity_cb, &st);
+  namespace_tmfa_iterate(ns, show_identity_cb, &st);
 
   if(st.count == 0)
     cmd_reply(ctx, "  " SHOW_NONE);
@@ -915,7 +915,7 @@ cmd_show_status(const cmd_ctx_t *ctx)
   resolve_stats_t rs;
   bot_stats_t bs;
   cmd_stats_t cmds;
-  userns_stats_t uns;
+  namespace_stats_t uns;
   db_pool_stats_t ds;
   plugin_stats_t pls;
 
@@ -1069,9 +1069,9 @@ cmd_show_status(const cmd_ctx_t *ctx)
       err_color(cmds.denials), (unsigned long)cmds.denials);
   cmd_reply(ctx, buf);
 
-  userns_get_stats(&uns);
+  namespace_get_stats(&uns);
   snprintf(buf, sizeof(buf),
-      "  " CLR_CYAN "userns" CLR_RESET "    "
+      "  " CLR_CYAN "namespace" CLR_RESET " "
       CLR_BOLD "%u" CLR_RESET " namespaces  "
       "%u users  "
       CLR_GRAY "auth=%lu mfa=%lu" CLR_RESET "  "
@@ -1193,7 +1193,7 @@ static const cmd_decl_t show_command_decl = {
       "\n"
       "Example:\n"
       "  show command weather",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_command,
@@ -1217,7 +1217,7 @@ static const cmd_decl_t show_kv_decl = {
       "Examples:\n"
       "  show kv core.pool\n"
       "  show kv bot.botman.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1233,7 +1233,7 @@ static const cmd_decl_t show_methods_decl = {
   .name        = "methods",
   .usage       = "show methods",
   .description = "List method types and instances",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1247,7 +1247,7 @@ static const cmd_decl_t show_status_decl = {
   .name        = "status",
   .usage       = "show status",
   .description = "System health dashboard",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_status,
@@ -1269,7 +1269,7 @@ static const cmd_decl_t show_schema_decl = {
       "\n"
       "Example:\n"
       "  show schema irc",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1285,7 +1285,7 @@ static const cmd_decl_t show_sockets_decl = {
   .name        = "sockets",
   .usage       = "show sockets",
   .description = "List active socket sessions",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1299,7 +1299,7 @@ static const cmd_decl_t show_curl_decl = {
   .name        = "curl",
   .usage       = "show curl",
   .description = "Show outgoing web request stats",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1313,7 +1313,7 @@ static const cmd_decl_t show_resolve_decl = {
   .name        = "resolve",
   .usage       = "show resolve",
   .description = "Show DNS lookup statistics",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1327,7 +1327,7 @@ static const cmd_decl_t show_db_decl = {
   .name        = "db",
   .usage       = "show db",
   .description = "Show database pool details",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1350,7 +1350,7 @@ static const cmd_decl_t show_identities_decl = {
       "\n"
       "Example:\n"
       "  show identities botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1372,7 +1372,7 @@ static const cmd_decl_t show_pool_decl = {
       "dedicated threads, lifetime jobs, and a task summary. The limits\n"
       "are the core.pool.* settings (max_threads, min_threads,\n"
       "min_spare, max_idle_secs, wait_ms).",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1385,7 +1385,7 @@ static const cmd_decl_t show_version_decl = {
   .name        = "version",
   .usage       = "show version",
   .description = "Show botmanager version and build number",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_version,

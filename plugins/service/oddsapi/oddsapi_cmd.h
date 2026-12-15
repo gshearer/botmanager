@@ -26,7 +26,7 @@ void oddsapi_cmd_unregister(void);
 #include "display.h"
 #include "kv.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <errno.h>

@@ -366,7 +366,7 @@ chatbot_pricewatch_ensure_schema(void)
   (void)db_exec(
       "CREATE TABLE IF NOT EXISTS chat_pricewatch ("
       " id          BIGSERIAL    PRIMARY KEY,"
-      " ns_id       INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id       INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " dossier_id  BIGINT       REFERENCES dossier(id) ON DELETE SET NULL,"
       " bot_name    VARCHAR(64)  NOT NULL,"
       " sender      VARCHAR(128) NOT NULL,"
@@ -694,7 +694,7 @@ static void
 cmd_pricewatch(const cmd_ctx_t *ctx)
 {
   chatbot_state_t  *st;
-  userns_t         *ns;
+  namespace_t      *ns;
   const char       *bot_name = bot_inst_name(ctx->bot);
   const char       *method_name;
   pricewatch_dir_t  dir;
@@ -754,7 +754,7 @@ cmd_pricewatch(const cmd_ctx_t *ctx)
   }
 
   st = bot_get_handle(ctx->bot);
-  ns = bot_get_userns(ctx->bot);
+  ns = bot_get_namespace(ctx->bot);
 
   if(st == NULL || ns == NULL)
   {
@@ -904,7 +904,7 @@ static void
 cmd_pricewatch_list(const cmd_ctx_t *ctx)
 {
   db_result_t *res;
-  userns_t    *ns = bot_get_userns(ctx->bot);
+  namespace_t *ns = bot_get_namespace(ctx->bot);
   char         pred[768];
   char         sql[1536];
 
@@ -962,7 +962,7 @@ static void
 cmd_pricewatch_cancel(const cmd_ctx_t *ctx)
 {
   db_result_t *res;
-  userns_t    *ns = bot_get_userns(ctx->bot);
+  namespace_t *ns = bot_get_namespace(ctx->bot);
   char         pred[768];
   char         sql[1536];
   char         ack[96];
@@ -1539,7 +1539,7 @@ static const cmd_decl_t pricewatch_decl = {
       "Examples:\n"
       "  pricewatch BTC-USD below 90000\n"
       "  pricewatch eth above 4k",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_pricewatch,
@@ -1558,7 +1558,7 @@ static const cmd_decl_t pricewatch_list_decl = {
       "where the answer will land — with the id 'pricewatch cancel'\n"
       "takes. A watch that has already fired stays listed as (spent)\n"
       "for a day so you can see that it did.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_pricewatch_list,
@@ -1577,7 +1577,7 @@ static const cmd_decl_t pricewatch_cancel_decl = {
       "\n"
       "Example:\n"
       "  pricewatch cancel 12",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_pricewatch_cancel,
@@ -1608,7 +1608,7 @@ static const cmd_decl_t bot_watchlist_decl = {
       "Examples:\n"
       "  bot mybot watchlist add BTC-USD\n"
       "  bot mybot watchlist del DOGE",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1630,7 +1630,7 @@ static const cmd_decl_t show_bot_watchlist_decl = {
       "with no price has not been priced yet — either the sweep has\n"
       "not run or the exchange does not publish that pair. The heading\n"
       "names the exchange and says so when the chore is switched off.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_bot_watchlist,

@@ -288,7 +288,7 @@ say "factory reset complete."
 echo
 echo "  The daemon recreates its own schema on the next start; nothing here"
 echo "  needs to run first. What it will NOT recreate is configuration —"
-echo "  bots, methods, user namespaces, LLM registry rows and every KV knob"
+echo "  bots, methods, namespaces, LLM registry rows and every KV knob"
 echo "  are gone with the database, and API credentials must be reinstalled"
 echo "  by hand because no file in this tree holds them."
 echo

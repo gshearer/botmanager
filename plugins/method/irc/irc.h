@@ -40,7 +40,7 @@
 
 // The *received* prefix, sized from the three fields it feeds so that
 // nothing a peer can legally send is shortened on the way in: the parsed
-// host reaches bot_identity_resolve() and userns_mfa_match(), and a
+// host reaches bot_identity_resolve() and namespace_mfa_match(), and a
 // silently rewritten one is an authority decision made on bytes nobody
 // sent. A prefix that overflows even this is refused, not clamped.
 #define IRC_PREFIX_SZ   IRC_MFA_SZ

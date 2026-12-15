@@ -48,19 +48,19 @@ note_kv_uint(const char *key, uint32_t fallback)
 static void
 note_cmd_leave(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns = userns_session_resolve(ctx);
-  const char *token;
-  const char *body;
-  const char *from;
-  const char *method;
-  const char *channel;
-  char        recipient[USERNS_USER_SZ];
-  char        line[NOTE_BODY_SZ + 256];
-  char        text[NOTE_BODY_SZ];
-  time_t      lastseen  = 0;
-  uint32_t    min_idle;
-  int         pending;
-  int64_t     id;
+  namespace_t *ns = namespace_session_resolve(ctx);
+  const char  *token;
+  const char  *body;
+  const char  *from;
+  const char  *method;
+  const char  *channel;
+  char         recipient[NAMESPACE_USER_SZ];
+  char         line[NOTE_BODY_SZ + 256];
+  char         text[NOTE_BODY_SZ];
+  time_t       lastseen  = 0;
+  uint32_t     min_idle;
+  int          pending;
+  int64_t      id;
 
   if(ns == NULL)   // resolver already replied with "no namespace set"
     return;
@@ -78,7 +78,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
 
   // The recipient must be a real user of this namespace — a note is
   // addressed to an identity, not to whatever nick happens to be around.
-  if(!userns_user_lookup_ci(ns, token, recipient, sizeof(recipient)))
+  if(!namespace_user_lookup_ci(ns, token, recipient, sizeof(recipient)))
   {
     snprintf(line, sizeof(line),
         "I don't know anyone called " CLR_CYAN "%s" CLR_RESET " here.",
@@ -98,7 +98,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
   // A user we have never witnessed reads as infinitely idle and passes.
   min_idle = note_kv_uint(NOTE_KV_MIN_IDLE, NOTE_DEFAULT_MIN_IDLE);
 
-  (void)userns_user_get_lastseen(ns, recipient, &lastseen, NULL, 0,
+  (void)namespace_user_get_lastseen(ns, recipient, &lastseen, NULL, 0,
       NULL, 0);
 
   if(lastseen > 0 && (time(NULL) - lastseen) < (time_t)min_idle)
@@ -178,7 +178,7 @@ note_cmd_leave(const cmd_ctx_t *ctx)
 // ------------------------------------------------------------------ //
 
 static const cmd_arg_desc_t note_args[] = {
-  { "user",    CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_USER_SZ - 1, NULL },
+  { "user",    CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1, NULL },
   { "message", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST,
       0, NULL },
 };
@@ -238,7 +238,7 @@ static const cmd_decl_t note_decl = {
       "Examples:\n"
       "  note adairen you're really great\n"
       "  note doc check the build logs",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = note_cmd_leave,

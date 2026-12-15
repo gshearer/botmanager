@@ -30,7 +30,7 @@
 #include "plugin.h"
 #include "alloc.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "kv.h"
 #include "display.h"
 
@@ -115,22 +115,22 @@ typedef struct
 // the reply.
 typedef struct ask_req
 {
-  struct ask_req *next;                     // FIFO / in-flight link
-  ask_group_t    *group;                    // shared by every leg; never NULL
+  struct ask_req *next;                        // FIFO / in-flight link
+  ask_group_t    *group;                       // shared by every leg; never NULL
   cmd_ctx_t       ctx;
   method_msg_t    msg;
-  char            owner  [USERNS_USER_SZ];  // caller, or ASK_ANON_OWNER
+  char            owner  [NAMESPACE_USER_SZ];  // caller, or ASK_ANON_OWNER
   ask_models_t    models;
   uint32_t        cur;
   char            tried  [ASK_TRIED_SZ];
   char            query  [METHOD_TEXT_SZ];
-  char            prepend[ASK_PREPEND_SZ];  // "" = no system message
+  char            prepend[ASK_PREPEND_SZ];     // "" = no system message
   llm_effort_t    effort;
   uint32_t        max_tokens;
   uint32_t        max_lines;
   uint32_t        max_cols;
-  uint32_t        id;                       // monotonic within a busy period
-  time_t          begin;                    // submit time; 0 while queued
+  uint32_t        id;                          // monotonic within a busy period
+  time_t          begin;                       // submit time; 0 while queued
 } ask_req_t;
 
 // One queue entry captured under the lock for display, so `!show ask
@@ -142,7 +142,7 @@ typedef struct ask_req
 typedef struct
 {
   uint32_t id;
-  char     owner [USERNS_USER_SZ];
+  char     owner [NAMESPACE_USER_SZ];
   char     model [ASK_MODEL_SZ];
   char     effort[16];                      // wire spelling, "" = unset
   time_t   begin;                           // 0 while queued

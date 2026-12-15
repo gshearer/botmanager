@@ -213,7 +213,7 @@ chatbot_deferred_ensure_schema(void)
   (void)db_query(
       "CREATE TABLE IF NOT EXISTS chat_deferred ("
       " id           BIGSERIAL    PRIMARY KEY,"
-      " ns_id        INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id        INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " bot_name     VARCHAR(64)  NOT NULL"
       "   REFERENCES bot_instances(name) ON DELETE CASCADE,"
       " dossier_id   BIGINT       REFERENCES dossier(id) ON DELETE SET NULL,"
@@ -1283,7 +1283,7 @@ chatbot_deferred_deliver_presence(const char *bot_name, uint32_t ns_id,
 typedef struct
 {
   chatbot_state_t   *st;
-  userns_t          *ns;
+  namespace_t       *ns;
   const char        *method_name;
   const char        *rest;          // what follows the moment
   char               bot_pred[DEFERRED_BOT_PRED_SZ];
@@ -1492,7 +1492,7 @@ deferred_ask_open(const cmd_ctx_t *ctx, const char *text, deferred_ask_t *a)
   }
 
   a->st = bot_get_handle(ctx->bot);
-  a->ns = bot_get_userns(ctx->bot);
+  a->ns = bot_get_namespace(ctx->bot);
 
   if(a->st == NULL || a->ns == NULL)
   {
@@ -1998,7 +1998,7 @@ static void
 cmd_in_list(const cmd_ctx_t *ctx)
 {
   db_result_t *res;
-  userns_t    *ns = bot_get_userns(ctx->bot);
+  namespace_t *ns = bot_get_namespace(ctx->bot);
   char         bot_pred[DEFERRED_BOT_PRED_SZ];
   char         pred[768];
   char         sql[1536];
@@ -2056,15 +2056,16 @@ cmd_in_list(const cmd_ctx_t *ctx)
 // Shared with the price watch's cancel since CARE-7 — the same
 // question about a different table.
 bool
-chatbot_caller_is_admin(const cmd_ctx_t *ctx, const userns_t *ns)
+chatbot_caller_is_admin(const cmd_ctx_t *ctx, const namespace_t *ns)
 {
   if(ctx->username == NULL || ctx->username[0] == '\0')
     return(false);
 
-  if(userns_is_owner(ctx->username))
+  if(namespace_is_owner(ctx->username))
     return(true);
 
-  return(userns_member_level(ns, ctx->username, USERNS_GROUP_ADMIN) >= 100);
+  return(namespace_member_level(ns, ctx->username, NAMESPACE_GROUP_ADMIN)
+      >= 100);
 }
 
 static const cmd_arg_desc_t ad_in_cancel[] = {
@@ -2075,7 +2076,7 @@ static void
 cmd_in_cancel(const cmd_ctx_t *ctx)
 {
   db_result_t *res;
-  userns_t    *ns = bot_get_userns(ctx->bot);
+  namespace_t *ns = bot_get_namespace(ctx->bot);
   char         bot_pred[DEFERRED_BOT_PRED_SZ];
   char         pred[768];
   char         sql[1536];
@@ -2148,7 +2149,7 @@ static void
 cmd_show_deferred(const cmd_ctx_t *ctx)
 {
   db_result_t *res;
-  userns_t    *ns = userns_session_resolve(ctx);
+  namespace_t *ns = namespace_session_resolve(ctx);
   char         filter[256] = "";
   char         sql[1536];
 
@@ -2371,7 +2372,7 @@ static const cmd_decl_t remind_decl = {
       "  remind every monday at 3pm EST water the plants\n"
       "  remind every december 1 at 7pm the game awards are this month\n"
       "  remind jaerchom every thursday at 5pm the liquor store",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_remind,
@@ -2409,7 +2410,7 @@ static const cmd_decl_t in_decl = {
       "  in 20m weather 45069\n"
       "  in tomorrow at 7am weather 45069\n"
       "  in back weather 45069",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_in,
@@ -2427,7 +2428,7 @@ static const cmd_decl_t in_list_decl = {
                  "scheduled commands alike, the soonest 20 — with when\n"
                  "each is due, where it will land, and the id 'in cancel'\n"
                  "takes.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_in_list,
@@ -2447,7 +2448,7 @@ static const cmd_decl_t in_cancel_decl = {
       "\n"
       "Example:\n"
       "  in cancel 42",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_in_cancel,
@@ -2470,7 +2471,7 @@ static const cmd_decl_t show_deferred_decl = {
       "Examples:\n"
       "  show deferred\n"
       "  show deferred alice",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

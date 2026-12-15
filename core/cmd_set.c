@@ -9,7 +9,7 @@
 #include "cmd.h"
 #include "kv.h"
 #include "plugin.h"   // PLUGIN_NAME_SZ — the bound on a method kind
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -565,7 +565,7 @@ static const cmd_decl_t set_kv_decl = {
       "  set kv plugin.tmdb.language en-GB\n"
       "  set kv --clear plugin.urlgrabber.crawler_agent\n"
       "  set kv --delete plugin.tmdb.language",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -595,7 +595,7 @@ static const cmd_decl_t set_bot_decl = {
       "  set bot mini reachy attention.mode name\n"
       "  set bot mini --clear behavior.aka\n"
       "  set bot mini --delete reachy tts_voice",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

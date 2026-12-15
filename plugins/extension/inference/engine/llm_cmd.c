@@ -10,7 +10,7 @@
 #include "display.h"
 #include "json.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <json-c/json.h>
@@ -1898,7 +1898,7 @@ static const cmd_decl_t llm_decl = {
   .name        = "llm",
   .usage       = "llm",
   .description = "LLM model registry",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1910,7 +1910,7 @@ static const cmd_decl_t llm_add_decl = {
   .name        = "add",
   .usage       = "llm add <service|model> ...",
   .description = "Create an LLM service or model",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1941,7 +1941,7 @@ static const cmd_decl_t llm_add_service_decl = {
       "  llm add service claude https://api.anthropic.com/v1 anthropic\n"
       "  llm add service gemini"
       " https://generativelanguage.googleapis.com/v1beta google",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1976,7 +1976,7 @@ static const cmd_decl_t llm_add_model_decl = {
       "Examples:\n"
       "  llm add model chat grok grok grok-4.7\n"
       "  llm add model image noctq4 hiigara-qwenimage noctq-v40",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1992,7 +1992,7 @@ static const cmd_decl_t llm_del_decl = {
   .name        = "del",
   .usage       = "llm del <service|model> <name>",
   .description = "Delete an LLM service or model",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2006,7 +2006,7 @@ static const cmd_decl_t llm_set_decl = {
   .name        = "set",
   .usage       = "llm set <model|service> <name> <field> <value>",
   .description = "Amend a registered model or service",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2037,7 +2037,7 @@ static const cmd_decl_t llm_set_model_decl = {
       "  llm set model claude-opus id claude-opus-5-5\n"
       "  llm set model claude-opus max_context 200000\n"
       "  llm set model noctq4 enabled off",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2066,7 +2066,7 @@ static const cmd_decl_t llm_set_service_decl = {
       "Examples:\n"
       "  llm set service hiigara-embed url http://gpu-host:8005/v1\n"
       "  llm set service claude api anthropic",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2088,7 +2088,7 @@ static const cmd_decl_t llm_del_service_decl = {
       "\n"
       "Example:\n"
       "  llm del service gemini-free",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2111,7 +2111,7 @@ static const cmd_decl_t llm_del_model_decl = {
       "\n"
       "Example:\n"
       "  llm del model grok",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2134,7 +2134,7 @@ static const cmd_decl_t llm_service_decl = {
       "\n"
       "Example:\n"
       "  llm service gemini refresh",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2157,7 +2157,7 @@ static const cmd_decl_t llm_probe_decl = {
       "\n"
       "Example:\n"
       "  llm probe qwen3",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2185,7 +2185,7 @@ static const cmd_decl_t llm_test_decl = {
       "Examples:\n"
       "  llm test claude-opus\n"
       "  llm test q38q4 what is two plus two",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2201,7 +2201,7 @@ static const cmd_decl_t show_llm_decl = {
   .name        = "llm",
   .usage       = "show llm",
   .description = "Show LLM subsystem state",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2222,7 +2222,7 @@ static const cmd_decl_t show_llm_models_decl = {
       "Examples:\n"
       "  show llm models\n"
       "  show llm models image",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_llm_models,
@@ -2246,7 +2246,7 @@ static const cmd_decl_t show_llm_model_decl = {
       "\n"
       "Example:\n"
       "  show llm model claude-opus",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_llm_model,
@@ -2273,7 +2273,7 @@ static const cmd_decl_t show_llm_service_decl = {
       "  show llm service\n"
       "  show llm service gemini models\n"
       "  show llm service gemini models neon",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2310,7 +2310,7 @@ static const cmd_decl_t show_llm_usage_decl = {
       "Examples:\n"
       "  show llm usage\n"
       "  show llm usage models 7",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2353,7 +2353,7 @@ llm_register_commands(void)
   // on `models`, 2026-08-23; `model` shares it). They print names, ids,
   // settings and counters — no URL and no key, both of which live on
   // `show llm service <name>`. Every other command
-  // registered here stays USERNS_GROUP_ADMIN, `show llm` included: a
+  // registered here stays NAMESPACE_GROUP_ADMIN, `show llm` included: a
   // parent's group does not gate a child's, since dispatch and
   // cmd_permits both read the resolved leaf (core/cmd.c) and neither
   // walks ancestors. ⚠ `user` is not `everyone` — an unidentified caller

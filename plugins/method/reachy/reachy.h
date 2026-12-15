@@ -152,7 +152,7 @@
 // with room to spare.
 #define REACHY_JOIN_MS 10000
 
-// The sender identity every utterance carries when no userns handle is
+// The sender identity every utterance carries when no namespace handle is
 // configured. Anonymous, and deliberately not a nick anyone could hold.
 #define REACHY_ANON_SPEAKER "voice"
 

@@ -1,8 +1,8 @@
 // botmanager — MIT
 // Temporary MFAs: the logins minted by !identify, bound to a method key.
 
-#define USERNS_INTERNAL
-#include "userns.h"
+#define NAMESPACE_INTERNAL
+#include "namespace.h"
 #include "kv.h"
 
 #include <string.h>
@@ -34,7 +34,7 @@ tmfa_db_upsert(uint32_t user_id, const char *bot, const char *kind,
       "DO UPDATE SET last_seen = NOW(), bot_name = EXCLUDED.bot_name, "
       "method_kind = EXCLUDED.method_kind",
       params, 4, r) != SUCCESS)
-    clam(CLAM_WARN, "userns_tmfa", "upsert failed: %s", r->error);
+    clam(CLAM_WARN, "namespace_tmfa", "upsert failed: %s", r->error);
 
   db_result_free(r);
 }
@@ -59,7 +59,7 @@ tmfa_db_delete(uint32_t user_id, const char *key)
   r = db_result_alloc();
 
   if(db_query(sql, r) != SUCCESS)
-    clam(CLAM_WARN, "userns_tmfa", "delete failed: %s", r->error);
+    clam(CLAM_WARN, "namespace_tmfa", "delete failed: %s", r->error);
 
   db_result_free(r);
 }
@@ -85,7 +85,7 @@ tmfa_db_touch(uint32_t user_id, const char *key, time_t last_seen)
   r = db_result_alloc();
 
   if(db_query(sql, r) != SUCCESS)
-    clam(CLAM_WARN, "userns_tmfa", "touch failed: %s", r->error);
+    clam(CLAM_WARN, "namespace_tmfa", "touch failed: %s", r->error);
 
   db_result_free(r);
 }
@@ -109,7 +109,7 @@ static bool
 tmfa_matches(const tmfa_entry_t *e, const char *kind, const char *key)
 {
   return(strcasecmp(e->kind, kind) == 0 &&
-      strncasecmp(e->key, key, USERNS_MFA_PATTERN_SZ) == 0);
+      strncasecmp(e->key, key, NAMESPACE_MFA_PATTERN_SZ) == 0);
 }
 
 // Stamp an entry and say whether the write-behind window has passed,
@@ -120,7 +120,7 @@ tmfa_stamp(tmfa_entry_t *e, time_t now)
 {
   e->last_seen = now;
 
-  if(now - e->persisted_at < USERNS_TMFA_PERSIST_SEC)
+  if(now - e->persisted_at < NAMESPACE_TMFA_PERSIST_SEC)
     return(false);
 
   e->persisted_at = now;
@@ -130,7 +130,7 @@ tmfa_stamp(tmfa_entry_t *e, time_t now)
 // Cache lifecycle
 
 void
-userns_tmfa_ensure(userns_t *ns)
+namespace_tmfa_ensure(namespace_t *ns)
 {
   tmfa_cache_t *c;
   char sql[512];
@@ -139,7 +139,7 @@ userns_tmfa_ensure(userns_t *ns)
   if(ns == NULL || ns->tmfa_cache != NULL)
     return;
 
-  c = mem_alloc("userns", "tmfa_cache", sizeof(*c));
+  c = mem_alloc("namespace", "tmfa_cache", sizeof(*c));
   memset(c, 0, sizeof(*c));
   pthread_rwlock_init(&c->lock, NULL);
 
@@ -148,7 +148,7 @@ userns_tmfa_ensure(userns_t *ns)
       "EXTRACT(EPOCH FROM t.created)::BIGINT, "
       "EXTRACT(EPOCH FROM t.last_seen)::BIGINT "
       "FROM user_mfa_temp t "
-      "JOIN userns_user u ON u.id = t.user_id "
+      "JOIN namespace_user u ON u.id = t.user_id "
       "WHERE u.ns_id = %u",
       ns->id);
 
@@ -171,7 +171,7 @@ userns_tmfa_ensure(userns_t *ns)
          kind == NULL || cts == NULL || lts == NULL)
         continue;
 
-      e = mem_alloc("userns", "tmfa_entry", sizeof(*e));
+      e = mem_alloc("namespace", "tmfa_entry", sizeof(*e));
       memset(e, 0, sizeof(*e));
 
       e->user_id = (uint32_t)strtoul(uid, NULL, 10);
@@ -190,20 +190,20 @@ userns_tmfa_ensure(userns_t *ns)
   }
 
   else
-    clam(CLAM_WARN, "userns_tmfa", "load failed for '%s': %s",
+    clam(CLAM_WARN, "namespace_tmfa", "load failed for '%s': %s",
         ns->name, r->error);
 
   db_result_free(r);
 
   if(c->count > 0)
-    clam(CLAM_INFO, "userns_tmfa",
+    clam(CLAM_INFO, "namespace_tmfa",
         "'%s': loaded %u temporary MFA(s)", ns->name, c->count);
 
   ns->tmfa_cache = c;
 }
 
 void
-userns_tmfa_destroy(userns_t *ns)
+namespace_tmfa_destroy(namespace_t *ns)
 {
   tmfa_cache_t *c;
   tmfa_entry_t *e;
@@ -236,7 +236,7 @@ userns_tmfa_destroy(userns_t *ns)
 // Public API
 
 bool
-userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
+namespace_tmfa_add(namespace_t *ns, const char *username, const char *bot,
     const char *kind, const char *key)
 {
   tmfa_cache_t *c;
@@ -245,32 +245,32 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
   uint32_t user_id;
   uint32_t held;
   time_t now;
-  char evict_key[USERNS_MFA_PATTERN_SZ];
+  char evict_key[NAMESPACE_MFA_PATTERN_SZ];
   uint32_t evict_id = 0;
 
-  if(!userns_ready || ns == NULL || username == NULL || bot == NULL ||
+  if(!namespace_ready || ns == NULL || username == NULL || bot == NULL ||
      kind == NULL || key == NULL || key[0] == '\0')
     return(FAIL);
 
-  if(strlen(key) >= USERNS_MFA_PATTERN_SZ ||
-     strlen(bot) >= USERNS_TMFA_BOT_SZ ||
-     strlen(kind) >= USERNS_TMFA_KIND_SZ)
+  if(strlen(key) >= NAMESPACE_MFA_PATTERN_SZ ||
+     strlen(bot) >= NAMESPACE_TMFA_BOT_SZ ||
+     strlen(kind) >= NAMESPACE_TMFA_KIND_SZ)
   {
-    clam(CLAM_WARN, "userns_tmfa",
+    clam(CLAM_WARN, "namespace_tmfa",
         "key, bot or kind too long for '%s' in '%s'", username, ns->name);
     return(FAIL);
   }
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
 
   if(user_id == 0)
   {
-    clam(CLAM_WARN, "userns_tmfa",
+    clam(CLAM_WARN, "namespace_tmfa",
         "user '%s' not found in '%s'", username, ns->name);
     return(FAIL);
   }
 
-  userns_tmfa_ensure(ns);
+  namespace_tmfa_ensure(ns);
   c = (tmfa_cache_t *)ns->tmfa_cache;
   now = time(NULL);
 
@@ -307,7 +307,7 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
       stalest = e;
   }
 
-  if(held >= USERNS_TMFA_MAX && stalest != NULL)
+  if(held >= NAMESPACE_TMFA_MAX && stalest != NULL)
   {
     tmfa_entry_t **pp = &c->entries;
 
@@ -322,7 +322,7 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
     mem_free(stalest);
   }
 
-  e = mem_alloc("userns", "tmfa_entry", sizeof(*e));
+  e = mem_alloc("namespace", "tmfa_entry", sizeof(*e));
   memset(e, 0, sizeof(*e));
 
   e->user_id = user_id;
@@ -342,7 +342,7 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
 
   if(evict_id != 0)
   {
-    clam(CLAM_INFO, "userns_tmfa",
+    clam(CLAM_INFO, "namespace_tmfa",
         "'%s': cap reached for '%s', evicted stalest '%s'",
         ns->name, username, evict_key);
     tmfa_db_delete(evict_id, evict_key);
@@ -350,7 +350,7 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
 
   tmfa_db_upsert(user_id, bot, kind, key);
 
-  clam(CLAM_INFO, "userns_tmfa",
+  clam(CLAM_INFO, "namespace_tmfa",
       "'%s': temporary MFA minted for '%s' via %s/%s (%s)",
       ns->name, username, bot, kind, key);
 
@@ -358,7 +358,7 @@ userns_tmfa_add(userns_t *ns, const char *username, const char *bot,
 }
 
 tmfa_result_t
-userns_tmfa_resolve(userns_t *ns, const char *kind, const char *key,
+namespace_tmfa_resolve(namespace_t *ns, const char *kind, const char *key,
     char *user_out, size_t user_sz)
 {
   tmfa_cache_t *c;
@@ -367,9 +367,9 @@ userns_tmfa_resolve(userns_t *ns, const char *kind, const char *key,
   time_t now;
   bool touch;
   uint32_t id;
-  char stored[USERNS_MFA_PATTERN_SZ];
+  char stored[NAMESPACE_MFA_PATTERN_SZ];
 
-  if(!userns_ready || ns == NULL || kind == NULL || key == NULL ||
+  if(!namespace_ready || ns == NULL || kind == NULL || key == NULL ||
      key[0] == '\0' || ns->tmfa_cache == NULL)
     return(TMFA_NONE);
 
@@ -394,7 +394,7 @@ userns_tmfa_resolve(userns_t *ns, const char *kind, const char *key,
     if(tmfa_idled_out(e->bot, e->kind, e->last_seen, now))
     {
       long idle = (long)(now - e->last_seen);
-      char dead_user[USERNS_USER_SZ];
+      char dead_user[NAMESPACE_USER_SZ];
 
       strlcpy(dead_user, e->username, sizeof(dead_user));
 
@@ -404,7 +404,7 @@ userns_tmfa_resolve(userns_t *ns, const char *kind, const char *key,
 
       pthread_rwlock_unlock(&c->lock);
 
-      clam(CLAM_INFO, "userns_tmfa",
+      clam(CLAM_INFO, "namespace_tmfa",
           "'%s': temporary MFA expired for '%s' (%s) (idle %ld sec)",
           ns->name, dead_user, stored, idle);
 
@@ -427,15 +427,15 @@ userns_tmfa_resolve(userns_t *ns, const char *kind, const char *key,
 }
 
 void
-userns_tmfa_seen(userns_t *ns, const char *kind, const char *key)
+namespace_tmfa_seen(namespace_t *ns, const char *kind, const char *key)
 {
   tmfa_cache_t *c;
   time_t now;
   uint32_t n_touch = 0;
-  uint32_t touch_id[USERNS_TMFA_MAX];
-  char touch_key[USERNS_TMFA_MAX][USERNS_MFA_PATTERN_SZ];
+  uint32_t touch_id[NAMESPACE_TMFA_MAX];
+  char touch_key[NAMESPACE_TMFA_MAX][NAMESPACE_MFA_PATTERN_SZ];
 
-  if(!userns_ready || ns == NULL || kind == NULL || key == NULL ||
+  if(!namespace_ready || ns == NULL || kind == NULL || key == NULL ||
      key[0] == '\0' || ns->tmfa_cache == NULL)
     return;
 
@@ -452,7 +452,7 @@ userns_tmfa_seen(userns_t *ns, const char *kind, const char *key)
 
     // Past the scratch the stamp still moves in memory and only the DB
     // write waits: persisted_at stays behind, so a later line writes it.
-    if(n_touch >= USERNS_TMFA_MAX)
+    if(n_touch >= NAMESPACE_TMFA_MAX)
     {
       e->last_seen = now;
       continue;
@@ -461,7 +461,7 @@ userns_tmfa_seen(userns_t *ns, const char *kind, const char *key)
     if(tmfa_stamp(e, now))
     {
       touch_id[n_touch] = e->user_id;
-      strlcpy(touch_key[n_touch], e->key, USERNS_MFA_PATTERN_SZ);
+      strlcpy(touch_key[n_touch], e->key, NAMESPACE_MFA_PATTERN_SZ);
       n_touch++;
     }
   }
@@ -473,12 +473,12 @@ userns_tmfa_seen(userns_t *ns, const char *kind, const char *key)
 }
 
 uint32_t
-userns_tmfa_drop(userns_t *ns, const char *kind, const char *key)
+namespace_tmfa_drop(namespace_t *ns, const char *kind, const char *key)
 {
   tmfa_cache_t *c;
   uint32_t removed = 0;
 
-  if(!userns_ready || ns == NULL || kind == NULL || key == NULL ||
+  if(!namespace_ready || ns == NULL || kind == NULL || key == NULL ||
      key[0] == '\0' || ns->tmfa_cache == NULL)
     return(0);
 
@@ -491,8 +491,8 @@ userns_tmfa_drop(userns_t *ns, const char *kind, const char *key)
     tmfa_entry_t **pp;
     tmfa_entry_t *e = NULL;
     uint32_t id;
-    char user[USERNS_USER_SZ];
-    char stored[USERNS_MFA_PATTERN_SZ];
+    char user[NAMESPACE_USER_SZ];
+    char stored[NAMESPACE_MFA_PATTERN_SZ];
 
     pthread_rwlock_wrlock(&c->lock);
 
@@ -521,7 +521,7 @@ userns_tmfa_drop(userns_t *ns, const char *kind, const char *key)
 
     pthread_rwlock_unlock(&c->lock);
 
-    clam(CLAM_INFO, "userns_tmfa",
+    clam(CLAM_INFO, "namespace_tmfa",
         "'%s': temporary MFA for '%s' (%s) ended: quit %s",
         ns->name, user, stored, kind);
 
@@ -533,7 +533,7 @@ userns_tmfa_drop(userns_t *ns, const char *kind, const char *key)
 }
 
 uint32_t
-userns_tmfa_del(const userns_t *ns, const char *username, const char *key)
+namespace_tmfa_del(const namespace_t *ns, const char *username, const char *key)
 {
   tmfa_cache_t *c;
   tmfa_entry_t *e;
@@ -541,15 +541,15 @@ userns_tmfa_del(const userns_t *ns, const char *username, const char *key)
   uint32_t user_id;
   uint32_t removed = 0;
 
-  // Bounded scratch for post-unlock DB deletes; USERNS_TMFA_MAX is
+  // Bounded scratch for post-unlock DB deletes; NAMESPACE_TMFA_MAX is
   // the most one user can hold.
-  char dead_key[USERNS_TMFA_MAX][USERNS_MFA_PATTERN_SZ];
+  char dead_key[NAMESPACE_TMFA_MAX][NAMESPACE_MFA_PATTERN_SZ];
 
-  if(!userns_ready || ns == NULL || username == NULL ||
+  if(!namespace_ready || ns == NULL || username == NULL ||
      ns->tmfa_cache == NULL)
     return(0);
 
-  user_id = userns_get_user_id(ns, username);
+  user_id = namespace_get_user_id(ns, username);
 
   if(user_id == 0)
     return(0);
@@ -564,14 +564,14 @@ userns_tmfa_del(const userns_t *ns, const char *username, const char *key)
   {
     if(e->user_id != user_id ||
        (key != NULL &&
-        strncasecmp(e->key, key, USERNS_MFA_PATTERN_SZ) != 0))
+        strncasecmp(e->key, key, NAMESPACE_MFA_PATTERN_SZ) != 0))
     {
       pp = &e->next;
       continue;
     }
 
-    if(removed < USERNS_TMFA_MAX)
-      strlcpy(dead_key[removed], e->key, USERNS_MFA_PATTERN_SZ);
+    if(removed < NAMESPACE_TMFA_MAX)
+      strlcpy(dead_key[removed], e->key, NAMESPACE_MFA_PATTERN_SZ);
 
     *pp = e->next;
     c->count--;
@@ -581,11 +581,11 @@ userns_tmfa_del(const userns_t *ns, const char *username, const char *key)
 
   pthread_rwlock_unlock(&c->lock);
 
-  for(uint32_t i = 0; i < removed && i < USERNS_TMFA_MAX; i++)
+  for(uint32_t i = 0; i < removed && i < NAMESPACE_TMFA_MAX; i++)
     tmfa_db_delete(user_id, dead_key[i]);
 
   if(removed > 0)
-    clam(CLAM_INFO, "userns_tmfa",
+    clam(CLAM_INFO, "namespace_tmfa",
         "'%s': removed %u temporary MFA(s) for '%s'",
         ns->name, removed, username);
 
@@ -593,12 +593,12 @@ userns_tmfa_del(const userns_t *ns, const char *username, const char *key)
 }
 
 void
-userns_tmfa_iterate(const userns_t *ns, userns_tmfa_iter_cb_t cb,
+namespace_tmfa_iterate(const namespace_t *ns, namespace_tmfa_iter_cb_t cb,
     void *data)
 {
   tmfa_cache_t *c;
 
-  if(!userns_ready || ns == NULL || cb == NULL || ns->tmfa_cache == NULL)
+  if(!namespace_ready || ns == NULL || cb == NULL || ns->tmfa_cache == NULL)
     return;
 
   c = (tmfa_cache_t *)ns->tmfa_cache;
@@ -612,7 +612,7 @@ userns_tmfa_iterate(const userns_t *ns, userns_tmfa_iter_cb_t cb,
 }
 
 bool
-userns_tmfa_sweep_due(userns_t *ns)
+namespace_tmfa_sweep_due(namespace_t *ns)
 {
   tmfa_cache_t *c;
   int64_t now;
@@ -625,7 +625,7 @@ userns_tmfa_sweep_due(userns_t *ns)
   now = (int64_t)time(NULL);
   last = __atomic_load_n(&c->last_sweep, __ATOMIC_ACQUIRE);
 
-  if(now - last < USERNS_TMFA_SWEEP_SEC)
+  if(now - last < NAMESPACE_TMFA_SWEEP_SEC)
     return(false);
 
   // Many threads see activity at once; the compare-exchange is the test
@@ -635,7 +635,7 @@ userns_tmfa_sweep_due(userns_t *ns)
 }
 
 void
-userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
+namespace_tmfa_sweep(namespace_t *ns, namespace_tmfa_presence_cb_t presence,
     void *data)
 {
   tmfa_cache_t *c;
@@ -644,7 +644,7 @@ userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
   uint32_t expired = 0;
   uint32_t refreshed = 0;
 
-  if(!userns_ready || ns == NULL || presence == NULL ||
+  if(!namespace_ready || ns == NULL || presence == NULL ||
      ns->tmfa_cache == NULL)
     return;
 
@@ -661,7 +661,7 @@ userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
     return;
   }
 
-  snap = mem_alloc("userns", "tmfa_sweep", c->count * sizeof(*snap));
+  snap = mem_alloc("namespace", "tmfa_sweep", c->count * sizeof(*snap));
 
   for(tmfa_entry_t *e = c->entries; e != NULL && n < c->count; e = e->next)
     snap[n++] = *e;
@@ -721,7 +721,7 @@ userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
 
     if(dead)
     {
-      clam(CLAM_INFO, "userns_tmfa",
+      clam(CLAM_INFO, "namespace_tmfa",
           "'%s': temporary MFA for '%s' (%s) swept: %s",
           ns->name, s->username, s->key,
           p == TMFA_ORPHAN ? "its bot is gone" : "idled out");
@@ -741,7 +741,7 @@ userns_tmfa_sweep(userns_t *ns, userns_tmfa_presence_cb_t presence,
 
   mem_free(snap);
 
-  clam(CLAM_DEBUG, "userns_tmfa",
+  clam(CLAM_DEBUG, "namespace_tmfa",
       "'%s': swept %u temporary MFA(s): %u kept by presence, %u expired",
       ns->name, n, refreshed, expired);
 }

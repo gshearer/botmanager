@@ -1903,8 +1903,8 @@ static const cmd_decl_t cmd_decl = {
       "  claude --effort high why does the weather command time out\n"
       "  claude --context dochat --model fable is dnb2 in the sync list\n"
       "  show claude",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = claude_cmd,
@@ -1917,8 +1917,8 @@ static const cmd_decl_t show_cmd_decl = {
   .name        = CLAUDE_CTX,
   .usage       = "show claude",
   .description = "Contexts, their settings and running sessions",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = claude_show_cmd,

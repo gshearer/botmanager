@@ -7,7 +7,7 @@
 #include "bot.h"
 #include "method.h"
 #include "nl.h"
-#include "userns.h"
+#include "namespace.h"
 
 #define CMD_NAME_SZ      32
 // "cmd." + a name + ".in_voice" + NUL.
@@ -215,7 +215,7 @@ struct cmd_ctx
   // through the bot. cmd_dispatch_as has no bot and is handed a
   // namespace instead, so that path names it here; it is the only one
   // that has to.
-  userns_t            *ns;
+  namespace_t            *ns;
 
   const cmd_args_t    *parsed;    // pre-parsed args, or NULL if no spec
   void                *data;      // opaque callback data from registration
@@ -288,7 +288,7 @@ typedef struct
   const char           *usage;
   const char           *description;
   const char           *help_long;
-  const char           *group;        // userns group, e.g. "everyone"
+  const char           *group;        // namespace group, e.g. "everyone"
   uint16_t              level;
   cmd_scope_t           scope;
   method_type_t         methods;      // METHOD_T_ANY, or a bitmask of types
@@ -423,7 +423,7 @@ bool cmd_permits(bot_inst_t *inst, const method_msg_t *msg,
 // returns still reach the session that asked; NULL or empty leaves the
 // message routed by sender as before.
 bool cmd_dispatch_as(const char *cmd_name, const char *args,
-    method_inst_t *inst, userns_t *ns, const char *username,
+    method_inst_t *inst, namespace_t *ns, const char *username,
     const char *reply_route);
 
 // Dispatch a pre-resolved command definition. Bypasses cmd_dispatch's
@@ -663,29 +663,29 @@ void cmd_exit(void);
 
 struct cmd_def
 {
-  char        module[CMD_MODULE_SZ];    // providing module name
+  char        module[CMD_MODULE_SZ];       // providing module name
   char        name[CMD_NAME_SZ];
-  char        abbrev[CMD_NAME_SZ];      // abbreviation (may be empty)
-  const char *usage;                    // single-line syntax (static)
-  const char *description;              // single-line description (static)
-  const char *help_long;                // multi-line verbose help (static, may be NULL)
-  char        group[USERNS_GROUP_SZ];   // required group
-  uint16_t    level;                    // minimum group level
-  cmd_scope_t scope;                    // public/private visibility
+  char        abbrev[CMD_NAME_SZ];         // abbreviation (may be empty)
+  const char *usage;                       // single-line syntax (static)
+  const char *description;                 // single-line description (static)
+  const char *help_long;                   // multi-line verbose help (static, may be NULL)
+  char        group[NAMESPACE_GROUP_SZ];   // required group
+  uint16_t    level;                       // minimum group level
+  cmd_scope_t scope;                       // public/private visibility
   cmd_cb_t    cb;
-  cmd_help_extender_t help_ext;         // context-sensitive help (may be NULL)
-  void       *data;                     // opaque callback data
-  method_type_t methods;                // bitmask of method types visible on
-  const cmd_arg_desc_t *arg_desc;       // argument descriptors (NULL = none)
-  uint8_t     arg_count;                // number of entries in arg_desc
-  const char *const *kind_filter;       // NULL-terminated method-kind array; NULL = every bot
-  const cmd_nl_t *nl;                   // NL hint (static, caller-owned) or NULL
-  const cmd_feat_t *feat;               // opted-in features (static, caller-owned) or NULL
-  const void *owner_pc;                 // cmd_register() call site; identifies the owning object
-  cmd_def_t  *parent;                   // parent command (NULL for root)
-  cmd_def_t  *children;                 // first child (subcommand)
-  cmd_def_t  *sibling;                  // next sibling in parent's child list
-  cmd_def_t  *next;                     // next in global list
+  cmd_help_extender_t help_ext;            // context-sensitive help (may be NULL)
+  void       *data;                        // opaque callback data
+  method_type_t methods;                   // bitmask of method types visible on
+  const cmd_arg_desc_t *arg_desc;          // argument descriptors (NULL = none)
+  uint8_t     arg_count;                   // number of entries in arg_desc
+  const char *const *kind_filter;          // NULL-terminated method-kind array; NULL = every bot
+  const cmd_nl_t *nl;                      // NL hint (static, caller-owned) or NULL
+  const cmd_feat_t *feat;                  // opted-in features (static, caller-owned) or NULL
+  const void *owner_pc;                    // cmd_register() call site; identifies the owning object
+  cmd_def_t  *parent;                      // parent command (NULL for root)
+  cmd_def_t  *children;                    // first child (subcommand)
+  cmd_def_t  *sibling;                     // next sibling in parent's child list
+  cmd_def_t  *next;                        // next in global list
 };
 
 typedef struct cmd_set
@@ -703,12 +703,12 @@ typedef struct
   bot_inst_t    *bot;
   method_msg_t   msg;                        // copy of the message
   char           args[METHOD_TEXT_SZ];        // parsed arguments
-  char           username[USERNS_USER_SZ];   // authenticated username
-  const char    *usage;                      // usage string (static, not copied)
-  const cmd_arg_desc_t *arg_desc;            // argument descriptors (NULL = none)
-  uint8_t        arg_count;                  // number of arg descriptors
-  char           name[CMD_NAME_SZ];          // for the quiescence offender line
-  const cmd_feat_t *feat;                    // declared features (plugin-owned) or NULL
+  char           username[NAMESPACE_USER_SZ];   // authenticated username
+  const char    *usage;                         // usage string (static, not copied)
+  const cmd_arg_desc_t *arg_desc;               // argument descriptors (NULL = none)
+  uint8_t        arg_count;                     // number of arg descriptors
+  char           name[CMD_NAME_SZ];             // for the quiescence offender line
+  const cmd_feat_t *feat;                       // declared features (plugin-owned) or NULL
   char           arg_bufs[CMD_MAX_ARGS][CMD_ARG_SZ]; // token storage
 } cmd_task_data_t;
 

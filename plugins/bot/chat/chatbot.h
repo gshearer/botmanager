@@ -208,7 +208,7 @@ void chatbot_personality_free(struct chatbot_personality_s *p);
 #include "identity.h"
 #include "plugin.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 
 #define CHATBOT_PERSONALITY_NAME_SZ   64
 #define CHATBOT_PERSONALITY_DESC_SZ   200
@@ -750,7 +750,7 @@ mem_msg_kind_t chatbot_classify_message(const method_msg_t *msg,
 extern const bot_driver_t chatbot_driver;
 
 // Resolve the dossier for an inbound message. Runs the method driver's
-// dossier_signature callback, consults userns MFA patterns, and calls
+// dossier_signature callback, consults namespace MFA patterns, and calls
 // dossier_resolve() with create_if_missing gated on either an MFA
 // match or the per-instance chatbot.anonymous_dossiers KV toggle.
 // Returns 0 when no dossier could be resolved (unsupported method,
@@ -1675,7 +1675,7 @@ bool chatbot_row_owner_pred(const method_msg_t *msg, char *dst, size_t cap);
 // Owner or namespace admin. The owner test is the stored tuple; this
 // one is the caller's authenticated membership, so an unauthenticated
 // nick can never reach another person's row however it is spelled.
-bool chatbot_caller_is_admin(const cmd_ctx_t *ctx, const userns_t *ns);
+bool chatbot_caller_is_admin(const cmd_ctx_t *ctx, const namespace_t *ns);
 
 // ---- occasions.c — dates somebody told the bot about (CARE-5) ----
 

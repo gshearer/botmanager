@@ -1,7 +1,7 @@
 // botmanager — MIT
 // Cases for irc_parse_line: the tree's one parser whose output an
 // authority decision is taken on. A shortened nick, user or host is a
-// peer-controlled rewrite of the string userns_mfa_match() reads, so
+// peer-controlled rewrite of the string namespace_mfa_match() reads, so
 // the fields it fills and the lines it refuses are both pinned here.
 #include "test.h"
 

@@ -28,7 +28,7 @@
 #include "common.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 
 // Included WITHOUT REACHYAPI_INTERNAL: this TU lives in a different
 // mapping from the service, so every call goes through the header's

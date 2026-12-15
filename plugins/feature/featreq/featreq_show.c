@@ -825,7 +825,7 @@ static const cmd_decl_t show_feature_decl = {
       "  show feature\n"
       "  show feature 42\n"
       "  show feature --type bug --sort old",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = fr_show_handler,

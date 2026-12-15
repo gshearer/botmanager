@@ -8,7 +8,7 @@
 
 #include "colors.h"
 #include "display.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -816,9 +816,9 @@ stock_parse(const cmd_ctx_t *ctx, const char *args, stock_args_t *out)
 static bool
 stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
 {
-  userns_t *ns = NULL;
-  char      line[STOCK_REPLY_SZ];
-  uint8_t   i;
+  namespace_t *ns = NULL;
+  char         line[STOCK_REPLY_SZ];
+  uint8_t      i;
 
   for(i = 0; i < a->nitems; i++)
   {
@@ -851,7 +851,7 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
       return(false);
     }
 
-    if(ns == NULL && (ns = userns_session_resolve(ctx)) == NULL)
+    if(ns == NULL && (ns = namespace_session_resolve(ctx)) == NULL)
       return(false);   // the resolver already replied
 
     rc = stock_lists_get(ns->id, it->text, &set);
@@ -888,17 +888,17 @@ stock_expand(const cmd_ctx_t *ctx, stock_args_t *a)
   return(true);
 }
 
-// --add / --del. Lists are userns-scoped, so every operation needs a
+// --add / --del. Lists are namespace-scoped, so every operation needs a
 // namespace; mutating one additionally needs a known user. Reading them
 // is `show stock list` below.
 static void
 stock_list_cmd(const cmd_ctx_t *ctx, const stock_args_t *a)
 {
-  userns_t *ns = userns_session_resolve(ctx);
-  char      line[STOCK_REPLY_SZ];
-  uint8_t   changed = 0;
-  uint8_t   total   = 0;
-  bool      dropped = false;
+  namespace_t *ns = namespace_session_resolve(ctx);
+  char         line[STOCK_REPLY_SZ];
+  uint8_t      changed = 0;
+  uint8_t      total   = 0;
+  bool         dropped = false;
   stock_list_rc_t rc;
 
   if(ns == NULL)   // the resolver already replied
@@ -1156,7 +1156,7 @@ stock_show_cmd(const cmd_ctx_t *ctx)
 static void
 stock_show_list_cmd(const cmd_ctx_t *ctx)
 {
-  userns_t       *ns = userns_session_resolve(ctx);
+  namespace_t    *ns = namespace_session_resolve(ctx);
   char            line[STOCK_REPLY_SZ];
   char            body[STOCK_REPLY_SZ - 64];   // leaves room for the heading
   char            name[STOCK_LIST_NAME_SZ] = "";
@@ -1299,7 +1299,7 @@ static const cmd_decl_t show_stock_decl = {
       "\n"
       "Example:\n"
       "  show stock list",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = stock_show_cmd,
@@ -1320,7 +1320,7 @@ static const cmd_decl_t show_stock_list_decl = {
       "Examples:\n"
       "  show stock list\n"
       "  show stock list tech",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = stock_show_list_cmd,

@@ -27,7 +27,7 @@
 #define STOCK_QUERY_SZ     128   // free-text -s search buffer
 #define STOCK_GAUGE_CELLS  20    // 52-week gauge width
 
-// Symbol lists (LIST-1). Per-userns named symbol sets, stored in this
+// Symbol lists (LIST-1). Per-namespace named symbol sets, stored in this
 // plugin's own table — a stock list holds only stocks, which is what lets
 // `@name` be plain argument expansion into the existing fetch path.
 #define STOCK_LIST_TABLE    "stock_lists"
@@ -107,7 +107,7 @@ static bool stock_start(void);
 static void stock_deinit(void);
 #endif
 
-// stock_lists.c — per-userns symbol lists. Every entry point ensures the
+// stock_lists.c — per-namespace symbol lists. Every entry point ensures the
 // schema first, so a database that arrives late still works. Callers run
 // on a command worker thread (cmd.h:163), where blocking is expected.
 bool stock_lists_schema_ensure(void);

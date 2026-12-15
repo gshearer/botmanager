@@ -769,7 +769,7 @@ static const cmd_decl_t optout_decl = {
       "  optout birthdays\n"
       "  optout weather followups\n"
       "  optout",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_optout,
@@ -790,7 +790,7 @@ static const cmd_decl_t optin_decl = {
       "Examples:\n"
       "  optin weather\n"
       "  optin all",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_optin,

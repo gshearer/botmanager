@@ -1,7 +1,7 @@
 // botmanager — MIT
 // `show note`: the mail still waiting in this namespace — who left it,
 // for whom, how long it has sat, where it was left, and the note itself.
-// Read-only and userns-scoped, the same namespace `note` writes into.
+// Read-only and namespace-scoped, the same namespace `note` writes into.
 //
 // Admin-gated because the last column is somebody's mail: telemetry for
 // whoever keeps the namespace, not a way for one user to read another's.
@@ -247,7 +247,7 @@ ns_table_row(const cmd_ctx_t *ctx, const db_result_t *res, uint32_t row,
 static void
 note_cmd_show(const cmd_ctx_t *ctx)
 {
-  userns_t    *ns  = userns_session_resolve(ctx);
+  namespace_t *ns  = namespace_session_resolve(ctx);
   db_result_t *res;
   time_t       now = time(NULL);
   note_cols_t  w;
@@ -321,7 +321,7 @@ static const cmd_decl_t show_note_decl = {
                  "at most 25 and says how many more are waiting. Scoped to\n"
                  "this namespace, and admin-only because the last column is\n"
                  "somebody's mail. Takes no arguments.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = note_cmd_show,

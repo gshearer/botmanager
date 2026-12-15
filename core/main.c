@@ -14,7 +14,7 @@
 #include "alloc.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 #include "pool.h"
 #include "sig.h"
 #include "curl.h"
@@ -277,7 +277,7 @@ main(int argc, char *argv[])
   cmd_set_register();
   cmd_db_register();
   cmd_misc_register();
-  userns_register_commands();
+  namespace_register_commands();
   bot_register_commands();
 
   // /clam subscribe|unsubscribe and /show clam.
@@ -363,8 +363,8 @@ main(int argc, char *argv[])
   // Bot subsystem KV registration.
   bot_register_config();
 
-  // User namespace KV registration.
-  userns_register_config();
+  // Namespace KV registration.
+  namespace_register_config();
 
   // Botmanctl method KV registration.
   botmanctl_register_config();
@@ -401,10 +401,10 @@ main(int argc, char *argv[])
     }
   }
 
-  // User namespaces (requires DB).
-  if(userns_init() != SUCCESS)
+  // Namespaces (requires DB).
+  if(namespace_init() != SUCCESS)
   {
-    clam(CLAM_FATAL, "main", "user namespace initialization failed");
+    clam(CLAM_FATAL, "main", "namespace initialization failed");
     goto shutdown;
   }
 
@@ -516,8 +516,8 @@ shutdown:
   // 2. Stop plugins (signals persist tasks to shut down).
   plugin_stop_all();
 
-  // 3. User namespaces.
-  userns_exit();
+  // 3. Namespaces.
+  namespace_exit();
 
   // 3b. Drain in-flight curl traffic so plugin destroy hooks (run at
   //     plugin_deinit_all below, after pool_exit joins the multi

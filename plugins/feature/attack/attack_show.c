@@ -366,7 +366,7 @@ atk_show_round(const cmd_ctx_t *ctx)
   atk_card_row_t rows [ATK_MAX_PLAYERS];
   atk_dot_mark_t marks[ATK_MAX_PLAYERS];
   atk_tunables_t t;
-  userns_t      *ns;
+  namespace_t   *ns;
   const char    *state;
   char           line  [ATK_LINE_SZ];
   char           rule  [ATK_LINE_SZ];
@@ -379,7 +379,7 @@ atk_show_round(const cmd_ctx_t *ctx)
   uint32_t       i;
   bool           expired;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)          // the resolver already replied
     return;
@@ -632,7 +632,7 @@ atk_show_scores(const cmd_ctx_t *ctx)
 {
   atk_tunables_t  t;
   atk_score_row_t rows[ATK_MAX_SCORE_ROWS];
-  userns_t       *ns;
+  namespace_t    *ns;
   char            line[ATK_LINE_SZ];
   char            rule[ATK_LINE_SZ];
   char            by  [ATK_USER_SZ];
@@ -641,7 +641,7 @@ atk_show_scores(const cmd_ctx_t *ctx)
   uint32_t        n;
   uint32_t        i;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)          // the resolver already replied
     return;
@@ -1169,7 +1169,7 @@ static const cmd_decl_t show_attack_decl = {
       "  show attack rules     how the game works, with live numbers\n"
       "  show attack classes   the character classes\n"
       "  show attack scores    lifetime standings",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = atk_show_round,
@@ -1186,7 +1186,7 @@ static const cmd_decl_t show_attack_scores_decl = {
       "rounds entered, kills, deaths, damage given and taken, critical\n"
       "hits and their heaviest single blow. The operator sets how many\n"
       "rows show (plugin.attack.scoreboard_rows). Takes no arguments.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = atk_show_scores,
@@ -1207,7 +1207,7 @@ static const cmd_decl_t show_attack_classes_decl = {
       "different class until there are more fighters than classes. An\n"
       "admin adds classes as files and loads them with attack reload.\n"
       "Takes no arguments.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = atk_show_classes,
@@ -1225,7 +1225,7 @@ static const cmd_decl_t show_attack_rules_decl = {
       "out, when a blow goes wide, and what ends a round. Every figure is\n"
       "read from the live settings, so the card is always current; a\n"
       "feature the operator switched off says so. Takes no arguments.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = atk_show_rules,

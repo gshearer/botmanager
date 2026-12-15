@@ -871,7 +871,7 @@ static const cmd_decl_t bot_do_decl = {
       "\n"
       "Example:\n"
       "  bot karan do cheerful1",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -897,7 +897,7 @@ static const cmd_decl_t bot_say_decl = {
       "\n"
       "Example:\n"
       "  bot karan say Good morning, everyone.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -921,7 +921,7 @@ static const cmd_decl_t bot_wake_decl = {
       "\n"
       "Example:\n"
       "  bot karan wake",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -943,7 +943,7 @@ static const cmd_decl_t bot_sleep_decl = {
       "\n"
       "Example:\n"
       "  bot karan sleep",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -964,7 +964,7 @@ static const cmd_decl_t bot_volume_decl = {
       "\n"
       "Example:\n"
       "  bot karan volume 85",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -992,7 +992,7 @@ static const cmd_decl_t bot_track_decl = {
       "  bot karan track on\n"
       "  bot karan track on 0.3\n"
       "  bot karan track off",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1017,7 +1017,7 @@ static const cmd_decl_t bot_wobble_decl = {
       "\n"
       "Example:\n"
       "  bot karan wobble on",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1043,7 +1043,7 @@ static const cmd_decl_t show_bot_robot_decl = {
       "\n"
       "Example:\n"
       "  show bot karan robot",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1065,7 +1065,7 @@ static const cmd_decl_t show_bot_moves_decl = {
       "Examples:\n"
       "  show bot karan moves\n"
       "  show bot karan moves dance",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = REACHYCMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

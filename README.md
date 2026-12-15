@@ -6,17 +6,17 @@
 BotManager is not a bot. It is the substrate on which bots are built.
 Core provides infrastructure — task scheduling, threading, database
 access, an event-priority HTTP/WebSocket layer, a publish-subscribe
-message bus, a hierarchical configuration store, and a unified user
+message bus, a hierarchical configuration store, and a unified
 namespace — and lets plugins decide everything that *is* a bot:
 how it talks to humans, what it remembers, and what it does between
 heartbeats.
 
 ```
-                ┌──────────────────────────────────────┐
-                │              core/                   │
-                │   tasks · threads · CLAM · KV · DB   │
-                │   curl · sockets · userns · botmanctl│
-                └─────────────────┬────────────────────┘
+                ┌──────────────────────────────────────────┐
+                │                  core/                   │
+                │     tasks · threads · CLAM · KV · DB     │
+                │  curl · sockets · namespace · botmanctl  │
+                └─────────────────┬────────────────────────┘
                                   │ stable plugin ABI
         ┌─────────────────────────┼─────────────────────────────┐
         │                         │                             │
@@ -117,7 +117,7 @@ contract is a load/unload; the consumer is never recompiled.
               → Response sent back via the originating method
 ```
 
-A bot instance can carry multiple methods but exactly one user
+A bot instance can carry multiple methods but exactly one
 namespace. A given user can reach the bot through any of its
 methods; the bot always replies on the originating method.
 
@@ -257,7 +257,7 @@ The bootstrap config (`$HOME/.config/botmanager/botman.conf`)
 carries only the initial DB connection parameters — everything
 else lives in the database.
 
-**User namespaces.** Identity, authentication, and authorization
+**Namespaces.** Identity, authentication, and authorization
 in a unit shareable across multiple bot instances. Four built-in
 groups per namespace — `owner`, `admin`, `user`, `everyone` —
 drive command authorization by group + privilege level. All users
@@ -312,7 +312,7 @@ through an `AVAILABLE → RUNNING` transition.
 
 ```
 Startup:  args → bootstrap → daemonize → CLAM → allocator →
-          tasks/pool → DB → KV → curl → userns → botmanctl →
+          tasks/pool → DB → KV → curl → namespace → botmanctl →
           plugin discovery → topo-sort → init in order →
           bot restore → parent enters worker pool
 

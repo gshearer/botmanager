@@ -6,7 +6,7 @@
 #include "cmd.h"
 #include "common.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -29,11 +29,11 @@
 // models drew it.
 typedef struct
 {
-  char      ns      [USERNS_NAME_SZ];
+  char      ns      [NAMESPACE_NAME_SZ];
   char      room    [IMG_ROOM_SZ];
-  char      username[USERNS_USER_SZ];       // "" = not identified
+  char      username[NAMESPACE_USER_SZ];       // "" = not identified
   char      nick    [METHOD_NICKNAME_SZ];
-  char      prompt  [IMG_PROMPT_SZ];        // as typed, without the style
+  char      prompt  [IMG_PROMPT_SZ];           // as typed, without the style
   char      models  [IMG_MODELS_MAX * (IMG_MODEL_SZ + 1)];  // that drew it
   bool      shared;                         // asked where anyone could read it
   uint32_t  legs;

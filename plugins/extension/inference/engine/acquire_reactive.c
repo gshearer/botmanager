@@ -12,7 +12,7 @@
 #include "db.h"
 #include "method.h"
 #include "plugin.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <inttypes.h>

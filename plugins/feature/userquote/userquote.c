@@ -2,7 +2,7 @@
 // userquote feature plugin (PLUGIN_FEATURE, kind: userquote).
 //
 // A cosmetic "quote another user" capability: users capture a memorable
-// line into a per-userns quote book and recall it later. The command
+// line into a per-namespace quote book and recall it later. The command
 // surface (`quote` / `quote add` / `quote del`) is registered globally,
 // so it works from any bot on any method.
 //

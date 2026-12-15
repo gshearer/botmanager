@@ -19,7 +19,7 @@
 #define CRYPTO_CTX       "crypto"
 #define CRYPTO_REPLY_SZ  640
 
-// Symbol lists (LIST-2). Per-userns named symbol sets in this plugin's
+// Symbol lists (LIST-2). Per-namespace named symbol sets in this plugin's
 // own table — a crypto list holds only cryptocurrencies, which is what
 // lets `@name` be plain argument expansion into the existing fetch path
 // and what makes a bare ETH in a list unambiguous.
@@ -140,7 +140,7 @@ static bool crypto_start(void);
 static void crypto_deinit(void);
 #endif
 
-// crypto_lists.c — per-userns symbol lists. Every entry point ensures the
+// crypto_lists.c — per-namespace symbol lists. Every entry point ensures the
 // schema first, so a database that arrives late still works. Callers run
 // on a command worker thread (cmd.h:163), where blocking is expected.
 bool crypto_lists_schema_ensure(void);

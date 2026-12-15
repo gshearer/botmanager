@@ -94,7 +94,7 @@ soul_voice_ensure_schema(void)
   (void)db_exec(
       "CREATE TABLE IF NOT EXISTS chat_soul_voice_log ("
       " id         BIGSERIAL    PRIMARY KEY,"
-      " ns_id      INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id      INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " dossier_id BIGINT       REFERENCES dossier(id) ON DELETE SET NULL,"
       " class      SMALLINT     NOT NULL,"
       " spoken_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()"

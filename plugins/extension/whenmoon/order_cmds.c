@@ -22,7 +22,7 @@
 #include "whenmoon.h"
 #include "market.h"
 #include "dl_commands.h"
-#include "userns.h"
+#include "namespace.h"
 #include "exchange_api.h"
 #include "method.h"
 #include "alloc.h"
@@ -414,7 +414,7 @@ static const cmd_decl_t whenmoon_order_decl = {
       "Examples:\n"
       "  whenmoon order buy coinbase-btc-usd maker 0.001 90000\n"
       "  whenmoon order cancel coinbase <order-id>",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -449,7 +449,7 @@ static const cmd_decl_t whenmoon_order_buy_decl = {
       "Examples:\n"
       "  whenmoon order buy coinbase-btc-usd maker 0.001 90000\n"
       "  whenmoon order buy coinbase-btc-usd market 25",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -482,7 +482,7 @@ static const cmd_decl_t whenmoon_order_sell_decl = {
       "Examples:\n"
       "  whenmoon order sell coinbase-btc-usd maker 0.001 105000\n"
       "  whenmoon order sell coinbase-btc-usd market 0.001",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -503,7 +503,7 @@ static const cmd_decl_t whenmoon_order_cancel_decl = {
       "\n"
       "Example:\n"
       "  whenmoon order cancel coinbase <order-id>",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -6,7 +6,7 @@
 
 #include "cmd.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -172,7 +172,7 @@ static const cmd_decl_t show_memstore_decl = {
       "recall and embedding); the last embedding backfill's progress;\n"
       "and when the next decay sweep runs. Not the daemon's own RAM —\n"
       "that is 'show memory'.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

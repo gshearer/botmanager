@@ -28,11 +28,11 @@ void clam_cmd_exit(void);
 #include <pthread.h>
 #include <regex.h>
 #include <stdio.h>
-#include <limits.h>  // PATH_MAX
-#include "bot.h"     // BOT_NAME_SZ
-#include "clam.h"    // CLAM_SUB_NAME_SZ, CLAM_REGEX_SZ
-#include "method.h"  // METHOD_NAME_SZ, METHOD_CHANNEL_SZ
-#include "userns.h"  // USERNS_USER_SZ
+#include <limits.h>     // PATH_MAX
+#include "bot.h"        // BOT_NAME_SZ
+#include "clam.h"       // CLAM_SUB_NAME_SZ, CLAM_REGEX_SZ
+#include "method.h"     // METHOD_NAME_SZ, METHOD_CHANNEL_SZ
+#include "namespace.h"  // NAMESPACE_USER_SZ
 
 typedef enum
 {
@@ -64,7 +64,7 @@ typedef struct
 typedef struct clam_user_sub
 {
   char                    name [CLAM_SUB_NAME_SZ];
-  char                    owner[USERNS_USER_SZ];  // creator, "" if unknown
+  char                    owner[NAMESPACE_USER_SZ];  // creator, "" if unknown
   uint8_t                 sev;
   char                    regex_str[CLAM_REGEX_SZ];
   regex_t                 regex_compiled;

@@ -11,8 +11,8 @@
 // Forward declaration — avoids circular include with cmd.h.
 extern void cmd_get_dispatch_stats(uint64_t *dispatches, uint64_t *denials);
 
-// Forward declaration — userns lifetime discovery counter.
-extern uint64_t userns_stat_discoveries;
+// Forward declaration — namespace lifetime discovery counter.
+extern uint64_t namespace_stat_discoveries;
 
 // Method binding freelist management.
 
@@ -549,11 +549,11 @@ bot_persona_reply(const cmd_ctx_t *ctx, const char *instruction,
 
 // Instance management
 
-// KV change callback for bot.<name>.userns.
+// KV change callback for bot.<name>.namespace.
 // Extracts the bot name from the key, looks up the instance,
-// and updates the userns binding.
+// and updates the namespace binding.
 static void
-bot_userns_kv_cb(const char *key, void *data)
+bot_namespace_kv_cb(const char *key, void *data)
 {
   const char *p;
   const char *end;
@@ -564,7 +564,7 @@ bot_userns_kv_cb(const char *key, void *data)
 
   (void)data;
 
-  // key format: "bot.<botname>.userns"
+  // key format: "bot.<botname>.namespace"
   // Extract bot name between first and second dot.
   p = key;
 
@@ -593,9 +593,9 @@ bot_userns_kv_cb(const char *key, void *data)
   ns_val = kv_get_str(key);
 
   if(ns_val == NULL || ns_val[0] == '\0')
-    bot_set_userns(inst, NULL);
+    bot_set_namespace(inst, NULL);
   else
-    bot_set_userns(inst, ns_val);
+    bot_set_namespace(inst, ns_val);
 }
 
 // ---------------------------------------------------------------------------
@@ -1154,9 +1154,9 @@ bot_create(const bot_driver_t *drv, const char *name)
     kv_register(key, KV_BOOL, "false", NULL, NULL,
         "Allow anonymous users to discover registered usernames (true/false)");
 
-    snprintf(key, sizeof(key), "bot.%s.userns", name);
-    kv_register(key, KV_STR, "", bot_userns_kv_cb, NULL,
-        "User namespace name for this bot (empty = default)");
+    snprintf(key, sizeof(key), "bot.%s.namespace", name);
+    kv_register(key, KV_STR, "", bot_namespace_kv_cb, NULL,
+        "Namespace name for this bot (empty = default)");
 
     snprintf(key, sizeof(key), "bot.%s.ignore_nicks", name);
     kv_register(key, KV_STR, "", NULL, NULL,
@@ -1454,7 +1454,7 @@ bot_unbind_method(bot_inst_t *inst, const char *method_name)
 // Namespace binding
 
 bool
-bot_set_userns(bot_inst_t *inst, const char *ns_name)
+bot_set_namespace(bot_inst_t *inst, const char *ns_name)
 {
   if(inst == NULL)
     return(FAIL);
@@ -1464,17 +1464,18 @@ bot_set_userns(bot_inst_t *inst, const char *ns_name)
   if(inst->state != BOT_CREATED)
   {
     pthread_mutex_unlock(&bot_mutex);
-    clam(CLAM_WARN, "bot_set_userns",
-        "'%s': cannot set userns while %s",
+    clam(CLAM_WARN, "bot_set_namespace",
+        "'%s': cannot set namespace while %s",
         inst->name, bot_state_name(inst->state));
     return(FAIL);
   }
 
   if(ns_name == NULL)
   {
-    inst->userns = NULL;
+    inst->namespace = NULL;
     pthread_mutex_unlock(&bot_mutex);
-    clam(CLAM_DEBUG, "bot_set_userns", "'%s': cleared userns", inst->name);
+    clam(CLAM_DEBUG, "bot_set_namespace", "'%s': cleared namespace",
+        inst->name);
     return(SUCCESS);
   }
 
@@ -1482,38 +1483,38 @@ bot_set_userns(bot_inst_t *inst, const char *ns_name)
 
   {
     // Look up existing namespace (does not create).
-    userns_t *ns = userns_find(ns_name);
+    namespace_t *ns = namespace_find(ns_name);
 
     if(ns == NULL)
     {
-      clam(CLAM_WARN, "bot_set_userns",
+      clam(CLAM_WARN, "bot_set_namespace",
           "'%s': namespace '%s' not found", inst->name, ns_name);
       return(FAIL);
     }
 
     pthread_mutex_lock(&bot_mutex);
-    inst->userns = ns;
+    inst->namespace = ns;
     pthread_mutex_unlock(&bot_mutex);
   }
 
-  clam(CLAM_DEBUG, "bot_set_userns",
+  clam(CLAM_DEBUG, "bot_set_namespace",
       "'%s': bound to namespace '%s'", inst->name, ns_name);
   return(SUCCESS);
 }
 
-userns_t *
-bot_get_userns(const bot_inst_t *inst)
+namespace_t *
+bot_get_namespace(const bot_inst_t *inst)
 {
   if(inst == NULL)
     return(NULL);
 
-  return(inst->userns);
+  return(inst->namespace);
 }
 
-// Clear the userns pointer on all bots bound to the named namespace.
+// Clear the namespace pointer on all bots bound to the named namespace.
 // Used when a namespace is deleted. Works regardless of bot state.
 void
-bot_clear_userns(const char *ns_name)
+bot_clear_namespace(const char *ns_name)
 {
   #define MAX_CLEARED_BOTS 128
 
@@ -1532,12 +1533,12 @@ bot_clear_userns(const char *ns_name)
   for(bot_inst_t *b = bot_list; b != NULL && n < MAX_CLEARED_BOTS;
       b = b->next)
   {
-    if(b->userns != NULL
-        && strncasecmp(b->userns->name, ns_name, USERNS_NAME_SZ) == 0)
+    if(b->namespace != NULL
+        && strncasecmp(b->namespace->name, ns_name, NAMESPACE_NAME_SZ) == 0)
     {
       snprintf(cleared[n], sizeof(cleared[n]), "%s", b->name);
       n++;
-      b->userns = NULL;          // pointer null only — safe under lock
+      b->namespace = NULL;          // pointer null only — safe under lock
     }
   }
 
@@ -1547,12 +1548,12 @@ bot_clear_userns(const char *ns_name)
   {
     char key[KV_KEY_SZ];
 
-    clam(CLAM_INFO, "bot_clear_userns",
+    clam(CLAM_INFO, "bot_clear_namespace",
         "'%s': namespace '%s' removed, clearing binding", cleared[i], ns_name);
 
     // Clear the KV key so the binding doesn't persist. Precision bound
     // keeps -Wformat-truncation quiet across the 2-D snapshot array.
-    snprintf(key, sizeof(key), "bot.%.*s.userns",
+    snprintf(key, sizeof(key), "bot.%.*s.namespace",
         (int)(sizeof(cleared[i]) - 1), cleared[i]);
     kv_set_str(key, "");
   }
@@ -1595,23 +1596,23 @@ bot_identity_presence(const char *bot, const char *kind, const char *key,
 static void
 bot_identity_sweep_task(task_t *t)
 {
-  userns_t *ns;
+  namespace_t *ns;
 
   t->state = TASK_ENDED;
 
-  ns = userns_find_id((uint32_t)(uintptr_t)t->data);
+  ns = namespace_find_id((uint32_t)(uintptr_t)t->data);
 
   if(ns != NULL)
-    userns_tmfa_sweep(ns, bot_identity_presence, NULL);
+    namespace_tmfa_sweep(ns, bot_identity_presence, NULL);
 }
 
 // Activity is the sweep's clock: whoever sees a line after the
 // interval claims the sweep, and a worker runs it — it asks drivers
 // and writes to postgres, neither of which a socket thread may wait on.
 static void
-bot_identity_sweep_maybe(userns_t *ns)
+bot_identity_sweep_maybe(namespace_t *ns)
 {
-  if(!userns_tmfa_sweep_due(ns))
+  if(!namespace_tmfa_sweep_due(ns))
     return;
 
   if(task_add("identify-sweep", TASK_ANY, 150, bot_identity_sweep_task,
@@ -1624,45 +1625,45 @@ bot_identity_sweep_maybe(userns_t *ns)
 static void
 bot_identity_clock_ns(const char *name, void *data)
 {
-  userns_t *ns;
+  namespace_t *ns;
 
   (void)data;
 
-  ns = userns_find(name);
+  ns = namespace_find(name);
 
-  if(ns != NULL && userns_tmfa_sweep_due(ns))
-    userns_tmfa_sweep(ns, bot_identity_presence, NULL);
+  if(ns != NULL && namespace_tmfa_sweep_due(ns))
+    namespace_tmfa_sweep(ns, bot_identity_presence, NULL);
 }
 
 // Presence refreshes but never revives, so a sweep has to reach a silent
 // login before its window closes. Ticking at half the claim interval
-// bounds the gap between sweeps at 1.5x USERNS_TMFA_SWEEP_SEC whoever
+// bounds the gap between sweeps at 1.5x NAMESPACE_TMFA_SWEEP_SEC whoever
 // else is or is not talking.
 static void
 bot_identity_clock_task(task_t *t)
 {
   t->state = TASK_ENDED;
 
-  userns_iterate(bot_identity_clock_ns, NULL);
+  namespace_iterate(bot_identity_clock_ns, NULL);
 }
 
 void
 bot_identity_seen(bot_inst_t *inst, method_inst_t *method,
     const char *metadata)
 {
-  userns_t *ns;
-  char      key[USERNS_MFA_PATTERN_SZ];
+  namespace_t *ns;
+  char         key[NAMESPACE_MFA_PATTERN_SZ];
 
   if(inst == NULL || method == NULL)
     return;
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return;
 
   if(method_identity_key(method, metadata, key, sizeof(key)) == SUCCESS)
-    userns_tmfa_seen(ns, method_inst_kind(method), key);
+    namespace_tmfa_seen(ns, method_inst_kind(method), key);
 
   bot_identity_sweep_maybe(ns);
 }
@@ -1671,19 +1672,19 @@ void
 bot_identity_gone(bot_inst_t *inst, method_inst_t *method,
     const char *metadata)
 {
-  userns_t *ns;
-  char      key[USERNS_MFA_PATTERN_SZ];
+  namespace_t *ns;
+  char         key[NAMESPACE_MFA_PATTERN_SZ];
 
   if(inst == NULL || method == NULL)
     return;
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return;
 
   if(method_identity_key(method, metadata, key, sizeof(key)) == SUCCESS)
-    (void)userns_tmfa_drop(ns, method_inst_kind(method), key);
+    (void)namespace_tmfa_drop(ns, method_inst_kind(method), key);
 
   bot_identity_sweep_maybe(ns);
 }
@@ -1703,11 +1704,11 @@ bot_identity_resolve(bot_inst_t *inst, method_inst_t *method,
     const char *sender, const char *metadata,
     char *user_out, size_t user_sz)
 {
-  userns_t   *ns;
-  char        meta[METHOD_META_SZ];
-  char        key[USERNS_MFA_PATTERN_SZ];
-  char        user[USERNS_USER_SZ];
-  const char *matched;
+  namespace_t *ns;
+  char         meta[METHOD_META_SZ];
+  char         key[NAMESPACE_MFA_PATTERN_SZ];
+  char         user[NAMESPACE_USER_SZ];
+  const char  *matched;
 
   if(user_out != NULL && user_sz > 0)
     user_out[0] = '\0';
@@ -1715,7 +1716,7 @@ bot_identity_resolve(bot_inst_t *inst, method_inst_t *method,
   if(inst == NULL || user_out == NULL || user_sz == 0)
     return(false);
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return(false);
@@ -1751,7 +1752,7 @@ bot_identity_resolve(bot_inst_t *inst, method_inst_t *method,
   if(method != NULL &&
      method_identity_key(method, meta, key, sizeof(key)) == SUCCESS)
   {
-    switch(userns_tmfa_resolve(ns, method_inst_kind(method), key,
+    switch(namespace_tmfa_resolve(ns, method_inst_kind(method), key,
         user, sizeof(user)))
     {
       case TMFA_OK:
@@ -1770,9 +1771,9 @@ bot_identity_resolve(bot_inst_t *inst, method_inst_t *method,
     }
   }
 
-  matched = userns_mfa_match(ns, meta);
+  matched = namespace_mfa_match(ns, meta);
 
-  if(matched != NULL && userns_user_get_autoidentify(ns, matched))
+  if(matched != NULL && namespace_user_get_autoidentify(ns, matched))
   {
     snprintf(user_out, user_sz, "%s", matched);
     return(true);
@@ -1784,13 +1785,13 @@ bot_identity_resolve(bot_inst_t *inst, method_inst_t *method,
 const char *
 bot_discover_user(bot_inst_t *inst, const char *mfa_string)
 {
-  static _Thread_local char discovered[USERNS_USER_SZ];
-  uint8_t     enabled;
-  userns_t   *ns;
-  const char *bang;
-  size_t      hlen;
-  size_t      j = 0;
-  char        candidate[USERNS_USER_SZ];
+  static _Thread_local char discovered[NAMESPACE_USER_SZ];
+  uint8_t      enabled;
+  namespace_t *ns;
+  const char  *bang;
+  size_t       hlen;
+  size_t       j = 0;
+  char         candidate[NAMESPACE_USER_SZ];
 
   if(inst == NULL || mfa_string == NULL || mfa_string[0] == '\0')
     return(NULL);
@@ -1801,13 +1802,13 @@ bot_discover_user(bot_inst_t *inst, const char *mfa_string)
   if(enabled == 0)
     return(NULL);
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return(NULL);
 
   // Check if MFA already matches an existing user.
-  if(userns_mfa_match(ns, mfa_string) != NULL)
+  if(namespace_mfa_match(ns, mfa_string) != NULL)
     return(NULL);
 
   // Parse handle from MFA string (portion before '!').
@@ -1818,11 +1819,11 @@ bot_discover_user(bot_inst_t *inst, const char *mfa_string)
 
   hlen = (size_t)(bang - mfa_string);
 
-  if(hlen >= USERNS_USER_SZ)
-    hlen = USERNS_USER_SZ - 1;
+  if(hlen >= NAMESPACE_USER_SZ)
+    hlen = NAMESPACE_USER_SZ - 1;
 
   // Copy handle, keeping only alphanumeric characters.
-  for(size_t i = 0; i < hlen && j < USERNS_USER_SZ - 1; i++)
+  for(size_t i = 0; i < hlen && j < NAMESPACE_USER_SZ - 1; i++)
   {
     char c = mfa_string[i];
 
@@ -1837,32 +1838,32 @@ bot_discover_user(bot_inst_t *inst, const char *mfa_string)
   discovered[j] = '\0';
 
   // Resolve collisions with numeric suffix.
-  strlcpy(candidate, discovered, USERNS_USER_SZ);
+  strlcpy(candidate, discovered, NAMESPACE_USER_SZ);
 
   for(uint32_t suffix = 1;
-      userns_user_exists(ns, candidate) && suffix < 1000;
+      namespace_user_exists(ns, candidate) && suffix < 1000;
       suffix++)
     snprintf(candidate, sizeof(candidate), "%.*s%u",
-        (int)(USERNS_USER_SZ - 5), discovered, suffix);
+        (int)(NAMESPACE_USER_SZ - 5), discovered, suffix);
 
-  if(userns_user_exists(ns, candidate))
+  if(namespace_user_exists(ns, candidate))
     return(NULL);   // all candidates exhausted
 
   // Create the password-less user.
-  if(userns_user_create_nopass(ns, candidate) != SUCCESS)
+  if(namespace_user_create_nopass(ns, candidate) != SUCCESS)
     return(NULL);
 
   // Add the triggering MFA pattern.
-  userns_user_add_mfa(ns, candidate, mfa_string);
+  namespace_user_add_mfa(ns, candidate, mfa_string);
 
   __atomic_add_fetch(&bot_stat_discoveries, 1, __ATOMIC_RELAXED);
-  __atomic_add_fetch(&userns_stat_discoveries, 1, __ATOMIC_RELAXED);
+  __atomic_add_fetch(&namespace_stat_discoveries, 1, __ATOMIC_RELAXED);
 
   clam(CLAM_INFO, "bot_discover_user",
       "'%s': discovered user '%s' from '%s'",
       inst->name, candidate, mfa_string);
 
-  strlcpy(discovered, candidate, USERNS_USER_SZ);
+  strlcpy(discovered, candidate, NAMESPACE_USER_SZ);
   return(discovered);
 }
 
@@ -2094,8 +2095,8 @@ typedef struct
   char        method_kinds[BOT_METHOD_KINDS_SZ];
   bot_state_t state;
   uint32_t    method_count;
-  char        userns_name[USERNS_NAME_SZ];
-  bool        has_userns;
+  char        namespace_name[NAMESPACE_NAME_SZ];
+  bool        has_namespace;
   uint64_t    cmd_count;
   time_t      last_activity;
 } bot_snap_t;
@@ -2123,15 +2124,15 @@ bot_iterate(bot_iter_cb_t cb, void *data)
 
     snprintf(s->name, sizeof(s->name), "%s", b->name);
     bot_method_kinds(b, s->method_kinds, sizeof(s->method_kinds));
-    s->state         = b->state;
-    s->method_count  = b->method_count;
-    s->has_userns    = (b->userns != NULL);
+    s->state          = b->state;
+    s->method_count   = b->method_count;
+    s->has_namespace  = (b->namespace != NULL);
 
-    if(s->has_userns)
-      snprintf(s->userns_name, sizeof(s->userns_name), "%s",
-          b->userns->name);
+    if(s->has_namespace)
+      snprintf(s->namespace_name, sizeof(s->namespace_name), "%s",
+          b->namespace->name);
     else
-      s->userns_name[0] = '\0';
+      s->namespace_name[0] = '\0';
 
     s->cmd_count     = __atomic_load_n(&b->cmd_count, __ATOMIC_RELAXED);
     s->last_activity = __atomic_load_n(&b->last_activity, __ATOMIC_RELAXED);
@@ -2143,7 +2144,7 @@ bot_iterate(bot_iter_cb_t cb, void *data)
   for(i = 0; i < count; i++)
     cb(snap[i].name, snap[i].method_kinds, snap[i].state,
         snap[i].method_count,
-        snap[i].has_userns ? snap[i].userns_name : NULL,
+        snap[i].has_namespace ? snap[i].namespace_name : NULL,
         snap[i].cmd_count, snap[i].last_activity, data);
 
   #undef MAX_ITER_BOTS
@@ -2805,7 +2806,7 @@ bot_ensure_tables(void)
     "CREATE TABLE IF NOT EXISTS bot_instances ("
       "name VARCHAR(64) PRIMARY KEY, "
       "kind VARCHAR(64) NOT NULL, "
-      "userns_name VARCHAR(64), "
+      "namespace_name VARCHAR(64), "
       "auto_start BOOLEAN NOT NULL DEFAULT FALSE, "
       "created TIMESTAMPTZ NOT NULL DEFAULT NOW())",
 
@@ -2891,13 +2892,13 @@ bot_restore_instances(char auto_names[][BOT_NAME_SZ],
       continue;
     }
 
-    // Set user namespace from KV if configured.
+    // Set namespace from KV if configured.
     {
       const char *ns_val;
 
-      ns_val = kv_get_bot_str(name, "userns");
+      ns_val = kv_get_bot_str(name, "namespace");
       if(ns_val != NULL && ns_val[0] != '\0')
-        bot_set_userns(inst, ns_val);
+        bot_set_namespace(inst, ns_val);
     }
 
     // Track auto-start candidates via KV.
@@ -3004,7 +3005,7 @@ bot_restore(void)
   if(bot_identity_clock == TASK_HANDLE_NONE)
   {
     bot_identity_clock = task_add_periodic("identify-clock", TASK_ANY, 150,
-        USERNS_TMFA_SWEEP_SEC * 1000 / 2, bot_identity_clock_task, NULL);
+        NAMESPACE_TMFA_SWEEP_SEC * 1000 / 2, bot_identity_clock_task, NULL);
 
     if(bot_identity_clock == TASK_HANDLE_NONE)
       clam(CLAM_WARN, "bot_restore", "identify clock not queued — a "

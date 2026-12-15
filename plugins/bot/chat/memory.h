@@ -92,7 +92,7 @@ typedef struct
 
 // A single dossier-keyed fact row. Mirrors mem_fact_t but is scoped to
 // the dossier subsystem (the llm bot's source of truth for memory).
-// dossier_id links to dossier.id rather than userns_user.id. See
+// dossier_id links to dossier.id rather than namespace_user.id. See
 // dossier.h for the dossier identity model.
 typedef struct
 {
@@ -119,7 +119,7 @@ typedef struct
 typedef struct
 {
   int64_t         id;                              // 0 on insert
-  int             ns_id;                           // userns.id
+  int             ns_id;                           // namespace.id
   int             user_id_or_0;                    // 0 = unknown sender
   int64_t         dossier_id;                      // 0 = no dossier
   char            bot_name[MEM_MSG_BOT_SZ];
@@ -201,7 +201,7 @@ void memory_register_config(void);
 
 // Load KV into memory_cfg, ensure DB tables exist, and schedule the
 // periodic decay sweep. Must be called after kv_load(), db_init(), and
-// userns_init() (the tables FK into userns / userns_user).
+// namespace_init() (the tables FK into namespace / namespace_user).
 void memory_ensure_schema(void);
 
 // Register /user fact *, /user forget and /show memstore. Must be called after
@@ -249,8 +249,8 @@ void memory_log_message(const mem_msg_t *msg);
 
 // Dossier-keyed facts (llm bot memory)
 //
-// Facts are keyed on dossier.id, never on userns_user.id: a dossier is
-// what the bot has learned about a human, while a userns user is an
+// Facts are keyed on dossier.id, never on namespace_user.id: a dossier is
+// what the bot has learned about a human, while a namespace user is an
 // auth principal. The user-keyed store these mirrored was deleted once
 // it was established that nothing had written to it since dossiers
 // landed.

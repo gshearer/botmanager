@@ -23,7 +23,7 @@ void botmanctl_set_user_ns(const char *name);
 #ifdef BOTMANCTL_INTERNAL
 
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "common.h"
 #include "clam.h"
 #include "cmd.h"
@@ -61,7 +61,7 @@ typedef struct bctl_client
   uint64_t             id;               // reply address; monotonic, never reused
   bctl_mode_t          mode;
   char                 user_ns_cd[64];   // per-session working namespace
-  char                 as_user[USERNS_USER_SZ]; // asserted identity for dispatch (default @owner)
+  char                 as_user[NAMESPACE_USER_SZ]; // asserted identity for dispatch (default @owner)
   bool                 closing;          // marked for removal
 
   // Command input, reassembled. One read carries whatever the kernel had —

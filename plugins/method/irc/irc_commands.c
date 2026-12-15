@@ -801,7 +801,7 @@ static const cmd_decl_t irc_decl = {
       "Configure where the bots connect and which channels they sit in.\n"
       "Networks and servers are shared by every bot; channels belong to one\n"
       "bot. show irc reads the same settings back.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -818,7 +818,7 @@ static const cmd_decl_t irc_network_decl = {
       "is no network add: irc server add creates the network with its first\n"
       "server, and it lasts as long as it has one. With no subcommand this\n"
       "lists the networks.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -832,7 +832,7 @@ static const cmd_decl_t network_list_decl = {
   .name        = "list",
   .usage       = "irc network list",
   .description = "List all IRC networks",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -852,7 +852,7 @@ static const cmd_decl_t network_del_decl = {
       "\n"
       "Example:\n"
       "  irc network del oldnet",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -870,7 +870,7 @@ static const cmd_decl_t irc_server_decl = {
   .description = "Manage IRC servers",
   .help_long   =
       "The servers within each network. With no subcommand this lists them.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -892,7 +892,7 @@ static const cmd_decl_t server_add_decl = {
       "\n"
       "Example:\n"
       "  irc server add libera irc.libera.chat 6697",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -914,7 +914,7 @@ static const cmd_decl_t server_del_decl = {
       "\n"
       "Example:\n"
       "  irc server del libera irc.libera.chat",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -936,7 +936,7 @@ static const cmd_decl_t server_list_decl = {
       "\n"
       "Example:\n"
       "  irc server list libera",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -955,7 +955,7 @@ static const cmd_decl_t irc_channel_decl = {
   .help_long   =
       "The channels each bot joins whenever it connects. The leading # is\n"
       "optional everywhere.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -976,7 +976,7 @@ static const cmd_decl_t channel_add_decl = {
       "\n"
       "Example:\n"
       "  irc channel add botman #botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -998,7 +998,7 @@ static const cmd_decl_t channel_del_decl = {
       "\n"
       "Example:\n"
       "  irc channel del botman #oldroom",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1020,7 +1020,7 @@ static const cmd_decl_t channel_list_decl = {
       "\n"
       "Example:\n"
       "  irc channel list botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1043,7 +1043,7 @@ static const cmd_decl_t irc_join_decl = {
       "\n"
       "Example:\n"
       "  irc join botman #botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1065,7 +1065,7 @@ static const cmd_decl_t irc_part_decl = {
       "\n"
       "Example:\n"
       "  irc part botman #botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 500,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1088,7 +1088,7 @@ static const cmd_decl_t irc_irc_schema_decl = {
       "Examples:\n"
       "  irc schema\n"
       "  irc schema channel",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1104,7 +1104,7 @@ static const cmd_decl_t show_show_irc_decl = {
   .help_long   =
       "Read back the IRC networks and servers set up with irc network and\n"
       "irc server.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1119,7 +1119,7 @@ static const cmd_decl_t show_irc_networks_decl = {
   .description = "List IRC networks",
   .help_long   =
       "Every IRC network and how many servers it has.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1139,7 +1139,7 @@ static const cmd_decl_t show_irc_servers_decl = {
       "\n"
       "Example:\n"
       "  show irc servers libera",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

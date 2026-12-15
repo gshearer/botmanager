@@ -3608,8 +3608,8 @@ static const cmd_decl_t show_plugin_decl = {
       "Examples:\n"
       "  show plugin all\n"
       "  show plugin weather",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_show,
@@ -3624,8 +3624,8 @@ static const cmd_decl_t plugin_decl = {
   .name        = "plugin",
   .usage       = "plugin <subcommand> ...",
   .description = "Load, unload, reload and audit plugins (owner only)",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_plugin,
@@ -3645,8 +3645,8 @@ static const cmd_decl_t plugin_load_decl = {
       "\n"
       "Example:\n"
       "  plugin load weather",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_load,
@@ -3670,8 +3670,8 @@ static const cmd_decl_t plugin_unload_decl = {
       "\n"
       "Example:\n"
       "  plugin unload weather",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_unload,
@@ -3698,8 +3698,8 @@ static const cmd_decl_t plugin_reload_decl = {
       "\n"
       "Example:\n"
       "  plugin reload weather",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_reload,
@@ -3728,8 +3728,8 @@ static const cmd_decl_t plugin_audit_decl = {
       "\n"
       "Example:\n"
       "  plugin audit weather",
-  .group       = USERNS_GROUP_OWNER,
-  .level       = USERNS_OWNER_LEVEL,
+  .group       = NAMESPACE_GROUP_OWNER,
+  .level       = NAMESPACE_OWNER_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = plugin_cmd_audit,
@@ -3768,7 +3768,7 @@ static const char *const BM_CORE_PROVIDERS[] =
   "core_alloc",     "core_bot",       "core_botmanctl", "core_clam",
   "core_cmd",       "core_curl",      "core_db",        "core_kv",
   "core_method",    "core_plugin",    "core_pool",      "core_resolve",
-  "core_sig",       "core_sock",      "core_task",      "core_userns",
+  "core_sig",       "core_sock",      "core_task",      "core_namespace",
   "core_util",      "core_json",      "core_sse",
 };
 

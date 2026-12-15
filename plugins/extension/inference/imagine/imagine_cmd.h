@@ -25,7 +25,7 @@
 #include "plugin.h"
 #include "alloc.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "kv.h"
 #include "util.h"
 #include "display.h"
@@ -101,7 +101,7 @@ typedef struct img_req
   img_group_t    *group;                   // shared by every leg; never NULL
   cmd_ctx_t       ctx;
   method_msg_t    msg;
-  char            owner      [USERNS_USER_SZ];  // caller, or IMG_ANON_OWNER
+  char            owner      [NAMESPACE_USER_SZ];  // caller, or IMG_ANON_OWNER
   img_models_t    models;
   uint32_t        limit[IMG_MODELS_MAX];   // per models entry; 0 = none
   uint32_t        cur;
@@ -155,7 +155,7 @@ typedef struct
 typedef struct
 {
   uint32_t id;
-  char     owner[USERNS_USER_SZ];
+  char     owner[NAMESPACE_USER_SZ];
   char     model[IMG_MODEL_SZ];
   time_t   begin;                          // 0 while queued
   char     text[IMG_PREVIEW_CHARS + 4];    // preview + "…" + NUL

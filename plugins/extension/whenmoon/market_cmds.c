@@ -17,7 +17,7 @@
 #include "colors.h"
 #include "display.h"
 #include "common.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -762,7 +762,7 @@ static const cmd_decl_t whenmoon_market_decl = {
       "Examples:\n"
       "  whenmoon market start coinbase-btc-usd\n"
       "  whenmoon market mode coinbase-btc-usd paper",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -793,7 +793,7 @@ static const cmd_decl_t whenmoon_market_start_decl = {
       "Examples:\n"
       "  whenmoon market start coinbase-btc-usd\n"
       "  whenmoon market start coinbase-btc-usd@slow",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -815,7 +815,7 @@ static const cmd_decl_t whenmoon_market_stop_decl = {
       "\n"
       "Example:\n"
       "  whenmoon market stop coinbase-btc-usd",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -849,7 +849,7 @@ static const cmd_decl_t whenmoon_market_mode_decl = {
       "Examples:\n"
       "  whenmoon market mode coinbase-btc-usd paper\n"
       "  whenmoon market mode coinbase-btc-usd manual",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -881,7 +881,7 @@ static const cmd_decl_t whenmoon_market_force_decl = {
       "Examples:\n"
       "  whenmoon market force coinbase-btc-usd buy 0.001\n"
       "  whenmoon market force coinbase-btc-usd sell 0.001 98000",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -912,7 +912,7 @@ static const cmd_decl_t whenmoon_market_sync_decl = {
       "Examples:\n"
       "  whenmoon market sync coinbase-btc-usd\n"
       "  whenmoon market sync coinbase-btc-usd@slow",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -940,7 +940,7 @@ static const cmd_decl_t show_whenmoon_indicators_decl = {
       "Examples:\n"
       "  show whenmoon indicators coinbase-btc-usd 1h\n"
       "  show whenmoon indicators coinbase-btc-usd@slow 1m latest",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1760,7 +1760,7 @@ static const cmd_decl_t show_whenmoon_markets_decl = {
       "\n"
       "Example:\n"
       "  show whenmoon markets",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1792,7 +1792,7 @@ static const cmd_decl_t show_whenmoon_market_decl = {
       "Examples:\n"
       "  show whenmoon market sessions\n"
       "  show whenmoon market coinbase-btc-usd",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

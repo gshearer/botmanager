@@ -90,7 +90,7 @@ static const cmd_decl_t show_personalities_decl = {
                  "name and description from the file's header. A file\n"
                  "whose header does not parse is shown in red with the\n"
                  "error. Only headers are read, never the body.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

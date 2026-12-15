@@ -75,7 +75,7 @@ json_c_dep = dependency('json-c', required : true)
 # libresolv for DNS resolution (resolver subsystem).
 resolv_dep = cc.find_library('resolv', required : true)
 
-# libuuid for UUID generation (user namespace).
+# libuuid for UUID generation (namespace).
 uuid_dep = dependency('uuid', required : true)
 
 # libm for math functions (math_expr core module).

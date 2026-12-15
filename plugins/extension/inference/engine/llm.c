@@ -8,7 +8,7 @@
 #include "json.h"
 #include "plugin.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <ctype.h>

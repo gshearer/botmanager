@@ -1,15 +1,15 @@
 // botmanager — MIT
 // User profile field setters, iteration, and utility helpers.
 
-#define USERNS_INTERNAL
-#include "userns.h"
+#define NAMESPACE_INTERNAL
+#include "namespace.h"
 
 #include <string.h>
 
 // User profile field setters
 
 static bool
-user_set_field(const userns_t *ns, const char *username,
+user_set_field(const namespace_t *ns, const char *username,
     const char *column, const char *value, size_t max_len)
 {
   char *esc_user;
@@ -18,12 +18,12 @@ user_set_field(const userns_t *ns, const char *username,
   db_result_t *r;
   bool updated;
 
-  if(!userns_ready || ns == NULL || username == NULL || value == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL || value == NULL)
     return(FAIL);
 
   if(strlen(value) > max_len)
   {
-    clam(CLAM_WARN, "userns", "value too long for %s (max %zu)",
+    clam(CLAM_WARN, "namespace", "value too long for %s (max %zu)",
         column, max_len);
     return(FAIL);
   }
@@ -38,7 +38,7 @@ user_set_field(const userns_t *ns, const char *username,
   }
 
   snprintf(sql, sizeof(sql),
-      "UPDATE userns_user SET %s = '%s' "
+      "UPDATE namespace_user SET %s = '%s' "
       "WHERE ns_id = %u AND username = '%s'",
       column, esc_val, ns->id, esc_user);
 
@@ -48,7 +48,7 @@ user_set_field(const userns_t *ns, const char *username,
   r = db_result_alloc();
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns", "cannot update %s for '%s': %s",
+    clam(CLAM_WARN, "namespace", "cannot update %s for '%s': %s",
         column, username, r->error);
     db_result_free(r);
     return(FAIL);
@@ -61,25 +61,25 @@ user_set_field(const userns_t *ns, const char *username,
 }
 
 bool
-userns_user_set_description(const userns_t *ns, const char *username,
+namespace_user_set_description(const namespace_t *ns, const char *username,
     const char *description)
 {
   return(user_set_field(ns, username, "description",
-      description, USERNS_DESC_SZ - 1));
+      description, NAMESPACE_DESC_SZ - 1));
 }
 
 bool
-userns_user_set_passphrase(const userns_t *ns, const char *username,
+namespace_user_set_passphrase(const namespace_t *ns, const char *username,
     const char *passphrase)
 {
   return(user_set_field(ns, username, "passphrase",
-      passphrase, USERNS_PASS_SZ - 1));
+      passphrase, NAMESPACE_PASS_SZ - 1));
 }
 
 // Last-seen tracking
 
 bool
-userns_user_touch_lastseen(const userns_t *ns, const char *username,
+namespace_user_touch_lastseen(const namespace_t *ns, const char *username,
     const char *method, const char *mfa_string)
 {
   char *esc_user;
@@ -89,7 +89,7 @@ userns_user_touch_lastseen(const userns_t *ns, const char *username,
   db_result_t *r;
   bool updated;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -104,7 +104,7 @@ userns_user_touch_lastseen(const userns_t *ns, const char *username,
   }
 
   snprintf(sql, sizeof(sql),
-      "UPDATE userns_user SET lastseen = NOW(), "
+      "UPDATE namespace_user SET lastseen = NOW(), "
       "lastseen_method = '%s', lastseen_mfa = '%s' "
       "WHERE ns_id = %u AND username = '%s'",
       esc_method ? esc_method : "",
@@ -118,7 +118,7 @@ userns_user_touch_lastseen(const userns_t *ns, const char *username,
   r = db_result_alloc();
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns", "cannot update lastseen for '%s': %s",
+    clam(CLAM_WARN, "namespace", "cannot update lastseen for '%s': %s",
         username, r->error);
     db_result_free(r);
     return(FAIL);
@@ -130,7 +130,7 @@ userns_user_touch_lastseen(const userns_t *ns, const char *username,
 }
 
 bool
-userns_user_get_lastseen(const userns_t *ns, const char *username,
+namespace_user_get_lastseen(const namespace_t *ns, const char *username,
     time_t *ts_out, char *method_out, size_t method_sz,
     char *mfa_out, size_t mfa_sz)
 {
@@ -141,7 +141,7 @@ userns_user_get_lastseen(const userns_t *ns, const char *username,
   const char *meth;
   const char *mfa;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -151,7 +151,7 @@ userns_user_get_lastseen(const userns_t *ns, const char *username,
   snprintf(sql, sizeof(sql),
       "SELECT EXTRACT(EPOCH FROM lastseen)::BIGINT, "
       "COALESCE(lastseen_method, ''), COALESCE(lastseen_mfa, '') "
-      "FROM userns_user WHERE ns_id = %u AND username = '%s'",
+      "FROM namespace_user WHERE ns_id = %u AND username = '%s'",
       ns->id, esc_user);
 
   mem_free(esc_user);
@@ -183,18 +183,18 @@ userns_user_get_lastseen(const userns_t *ns, const char *username,
 // Listing / iteration
 
 void
-userns_user_iterate(const userns_t *ns,
-    userns_user_iter_cb_t cb, void *data)
+namespace_user_iterate(const namespace_t *ns,
+    namespace_user_iter_cb_t cb, void *data)
 {
   char sql[256];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || cb == NULL)
+  if(!namespace_ready || ns == NULL || cb == NULL)
     return;
 
   snprintf(sql, sizeof(sql),
       "SELECT username, COALESCE(uuid, ''), COALESCE(description, '') "
-      "FROM userns_user WHERE ns_id = %u ORDER BY username",
+      "FROM namespace_user WHERE ns_id = %u ORDER BY username",
       ns->id);
 
   r = db_result_alloc();
@@ -218,18 +218,18 @@ userns_user_iterate(const userns_t *ns,
 }
 
 void
-userns_group_iterate(const userns_t *ns,
-    userns_group_iter_cb_t cb, void *data)
+namespace_group_iterate(const namespace_t *ns,
+    namespace_group_iter_cb_t cb, void *data)
 {
   char sql[256];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || cb == NULL)
+  if(!namespace_ready || ns == NULL || cb == NULL)
     return;
 
   snprintf(sql, sizeof(sql),
       "SELECT name, COALESCE(description, '') "
-      "FROM userns_group WHERE ns_id = %u ORDER BY name",
+      "FROM namespace_group WHERE ns_id = %u ORDER BY name",
       ns->id);
 
   r = db_result_alloc();
@@ -252,14 +252,14 @@ userns_group_iterate(const userns_t *ns,
 }
 
 void
-userns_membership_iterate(const userns_t *ns, const char *username,
-    userns_membership_iter_cb_t cb, void *data)
+namespace_membership_iterate(const namespace_t *ns, const char *username,
+    namespace_membership_iter_cb_t cb, void *data)
 {
   char *esc_user;
   char sql[512];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || username == NULL || cb == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL || cb == NULL)
     return;
 
   esc_user = db_escape(username);
@@ -267,9 +267,9 @@ userns_membership_iterate(const userns_t *ns, const char *username,
     return;
 
   snprintf(sql, sizeof(sql),
-      "SELECT g.name, m.level FROM userns_member m "
-      "JOIN userns_user u ON m.user_id = u.id "
-      "JOIN userns_group g ON m.group_id = g.id "
+      "SELECT g.name, m.level FROM namespace_member m "
+      "JOIN namespace_user u ON m.user_id = u.id "
+      "JOIN namespace_group g ON m.group_id = g.id "
       "WHERE u.ns_id = %u AND u.username = '%s' "
       "ORDER BY g.name",
       ns->id, esc_user);
@@ -298,14 +298,14 @@ userns_membership_iterate(const userns_t *ns, const char *username,
 // Group members iteration
 
 void
-userns_group_members_iterate(const userns_t *ns, const char *groupname,
-    userns_group_members_iter_cb_t cb, void *data)
+namespace_group_members_iterate(const namespace_t *ns, const char *groupname,
+    namespace_group_members_iter_cb_t cb, void *data)
 {
   char *esc_group;
   char sql[512];
   db_result_t *r;
 
-  if(!userns_ready || ns == NULL || groupname == NULL || cb == NULL)
+  if(!namespace_ready || ns == NULL || groupname == NULL || cb == NULL)
     return;
 
   esc_group = db_escape(groupname);
@@ -313,9 +313,9 @@ userns_group_members_iterate(const userns_t *ns, const char *groupname,
     return;
 
   snprintf(sql, sizeof(sql),
-      "SELECT u.username, m.level FROM userns_member m "
-      "JOIN userns_user u ON m.user_id = u.id "
-      "JOIN userns_group g ON m.group_id = g.id "
+      "SELECT u.username, m.level FROM namespace_member m "
+      "JOIN namespace_user u ON m.user_id = u.id "
+      "JOIN namespace_group g ON m.group_id = g.id "
       "WHERE u.ns_id = %u AND g.name = '%s' "
       "ORDER BY m.level DESC, u.username",
       ns->id, esc_group);
@@ -344,7 +344,7 @@ userns_group_members_iterate(const userns_t *ns, const char *groupname,
 // User info lookup
 
 bool
-userns_user_get_info(const userns_t *ns, const char *username,
+namespace_user_get_info(const namespace_t *ns, const char *username,
     char *uuid_out, size_t uuid_sz,
     char *desc_out, size_t desc_sz)
 {
@@ -354,7 +354,7 @@ userns_user_get_info(const userns_t *ns, const char *username,
   const char *uuid;
   const char *desc;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -363,7 +363,7 @@ userns_user_get_info(const userns_t *ns, const char *username,
 
   snprintf(sql, sizeof(sql),
       "SELECT COALESCE(uuid, ''), COALESCE(description, '') "
-      "FROM userns_user WHERE ns_id = %u AND username = '%s'",
+      "FROM namespace_user WHERE ns_id = %u AND username = '%s'",
       ns->id, esc_user);
 
   mem_free(esc_user);
@@ -397,7 +397,7 @@ userns_user_get_info(const userns_t *ns, const char *username,
 // Autoidentify flag
 
 bool
-userns_user_get_autoidentify(const userns_t *ns, const char *username)
+namespace_user_get_autoidentify(const namespace_t *ns, const char *username)
 {
   char *esc_user;
   char sql[256];
@@ -405,7 +405,7 @@ userns_user_get_autoidentify(const userns_t *ns, const char *username)
   const char *val;
   bool result;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(false);
 
   esc_user = db_escape(username);
@@ -413,7 +413,7 @@ userns_user_get_autoidentify(const userns_t *ns, const char *username)
     return(false);
 
   snprintf(sql, sizeof(sql),
-      "SELECT autoidentify FROM userns_user "
+      "SELECT autoidentify FROM namespace_user "
       "WHERE ns_id = %u AND username = '%s'",
       ns->id, esc_user);
 
@@ -434,7 +434,7 @@ userns_user_get_autoidentify(const userns_t *ns, const char *username)
 }
 
 bool
-userns_user_set_autoidentify(const userns_t *ns, const char *username,
+namespace_user_set_autoidentify(const namespace_t *ns, const char *username,
     bool value)
 {
   char *esc_user;
@@ -442,7 +442,7 @@ userns_user_set_autoidentify(const userns_t *ns, const char *username,
   db_result_t *r;
   bool updated;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -450,7 +450,7 @@ userns_user_set_autoidentify(const userns_t *ns, const char *username,
     return(FAIL);
 
   snprintf(sql, sizeof(sql),
-      "UPDATE userns_user SET autoidentify = %s "
+      "UPDATE namespace_user SET autoidentify = %s "
       "WHERE ns_id = %u AND username = '%s'",
       value ? "TRUE" : "FALSE", ns->id, esc_user);
 
@@ -459,7 +459,7 @@ userns_user_set_autoidentify(const userns_t *ns, const char *username,
   r = db_result_alloc();
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns", "cannot set autoidentify for '%s': %s",
+    clam(CLAM_WARN, "namespace", "cannot set autoidentify for '%s': %s",
         username, r->error);
     db_result_free(r);
     return(FAIL);
@@ -473,7 +473,7 @@ userns_user_set_autoidentify(const userns_t *ns, const char *username,
 // Per-user /user cd override
 
 bool
-userns_user_get_cd(const userns_t *ns, const char *username,
+namespace_user_get_cd(const namespace_t *ns, const char *username,
     char *out, size_t out_sz)
 {
   char *esc_user;
@@ -486,7 +486,7 @@ userns_user_get_cd(const userns_t *ns, const char *username,
 
   out[0] = '\0';
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -494,7 +494,7 @@ userns_user_get_cd(const userns_t *ns, const char *username,
     return(FAIL);
 
   snprintf(sql, sizeof(sql),
-      "SELECT userns_cd FROM userns_user "
+      "SELECT namespace_cd FROM namespace_user "
       "WHERE ns_id = %u AND username = '%s'",
       ns->id, esc_user);
 
@@ -518,7 +518,7 @@ userns_user_get_cd(const userns_t *ns, const char *username,
 }
 
 bool
-userns_user_set_cd(const userns_t *ns, const char *username,
+namespace_user_set_cd(const namespace_t *ns, const char *username,
     const char *cd_name)
 {
   char *esc_user;
@@ -527,7 +527,7 @@ userns_user_set_cd(const userns_t *ns, const char *username,
   db_result_t *r;
   bool updated;
 
-  if(!userns_ready || ns == NULL || username == NULL)
+  if(!namespace_ready || ns == NULL || username == NULL)
     return(FAIL);
 
   esc_user = db_escape(username);
@@ -543,7 +543,7 @@ userns_user_set_cd(const userns_t *ns, const char *username,
   }
 
   snprintf(sql, sizeof(sql),
-      "UPDATE userns_user SET userns_cd = '%s' "
+      "UPDATE namespace_user SET namespace_cd = '%s' "
       "WHERE ns_id = %u AND username = '%s'",
       esc_cd, ns->id, esc_user);
 
@@ -554,7 +554,7 @@ userns_user_set_cd(const userns_t *ns, const char *username,
 
   if(db_query(sql, r) != SUCCESS)
   {
-    clam(CLAM_WARN, "userns", "cannot set cd for '%s': %s",
+    clam(CLAM_WARN, "namespace", "cannot set cd for '%s': %s",
         username, r->error);
     db_result_free(r);
     return(FAIL);
@@ -574,34 +574,34 @@ userns_user_set_cd(const userns_t *ns, const char *username,
 // surface, both of which come back through this lock.
 //
 // Walking the list across that release — the shape this replaced —
-// re-read `ns->next` out of a node a concurrent userns_delete() had
+// re-read `ns->next` out of a node a concurrent namespace_delete() had
 // freed in the gap, and followed it. Copying first is what makes the
 // walk itself unable to leave the list.
 void
-userns_iterate(userns_iter_cb_t cb, void *data)
+namespace_iterate(namespace_iter_cb_t cb, void *data)
 {
-  char    (*names)[USERNS_NAME_SZ] = NULL;
+  char    (*names)[NAMESPACE_NAME_SZ] = NULL;
   uint32_t  count = 0;
   uint32_t  n     = 0;
 
   if(cb == NULL)
     return;
 
-  pthread_mutex_lock(&userns_mutex);
+  pthread_mutex_lock(&namespace_mutex);
 
-  for(const userns_t *ns = userns_list; ns != NULL; ns = ns->next)
+  for(const namespace_t *ns = namespace_list; ns != NULL; ns = ns->next)
     count++;
 
   if(count > 0)
   {
-    names = mem_alloc("userns", "iter_snap", count * sizeof(*names));
+    names = mem_alloc("namespace", "iter_snap", count * sizeof(*names));
 
-    for(const userns_t *ns = userns_list; ns != NULL && n < count;
+    for(const namespace_t *ns = namespace_list; ns != NULL && n < count;
         ns = ns->next)
-      strlcpy(names[n++], ns->name, USERNS_NAME_SZ);
+      strlcpy(names[n++], ns->name, NAMESPACE_NAME_SZ);
   }
 
-  pthread_mutex_unlock(&userns_mutex);
+  pthread_mutex_unlock(&namespace_mutex);
 
   for(uint32_t i = 0; i < n; i++)
     cb(names[i], data);
@@ -611,10 +611,10 @@ userns_iterate(userns_iter_cb_t cb, void *data)
 }
 
 bool
-userns_is_owner(const char *username)
+namespace_is_owner(const char *username)
 {
   if(username == NULL)
     return(false);
 
-  return(strcmp(username, USERNS_OWNER_USER) == 0);
+  return(strcmp(username, NAMESPACE_OWNER_USER) == 0);
 }

@@ -1,7 +1,7 @@
 // botmanager — MIT
 // /user administration commands: create, modify, list, delete.
-#define USERNS_CMD_INTERNAL
-#include "userns.h"
+#define NAMESPACE_CMD_INTERNAL
+#include "namespace.h"
 #include "botmanctl.h"
 
 // Custom validators
@@ -31,22 +31,22 @@ set_user_verb_check(const char *str)
 
 // Namespace resolution
 
-userns_t *
-userns_session_resolve(const cmd_ctx_t *ctx)
+namespace_t *
+namespace_session_resolve(const cmd_ctx_t *ctx)
 {
   if(ctx->bot != NULL && ctx->msg != NULL && ctx->msg->inst != NULL)
   {
-    userns_t *bound = bot_get_userns(ctx->bot);
+    namespace_t *bound = bot_get_namespace(ctx->bot);
 
     // Identified caller — check their persistent cd override.
     if(bound != NULL && ctx->username != NULL)
     {
-      char cd_name[USERNS_NAME_SZ];
+      char cd_name[NAMESPACE_NAME_SZ];
 
-      if(userns_user_get_cd(bound, ctx->username,
+      if(namespace_user_get_cd(bound, ctx->username,
             cd_name, sizeof(cd_name)) == SUCCESS && cd_name[0] != '\0')
       {
-        userns_t *ns = userns_find(cd_name);
+        namespace_t *ns = namespace_find(cd_name);
 
         if(ns != NULL)
           return(ns);
@@ -66,7 +66,7 @@ userns_session_resolve(const cmd_ctx_t *ctx)
 
     if(session_ns[0] != '\0')
     {
-      userns_t *ns = userns_find(session_ns);
+      namespace_t *ns = namespace_find(session_ns);
 
       if(ns != NULL)
         return(ns);
@@ -80,59 +80,59 @@ userns_session_resolve(const cmd_ctx_t *ctx)
 // Argument descriptors (no namespace arg — it comes from cd)
 
 static const cmd_arg_desc_t ad_user_cd[] = {
-  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_NAME_SZ - 1, NULL },
+  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_user_add[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "password", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "password", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_user_del[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_USER_SZ - 1, NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_user_addmfa[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "pattern",  CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "pattern",  CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_user_delmfa[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "pattern",  CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "pattern",  CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_user_autoidentify[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_USER_SZ - 1, NULL },
-  { "on|off",   CMD_ARG_ALNUM, CMD_ARG_REQUIRED, 4,                  NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1, NULL },
+  { "on|off",   CMD_ARG_ALNUM, CMD_ARG_REQUIRED, 4,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_user_addgroup[] = {
-  { "name",        CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_GROUP_SZ - 1, NULL },
-  { "description", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                   NULL },
+  { "name",        CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_GROUP_SZ - 1, NULL },
+  { "description", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                      NULL },
 };
 
 static const cmd_arg_desc_t ad_user_delgroup[] = {
-  { "name", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_GROUP_SZ - 1, NULL },
+  { "name", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_GROUP_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_user_grant[] = {
-  { "username", CMD_ARG_ALNUM,  CMD_ARG_REQUIRED, USERNS_USER_SZ - 1,  NULL },
-  { "group",    CMD_ARG_ALNUM,  CMD_ARG_REQUIRED, USERNS_GROUP_SZ - 1, NULL },
-  { "level",    CMD_ARG_CUSTOM, CMD_ARG_REQUIRED, 0,                   admin_validate_level },
+  { "username", CMD_ARG_ALNUM,  CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1,  NULL },
+  { "group",    CMD_ARG_ALNUM,  CMD_ARG_REQUIRED, NAMESPACE_GROUP_SZ - 1, NULL },
+  { "level",    CMD_ARG_CUSTOM, CMD_ARG_REQUIRED, 0,                      admin_validate_level },
 };
 
 static const cmd_arg_desc_t ad_user_revoke[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_USER_SZ - 1,  NULL },
-  { "group",    CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_GROUP_SZ - 1, NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1,  NULL },
+  { "group",    CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_GROUP_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_user_addns[] = {
-  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_NAME_SZ - 1, NULL },
+  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_user_delns[] = {
-  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_NAME_SZ - 1, NULL },
+  { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
 // Self-service password change, on the /user side of the tree.
@@ -145,24 +145,24 @@ static const cmd_arg_desc_t ad_user_password[] = {
 // middle "pass" token is an argument, not a subcommand; see
 // set_user_verb_check.
 static const cmd_arg_desc_t ad_set_user[] = {
-  { "username", CMD_ARG_ALNUM,  CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "pass",     CMD_ARG_CUSTOM, CMD_ARG_REQUIRED,                8,                  set_user_verb_check },
-  { "password", CMD_ARG_NONE,   CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "username", CMD_ARG_ALNUM,  CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "pass",     CMD_ARG_CUSTOM, CMD_ARG_REQUIRED,                8,                     set_user_verb_check },
+  { "password", CMD_ARG_NONE,   CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_set_user_groupdesc[] = {
-  { "groupname",   CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_GROUP_SZ - 1, NULL },
-  { "description", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                   NULL },
+  { "groupname",   CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_GROUP_SZ - 1, NULL },
+  { "description", CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                      NULL },
 };
 
 // /show subcommand argument descriptors. /show user takes a username
 // and nothing else — it has no verbs.
 static const cmd_arg_desc_t ad_show_user[] = {
-  { "username", CMD_ARG_ALNUM, CMD_ARG_OPTIONAL, USERNS_USER_SZ - 1, NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_OPTIONAL, NAMESPACE_USER_SZ - 1, NULL },
 };
 
 static const cmd_arg_desc_t ad_show_group[] = {
-  { "groupname", CMD_ARG_ALNUM, CMD_ARG_OPTIONAL, USERNS_GROUP_SZ - 1, NULL },
+  { "groupname", CMD_ARG_ALNUM, CMD_ARG_OPTIONAL, NAMESPACE_GROUP_SZ - 1, NULL },
 };
 
 // /user parent — show usage and current namespace
@@ -171,14 +171,14 @@ static void
 cmd_user_parent(const cmd_ctx_t *ctx)
 {
   const char *cd_name = NULL;
-  char        cd_buf[USERNS_NAME_SZ] = {0};
+  char        cd_buf[NAMESPACE_NAME_SZ] = {0};
 
   if(ctx->bot != NULL && ctx->msg != NULL && ctx->msg->inst != NULL)
   {
-    userns_t *bound = bot_get_userns(ctx->bot);
+    namespace_t *bound = bot_get_namespace(ctx->bot);
 
     if(bound != NULL && ctx->username != NULL &&
-       userns_user_get_cd(bound, ctx->username,
+       namespace_user_get_cd(bound, ctx->username,
           cd_buf, sizeof(cd_buf)) == SUCCESS && cd_buf[0] != '\0')
       cd_name = cd_buf;
 
@@ -196,7 +196,7 @@ cmd_user_parent(const cmd_ctx_t *ctx)
 
   if(cd_name != NULL && cd_name[0] != '\0')
   {
-    char buf[USERNS_NAME_SZ + 48];
+    char buf[NAMESPACE_NAME_SZ + 48];
     snprintf(buf, sizeof(buf),
         "working namespace: " CLR_BOLD "%s" CLR_RESET, cd_name);
     cmd_reply(ctx, buf);
@@ -214,11 +214,11 @@ cmd_user_parent(const cmd_ctx_t *ctx)
 static void
 cmd_user_cd(const cmd_ctx_t *ctx)
 {
-  const char *ns_name = ctx->parsed->argv[0];
-  userns_t   *ns;
-  char        buf[USERNS_NAME_SZ + 32];
+  const char  *ns_name = ctx->parsed->argv[0];
+  namespace_t *ns;
+  char         buf[NAMESPACE_NAME_SZ + 32];
 
-  ns = userns_find(ns_name);
+  ns = namespace_find(ns_name);
 
   if(ns == NULL)
   {
@@ -229,10 +229,10 @@ cmd_user_cd(const cmd_ctx_t *ctx)
 
   if(ctx->bot != NULL && ctx->msg != NULL && ctx->msg->inst != NULL)
   {
-    userns_t *bound = bot_get_userns(ctx->bot);
+    namespace_t *bound = bot_get_namespace(ctx->bot);
 
     if(bound == NULL || ctx->username == NULL ||
-       userns_user_set_cd(bound, ctx->username, ns_name) != SUCCESS)
+       namespace_user_set_cd(bound, ctx->username, ns_name) != SUCCESS)
     {
       cmd_reply(ctx, "cannot set working namespace: "
           "you must be identified");
@@ -252,11 +252,11 @@ cmd_user_cd(const cmd_ctx_t *ctx)
 static void
 cmd_user_add(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *password;
+  namespace_t *ns;
+  const char  *username;
+  const char  *password;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -264,9 +264,9 @@ cmd_user_add(const cmd_ctx_t *ctx)
   username = ctx->parsed->argv[0];
   password = ctx->parsed->argv[1];
 
-  if(userns_user_create(ns, username, password) == SUCCESS)
+  if(namespace_user_create(ns, username, password) == SUCCESS)
   {
-    char buf[USERNS_USER_SZ + 32];
+    char buf[NAMESPACE_USER_SZ + 32];
     snprintf(buf, sizeof(buf), "user created: %s", username);
     cmd_reply(ctx, buf);
   }
@@ -281,19 +281,19 @@ cmd_user_add(const cmd_ctx_t *ctx)
 static void
 cmd_user_del(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
+  namespace_t *ns;
+  const char  *username;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
 
   username = ctx->parsed->argv[0];
 
-  if(userns_user_delete(ns, username) == SUCCESS)
+  if(namespace_user_delete(ns, username) == SUCCESS)
   {
-    char buf[USERNS_USER_SZ + 32];
+    char buf[NAMESPACE_USER_SZ + 32];
     snprintf(buf, sizeof(buf), "user deleted: %s", username);
     cmd_reply(ctx, buf);
   }
@@ -307,11 +307,11 @@ cmd_user_del(const cmd_ctx_t *ctx)
 static void
 cmd_user_addmfa(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *pattern;
+  namespace_t *ns;
+  const char  *username;
+  const char  *pattern;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -319,9 +319,9 @@ cmd_user_addmfa(const cmd_ctx_t *ctx)
   username = ctx->parsed->argv[0];
   pattern  = ctx->parsed->argv[1];
 
-  if(userns_user_add_mfa(ns, username, pattern) == SUCCESS)
+  if(namespace_user_add_mfa(ns, username, pattern) == SUCCESS)
   {
-    char buf[USERNS_USER_SZ + 32];
+    char buf[NAMESPACE_USER_SZ + 32];
     snprintf(buf, sizeof(buf), "MFA pattern added for %s", username);
     cmd_reply(ctx, buf);
   }
@@ -336,11 +336,11 @@ cmd_user_addmfa(const cmd_ctx_t *ctx)
 static void
 cmd_user_delmfa(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *pattern;
+  namespace_t *ns;
+  const char  *username;
+  const char  *pattern;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -348,9 +348,9 @@ cmd_user_delmfa(const cmd_ctx_t *ctx)
   username = ctx->parsed->argv[0];
   pattern  = ctx->parsed->argv[1];
 
-  if(userns_user_remove_mfa(ns, username, pattern) == SUCCESS)
+  if(namespace_user_remove_mfa(ns, username, pattern) == SUCCESS)
   {
-    char buf[USERNS_USER_SZ + 32];
+    char buf[NAMESPACE_USER_SZ + 32];
     snprintf(buf, sizeof(buf), "MFA pattern removed for %s", username);
     cmd_reply(ctx, buf);
   }
@@ -364,12 +364,12 @@ cmd_user_delmfa(const cmd_ctx_t *ctx)
 static void
 cmd_user_autoidentify(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *toggle;
-  bool        enable;
+  namespace_t *ns;
+  const char  *username;
+  const char  *toggle;
+  bool         enable;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -387,9 +387,9 @@ cmd_user_autoidentify(const cmd_ctx_t *ctx)
     return;
   }
 
-  if(userns_user_set_autoidentify(ns, username, enable) == SUCCESS)
+  if(namespace_user_set_autoidentify(ns, username, enable) == SUCCESS)
   {
-    char buf[USERNS_USER_SZ + 48];
+    char buf[NAMESPACE_USER_SZ + 48];
     snprintf(buf, sizeof(buf), "autoidentify %s for %s",
         enable ? "enabled" : "disabled", username);
     cmd_reply(ctx, buf);
@@ -404,12 +404,12 @@ cmd_user_autoidentify(const cmd_ctx_t *ctx)
 static void
 cmd_user_addgroup(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *group;
-  const char *desc;
-  bool        ok;
+  namespace_t *ns;
+  const char  *group;
+  const char  *desc;
+  bool         ok;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -418,13 +418,13 @@ cmd_user_addgroup(const cmd_ctx_t *ctx)
   desc  = (ctx->parsed->argc > 1) ? ctx->parsed->argv[1] : NULL;
 
   if(desc != NULL)
-    ok = userns_group_create_desc(ns, group, desc);
+    ok = namespace_group_create_desc(ns, group, desc);
   else
-    ok = userns_group_create(ns, group);
+    ok = namespace_group_create(ns, group);
 
   if(ok == SUCCESS)
   {
-    char buf[USERNS_GROUP_SZ + 32];
+    char buf[NAMESPACE_GROUP_SZ + 32];
     snprintf(buf, sizeof(buf), "group created: %s", group);
     cmd_reply(ctx, buf);
   }
@@ -438,25 +438,25 @@ cmd_user_addgroup(const cmd_ctx_t *ctx)
 static void
 cmd_user_delgroup(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *group;
+  namespace_t *ns;
+  const char  *group;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
 
   group = ctx->parsed->argv[0];
 
-  if(userns_group_is_builtin(group))
+  if(namespace_group_is_builtin(group))
   {
     cmd_reply(ctx, "cannot delete built-in group");
     return;
   }
 
-  if(userns_group_delete(ns, group) == SUCCESS)
+  if(namespace_group_delete(ns, group) == SUCCESS)
   {
-    char buf[USERNS_GROUP_SZ + 32];
+    char buf[NAMESPACE_GROUP_SZ + 32];
     snprintf(buf, sizeof(buf), "group deleted: %s", group);
     cmd_reply(ctx, buf);
   }
@@ -470,12 +470,12 @@ cmd_user_delgroup(const cmd_ctx_t *ctx)
 static void
 cmd_user_grant(const cmd_ctx_t *ctx)
 {
-  userns_t      *ns;
+  namespace_t   *ns;
   const char    *username;
   const char    *group;
   unsigned long  level;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -485,9 +485,9 @@ cmd_user_grant(const cmd_ctx_t *ctx)
   level    = strtoul(ctx->parsed->argv[2], NULL, 10);
 
   // If already a member, update the level. Otherwise, add.
-  if(userns_member_check(ns, username, group))
+  if(namespace_member_check(ns, username, group))
   {
-    if(userns_member_set_level(ns, username, group, (uint16_t)level)
+    if(namespace_member_set_level(ns, username, group, (uint16_t)level)
         == SUCCESS)
     {
       char buf[128];
@@ -502,7 +502,7 @@ cmd_user_grant(const cmd_ctx_t *ctx)
 
   else
   {
-    if(userns_member_add(ns, username, group, (uint16_t)level) == SUCCESS)
+    if(namespace_member_add(ns, username, group, (uint16_t)level) == SUCCESS)
     {
       char buf[128];
       snprintf(buf, sizeof(buf), "%s added to %s at level %lu",
@@ -521,11 +521,11 @@ cmd_user_grant(const cmd_ctx_t *ctx)
 static void
 cmd_user_revoke(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *group;
+  namespace_t *ns;
+  const char  *username;
+  const char  *group;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -533,7 +533,7 @@ cmd_user_revoke(const cmd_ctx_t *ctx)
   username = ctx->parsed->argv[0];
   group    = ctx->parsed->argv[1];
 
-  if(userns_member_remove(ns, username, group) == SUCCESS)
+  if(namespace_member_remove(ns, username, group) == SUCCESS)
   {
     char buf[128];
     snprintf(buf, sizeof(buf), "%s removed from %s", username, group);
@@ -544,24 +544,24 @@ cmd_user_revoke(const cmd_ctx_t *ctx)
     cmd_reply(ctx, "failed to revoke membership (not a member?)");
 }
 
-// /user addns <namespace> — create a user namespace
+// /user addns <namespace> — create a namespace
 
 static void
 cmd_user_addns(const cmd_ctx_t *ctx)
 {
-  const char *ns_name = ctx->parsed->argv[0];
-  userns_t   *ns;
-  char        buf[USERNS_NAME_SZ + 48];
+  const char  *ns_name = ctx->parsed->argv[0];
+  namespace_t *ns;
+  char         buf[NAMESPACE_NAME_SZ + 48];
 
   // Check if it already exists.
-  if(userns_find(ns_name) != NULL)
+  if(namespace_find(ns_name) != NULL)
   {
     snprintf(buf, sizeof(buf), "namespace already exists: %s", ns_name);
     cmd_reply(ctx, buf);
     return;
   }
 
-  ns = userns_get(ns_name);
+  ns = namespace_get(ns_name);
 
   if(ns == NULL)
   {
@@ -575,10 +575,10 @@ cmd_user_addns(const cmd_ctx_t *ctx)
   // Auto-cd into the new namespace.
   if(ctx->bot != NULL && ctx->msg != NULL && ctx->msg->inst != NULL)
   {
-    userns_t *bound = bot_get_userns(ctx->bot);
+    namespace_t *bound = bot_get_namespace(ctx->bot);
 
     if(bound != NULL && ctx->username != NULL)
-      userns_user_set_cd(bound, ctx->username, ns_name);
+      namespace_user_set_cd(bound, ctx->username, ns_name);
   }
 
   else
@@ -588,27 +588,27 @@ cmd_user_addns(const cmd_ctx_t *ctx)
   cmd_reply(ctx, buf);
 }
 
-// /user delns <namespace> — delete a user namespace
+// /user delns <namespace> — delete a namespace
 
 static void
 cmd_user_delns(const cmd_ctx_t *ctx)
 {
   const char *ns_name = ctx->parsed->argv[0];
 
-  if(userns_find(ns_name) == NULL)
+  if(namespace_find(ns_name) == NULL)
   {
-    char buf[USERNS_NAME_SZ + 32];
+    char buf[NAMESPACE_NAME_SZ + 32];
     snprintf(buf, sizeof(buf), "namespace not found: %s", ns_name);
     cmd_reply(ctx, buf);
     return;
   }
 
-  // Clear userns on any bots bound to this namespace.
-  bot_clear_userns(ns_name);
+  // Clear namespace on any bots bound to this namespace.
+  bot_clear_namespace(ns_name);
 
-  if(userns_delete(ns_name) == SUCCESS)
+  if(namespace_delete(ns_name) == SUCCESS)
   {
-    char buf[USERNS_NAME_SZ + 32];
+    char buf[NAMESPACE_NAME_SZ + 32];
     snprintf(buf, sizeof(buf), "deleted namespace: %s", ns_name);
     cmd_reply(ctx, buf);
   }
@@ -621,9 +621,9 @@ cmd_user_delns(const cmd_ctx_t *ctx)
 
 typedef struct
 {
-  const cmd_ctx_t *ctx;
-  const userns_t  *ns;
-  uint32_t         count;
+  const cmd_ctx_t   *ctx;
+  const namespace_t *ns;
+  uint32_t           count;
 } show_users_state_t;
 
 static void
@@ -660,7 +660,7 @@ show_users_cb(const char *username, const char *uuid,
   show_users_state_t *st = data;
   time_t              ls_ts = 0;
   char                ls_method[64] = {0};
-  char                ls_mfa[USERNS_MFA_PATTERN_SZ] = {0};
+  char                ls_mfa[NAMESPACE_MFA_PATTERN_SZ] = {0};
   char                age[32];
   const char         *desc;
   char                namecol[64];
@@ -668,7 +668,7 @@ show_users_cb(const char *username, const char *uuid,
 
   (void)uuid;
 
-  userns_user_get_lastseen(st->ns, username,
+  namespace_user_get_lastseen(st->ns, username,
       &ls_ts, ls_method, sizeof(ls_method),
       ls_mfa, sizeof(ls_mfa));
 
@@ -693,11 +693,11 @@ show_users_cb(const char *username, const char *uuid,
 static void
 cmd_show_users(const cmd_ctx_t *ctx)
 {
-  userns_t          *ns;
-  char               hdr[USERNS_NAME_SZ + 64];
+  namespace_t       *ns;
+  char               hdr[NAMESPACE_NAME_SZ + 64];
   show_users_state_t st;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
   if(ns == NULL) return;
 
   snprintf(hdr, sizeof(hdr),
@@ -708,7 +708,7 @@ cmd_show_users(const cmd_ctx_t *ctx)
       "  " CLR_BOLD "USERNAME           LAST SEEN     DESCRIPTION" CLR_RESET);
 
   st = (show_users_state_t){ .ctx = ctx, .ns = ns, .count = 0 };
-  userns_user_iterate(ns, show_users_cb, &st);
+  namespace_user_iterate(ns, show_users_cb, &st);
 
   {
     char footer[64];
@@ -731,7 +731,7 @@ cmd_show_users(const cmd_ctx_t *ctx)
 static void
 show_user_membership_cb(const char *group, uint16_t level, void *data)
 {
-  userns_cmd_list_state_t *st = data;
+  namespace_cmd_list_state_t *st = data;
   char line[128];
 
   snprintf(line, sizeof(line), "    %-16s level %u",
@@ -743,8 +743,8 @@ show_user_membership_cb(const char *group, uint16_t level, void *data)
 static void
 show_user_mfa_cb(const char *pattern, void *data)
 {
-  userns_cmd_mfa_state_t *st = data;
-  char line[USERNS_MFA_PATTERN_SZ + 8];
+  namespace_cmd_mfa_state_t *st = data;
+  char line[NAMESPACE_MFA_PATTERN_SZ + 8];
 
   snprintf(line, sizeof(line), "    %s", pattern);
   cmd_reply(st->ctx, line);
@@ -753,24 +753,24 @@ show_user_mfa_cb(const char *pattern, void *data)
 
 // /show user <name> -- single-user detail. This is an auth view only:
 // what the bot has *learned* about a human hangs off a dossier, not a
-// userns user, and is read with /show dossier <name>.
+// namespace user, and is read with /show dossier <name>.
 
 static void
 cmd_show_user(const cmd_ctx_t *ctx)
 {
-  userns_t               *ns;
-  const char             *username;
-  char                    uuid[USERNS_UUID_SZ] = {0};
-  char                    desc[USERNS_DESC_SZ] = {0};
-  char                    hdr[USERNS_NAME_SZ + USERNS_USER_SZ + 32];
-  char                    line[256];
-  time_t                  ls_ts = 0;
-  char                    ls_method[64] = {0};
-  char                    ls_mfa[USERNS_MFA_PATTERN_SZ] = {0};
-  userns_cmd_list_state_t gi;
-  userns_cmd_mfa_state_t  mi;
+  namespace_t               *ns;
+  const char                *username;
+  char                       uuid[NAMESPACE_UUID_SZ] = {0};
+  char                       desc[NAMESPACE_DESC_SZ] = {0};
+  char                       hdr[NAMESPACE_NAME_SZ + NAMESPACE_USER_SZ + 32];
+  char                       line[256];
+  time_t                     ls_ts = 0;
+  char                       ls_method[64] = {0};
+  char                       ls_mfa[NAMESPACE_MFA_PATTERN_SZ] = {0};
+  namespace_cmd_list_state_t gi;
+  namespace_cmd_mfa_state_t  mi;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -789,15 +789,15 @@ cmd_show_user(const cmd_ctx_t *ctx)
   // With argument: detailed info on one user.
   username = ctx->parsed->argv[0];
 
-  if(!userns_user_exists(ns, username))
+  if(!namespace_user_exists(ns, username))
   {
-    char buf[USERNS_USER_SZ + 32];
+    char buf[NAMESPACE_USER_SZ + 32];
     snprintf(buf, sizeof(buf), "user not found: %s", username);
     cmd_reply(ctx, buf);
     return;
   }
 
-  userns_user_get_info(ns, username, uuid, sizeof(uuid),
+  namespace_user_get_info(ns, username, uuid, sizeof(uuid),
       desc, sizeof(desc));
 
   snprintf(hdr, sizeof(hdr),
@@ -815,7 +815,7 @@ cmd_show_user(const cmd_ctx_t *ctx)
   cmd_reply(ctx, line);
 
   // Last seen info.
-  if(userns_user_get_lastseen(ns, username,
+  if(namespace_user_get_lastseen(ns, username,
       &ls_ts, ls_method, sizeof(ls_method),
       ls_mfa, sizeof(ls_mfa)) == SUCCESS && ls_ts > 0)
   {
@@ -841,28 +841,28 @@ cmd_show_user(const cmd_ctx_t *ctx)
 
   cmd_reply(ctx, "  " CLR_CYAN "Groups:" CLR_RESET);
 
-  gi = (userns_cmd_list_state_t){ .ctx = ctx, .count = 0 };
-  userns_membership_iterate(ns, username, show_user_membership_cb, &gi);
+  gi = (namespace_cmd_list_state_t){ .ctx = ctx, .count = 0 };
+  namespace_membership_iterate(ns, username, show_user_membership_cb, &gi);
 
   if(gi.count == 0)
     cmd_reply(ctx, "    (none)");
 
   cmd_reply(ctx, "  " CLR_CYAN "MFA patterns:" CLR_RESET);
 
-  mi = (userns_cmd_mfa_state_t){ .ctx = ctx, .count = 0 };
-  userns_user_list_mfa(ns, username, show_user_mfa_cb, &mi);
+  mi = (namespace_cmd_mfa_state_t){ .ctx = ctx, .count = 0 };
+  namespace_user_list_mfa(ns, username, show_user_mfa_cb, &mi);
 
   if(mi.count == 0)
     cmd_reply(ctx, "    (none)");
 }
 
-// /show userns — list all defined namespaces
+// /show namespaces — list all defined namespaces
 
 static void
-show_userns_cb(const char *name, void *data)
+show_namespaces_cb(const char *name, void *data)
 {
-  userns_cmd_list_state_t *st = data;
-  char line[USERNS_NAME_SZ + 8];
+  namespace_cmd_list_state_t *st = data;
+  char line[NAMESPACE_NAME_SZ + 8];
 
   snprintf(line, sizeof(line), "  %s", name);
   cmd_reply(st->ctx, line);
@@ -870,15 +870,15 @@ show_userns_cb(const char *name, void *data)
 }
 
 static void
-cmd_show_userns(const cmd_ctx_t *ctx)
+cmd_show_namespaces(const cmd_ctx_t *ctx)
 {
-  userns_cmd_list_state_t st;
+  namespace_cmd_list_state_t st;
 
   cmd_reply(ctx,
       CLR_BOLD "NAMESPACE" CLR_RESET);
 
-  st = (userns_cmd_list_state_t){ .ctx = ctx, .count = 0 };
-  userns_iterate(show_userns_cb, &st);
+  st = (namespace_cmd_list_state_t){ .ctx = ctx, .count = 0 };
+  namespace_iterate(show_namespaces_cb, &st);
 
   if(st.count == 0)
     cmd_reply(ctx, "  (none)");
@@ -896,7 +896,7 @@ cmd_show_userns(const cmd_ctx_t *ctx)
 static void
 show_groups_cb(const char *name, const char *description, void *data)
 {
-  userns_cmd_group_state_t *st = data;
+  namespace_cmd_group_state_t *st = data;
   char line[256];
 
   if(description[0] != '\0')
@@ -914,7 +914,7 @@ show_groups_cb(const char *name, const char *description, void *data)
 static void
 show_group_members_cb(const char *username, uint16_t level, void *data)
 {
-  userns_cmd_list_state_t *st = data;
+  namespace_cmd_list_state_t *st = data;
   char line[128];
 
   snprintf(line, sizeof(line), "  %-24s %5u", username, (unsigned)level);
@@ -925,11 +925,11 @@ show_group_members_cb(const char *username, uint16_t level, void *data)
 static void
 cmd_show_group(const cmd_ctx_t *ctx)
 {
-  userns_t                *ns;
-  userns_cmd_group_state_t st;
-  char                     hdr[USERNS_NAME_SZ + 64];
+  namespace_t                *ns;
+  namespace_cmd_group_state_t st;
+  char                        hdr[NAMESPACE_NAME_SZ + 64];
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -938,13 +938,13 @@ cmd_show_group(const cmd_ctx_t *ctx)
   if(ctx->parsed != NULL && ctx->parsed->argc > 0 &&
      ctx->parsed->argv[0] != NULL && ctx->parsed->argv[0][0] != '\0')
   {
-    const char             *groupname = ctx->parsed->argv[0];
-    char                    ghdr[USERNS_NAME_SZ + USERNS_GROUP_SZ + 48];
-    userns_cmd_list_state_t gst;
+    const char                *groupname = ctx->parsed->argv[0];
+    char                       ghdr[NAMESPACE_NAME_SZ + NAMESPACE_GROUP_SZ + 48];
+    namespace_cmd_list_state_t gst;
 
-    if(!userns_group_exists(ns, groupname))
+    if(!namespace_group_exists(ns, groupname))
     {
-      char buf[USERNS_GROUP_SZ + 32];
+      char buf[NAMESPACE_GROUP_SZ + 32];
       snprintf(buf, sizeof(buf), "group not found: %s", groupname);
       cmd_reply(ctx, buf);
       return;
@@ -958,8 +958,8 @@ cmd_show_group(const cmd_ctx_t *ctx)
     cmd_reply(ctx,
         "  " CLR_BOLD "USERNAME                 LEVEL" CLR_RESET);
 
-    gst = (userns_cmd_list_state_t){ .ctx = ctx, .count = 0 };
-    userns_group_members_iterate(ns, groupname,
+    gst = (namespace_cmd_list_state_t){ .ctx = ctx, .count = 0 };
+    namespace_group_members_iterate(ns, groupname,
         show_group_members_cb, &gst);
 
     if(gst.count == 0)
@@ -969,7 +969,7 @@ cmd_show_group(const cmd_ctx_t *ctx)
   }
 
   // No argument — list all groups.
-  st = (userns_cmd_group_state_t){ .ctx = ctx, .count = 0 };
+  st = (namespace_cmd_group_state_t){ .ctx = ctx, .count = 0 };
 
   snprintf(hdr, sizeof(hdr),
       "groups in " CLR_BOLD "%s" CLR_RESET ":", ns->name);
@@ -978,7 +978,7 @@ cmd_show_group(const cmd_ctx_t *ctx)
   cmd_reply(ctx,
       "  " CLR_BOLD "GROUP                    DESCRIPTION" CLR_RESET);
 
-  userns_group_iterate(ns, show_groups_cb, &st);
+  namespace_group_iterate(ns, show_groups_cb, &st);
 
   if(st.count == 0)
     cmd_reply(ctx, "  (none)");
@@ -1005,10 +1005,10 @@ cmd_show_group(const cmd_ctx_t *ctx)
 static void
 cmd_set_user(const cmd_ctx_t *ctx)
 {
-  char        buf[USERNS_USER_SZ + 32];
-  userns_t   *ns;
-  const char *username;
-  const char *password;
+  char         buf[NAMESPACE_USER_SZ + 32];
+  namespace_t *ns;
+  const char  *username;
+  const char  *password;
 
   if(ctx->msg != NULL && ctx->msg->inst != NULL
       && ctx->msg->channel[0] != '\0')
@@ -1023,7 +1023,7 @@ cmd_set_user(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -1031,26 +1031,26 @@ cmd_set_user(const cmd_ctx_t *ctx)
   username = ctx->parsed->argv[0];
   password = ctx->parsed->argv[2];
 
-  if(!userns_user_exists(ns, username))
+  if(!namespace_user_exists(ns, username))
   {
     snprintf(buf, sizeof(buf), "user not found: %s", username);
     cmd_reply(ctx, buf);
     return;
   }
 
-  if(userns_password_check(password) != SUCCESS)
+  if(namespace_password_check(password) != SUCCESS)
   {
     cmd_reply(ctx, "password does not meet the password policy");
     return;
   }
 
-  if(userns_user_reset_password(ns, username, password) != SUCCESS)
+  if(namespace_user_reset_password(ns, username, password) != SUCCESS)
   {
     cmd_reply(ctx, "failed to reset password");
     return;
   }
 
-  // userns_user_reset_password logs the subject; the actor is only
+  // namespace_user_reset_password logs the subject; the actor is only
   // knowable here, and an admin resetting someone else's credential is
   // exactly the event an audit reader wants attributed.
   clam(CLAM_INFO, "set user pass",
@@ -1070,12 +1070,12 @@ cmd_set_user(const cmd_ctx_t *ctx)
 static void
 cmd_user_password(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *username;
-  const char *old_password;
-  const char *new_password;
+  namespace_t *ns;
+  const char  *username;
+  const char  *old_password;
+  const char  *new_password;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -1093,13 +1093,13 @@ cmd_user_password(const cmd_ctx_t *ctx)
 
   // Policy is checked here as well as inside the setter so a rejected
   // new password is distinguishable from a wrong current password.
-  if(userns_password_check(new_password) != SUCCESS)
+  if(namespace_password_check(new_password) != SUCCESS)
   {
     cmd_reply(ctx, "new password does not meet the password policy");
     return;
   }
 
-  if(userns_user_set_password(ns, username, old_password,
+  if(namespace_user_set_password(ns, username, old_password,
         new_password) == SUCCESS)
     cmd_reply(ctx, "password changed");
 
@@ -1112,11 +1112,11 @@ cmd_user_password(const cmd_ctx_t *ctx)
 static void
 cmd_set_user_groupdesc(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns;
-  const char *groupname;
-  const char *description;
+  namespace_t *ns;
+  const char  *groupname;
+  const char  *description;
 
-  ns = userns_session_resolve(ctx);
+  ns = namespace_session_resolve(ctx);
 
   if(ns == NULL)
     return;
@@ -1124,17 +1124,17 @@ cmd_set_user_groupdesc(const cmd_ctx_t *ctx)
   groupname   = ctx->parsed->argv[0];
   description = ctx->parsed->argv[1];
 
-  if(!userns_group_exists(ns, groupname))
+  if(!namespace_group_exists(ns, groupname))
   {
-    char buf[USERNS_GROUP_SZ + 32];
+    char buf[NAMESPACE_GROUP_SZ + 32];
     snprintf(buf, sizeof(buf), "group not found: %s", groupname);
     cmd_reply(ctx, buf);
     return;
   }
 
-  if(userns_group_set_description(ns, groupname, description) == SUCCESS)
+  if(namespace_group_set_description(ns, groupname, description) == SUCCESS)
   {
-    char buf[USERNS_GROUP_SZ + 48];
+    char buf[NAMESPACE_GROUP_SZ + 48];
     snprintf(buf, sizeof(buf), "description updated for group %s", groupname);
     cmd_reply(ctx, buf);
   }
@@ -1146,17 +1146,17 @@ cmd_set_user_groupdesc(const cmd_ctx_t *ctx)
 // Registration
 
 static const cmd_decl_t user_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "user",
   .usage       = "user <subcommand> ...",
   .description = "User and group management",
   .help_long   =
-      "Manages user namespaces and the users, groups, address patterns\n"
+      "Manages namespaces and the users, groups, address patterns\n"
       "and permission levels in them. Most subcommands act on your\n"
       "working namespace: the bot's own unless you chose another with\n"
       "user cd (on the console there is none until you do). Run on its\n"
       "own, user shows the working namespace.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1165,7 +1165,7 @@ static const cmd_decl_t user_decl = {
 };
 
 static const cmd_decl_t user_cd_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "cd",
   .usage       = "user cd <namespace>",
   .description = "Set working namespace",
@@ -1177,7 +1177,7 @@ static const cmd_decl_t user_cd_decl = {
       "\n"
       "Example:\n"
       "  user cd botman",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1188,18 +1188,18 @@ static const cmd_decl_t user_cd_decl = {
 };
 
 static const cmd_decl_t user_addns_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "addns",
   .usage       = "user addns <namespace>",
-  .description = "Create a user namespace",
+  .description = "Create a namespace",
   .help_long   =
-      "Creates a user namespace with the built-in groups (owner, admin,\n"
+      "Creates a namespace with the built-in groups (owner, admin,\n"
       "user, everyone) and the @owner user, and makes it your working\n"
-      "namespace. A bot uses it once bot.<name>.userns names it.\n"
+      "namespace. A bot uses it once bot.<name>.namespace names it.\n"
       "\n"
       "Example:\n"
       "  user addns lab",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1210,18 +1210,18 @@ static const cmd_decl_t user_addns_decl = {
 };
 
 static const cmd_decl_t user_delns_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "delns",
   .usage       = "user delns <namespace>",
-  .description = "Delete a user namespace",
+  .description = "Delete a namespace",
   .help_long   =
-      "Deletes a user namespace with all its users, groups and\n"
+      "Deletes a namespace with all its users, groups and\n"
       "memberships. Bots that used it are left with none. This cannot\n"
       "be undone.\n"
       "\n"
       "Example:\n"
       "  user delns lab",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1232,7 +1232,7 @@ static const cmd_decl_t user_delns_decl = {
 };
 
 static const cmd_decl_t user_add_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "add",
   .usage       = "user add <username> <password>",
   .description = "Create a user",
@@ -1240,12 +1240,12 @@ static const cmd_decl_t user_add_decl = {
       "Creates a user in the working namespace and adds them to the\n"
       "everyone and user groups at level 0. The password is the rest of\n"
       "the line; its only rule is length, 8 to 128 characters unless\n"
-      "core.userns.pass_min or pass_max say otherwise. Private\n"
+      "core.namespace.pass_min or pass_max say otherwise. Private\n"
       "messages only, because the password is on the command line.\n"
       "\n"
       "Example:\n"
       "  user add alice correct-horse-battery",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -1256,7 +1256,7 @@ static const cmd_decl_t user_add_decl = {
 };
 
 static const cmd_decl_t user_del_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "del",
   .usage       = "user del <username>",
   .description = "Delete a user",
@@ -1266,7 +1266,7 @@ static const cmd_decl_t user_del_decl = {
       "\n"
       "Example:\n"
       "  user del alice",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1277,7 +1277,7 @@ static const cmd_decl_t user_del_decl = {
 };
 
 static const cmd_decl_t user_password_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "password",
   .usage       = "user password <oldpassword> <newpassword>",
   .description = "Change your own password",
@@ -1290,7 +1290,7 @@ static const cmd_decl_t user_password_decl = {
       "\n"
       "Example:\n"
       "  user password oldsecret123 newsecret456",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_user_password,
@@ -1300,7 +1300,7 @@ static const cmd_decl_t user_password_decl = {
 };
 
 static const cmd_decl_t user_addmfa_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "addmfa",
   .usage       = "user addmfa <username> <pattern>",
   .description = "Add an MFA pattern for a user",
@@ -1309,13 +1309,13 @@ static const cmd_decl_t user_addmfa_decl = {
       "nick!user@host. * and ? are wildcards; regular expressions are\n"
       "not supported. The nick part needs at least 3 non-wildcard\n"
       "characters and the host part at least 6. A user may have 10\n"
-      "patterns unless core.userns.max_mfa says otherwise. A matching\n"
+      "patterns unless core.namespace.max_mfa says otherwise. A matching\n"
       "sender counts as the user only if autoidentify is on for them;\n"
       "otherwise they still identify with a password.\n"
       "\n"
       "Example:\n"
       "  user addmfa alice alice!*@*.example.com",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1326,7 +1326,7 @@ static const cmd_decl_t user_addmfa_decl = {
 };
 
 static const cmd_decl_t user_delmfa_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "delmfa",
   .usage       = "user delmfa <username> <pattern>",
   .description = "Remove an MFA pattern from a user",
@@ -1336,7 +1336,7 @@ static const cmd_decl_t user_delmfa_decl = {
       "\n"
       "Example:\n"
       "  user delmfa alice alice!*@*.example.com",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1347,7 +1347,7 @@ static const cmd_decl_t user_delmfa_decl = {
 };
 
 static const cmd_decl_t user_autoidentify_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "autoidentify",
   .usage       = "user autoidentify <username> <on|off>",
   .description = "Enable or disable autoidentify for a user",
@@ -1358,7 +1358,7 @@ static const cmd_decl_t user_autoidentify_decl = {
       "\n"
       "Example:\n"
       "  user autoidentify alice on",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1370,7 +1370,7 @@ static const cmd_decl_t user_autoidentify_decl = {
 };
 
 static const cmd_decl_t user_addgroup_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "addgroup",
   .usage       = "user addgroup <name> <description>",
   .description = "Create a group",
@@ -1380,7 +1380,7 @@ static const cmd_decl_t user_addgroup_decl = {
       "\n"
       "Example:\n"
       "  user addgroup traders People allowed to place orders",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1392,7 +1392,7 @@ static const cmd_decl_t user_addgroup_decl = {
 };
 
 static const cmd_decl_t user_delgroup_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "delgroup",
   .usage       = "user delgroup <name>",
   .description = "Delete a group",
@@ -1402,7 +1402,7 @@ static const cmd_decl_t user_delgroup_decl = {
       "\n"
       "Example:\n"
       "  user delgroup traders",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1414,7 +1414,7 @@ static const cmd_decl_t user_delgroup_decl = {
 };
 
 static const cmd_decl_t user_grant_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "grant",
   .usage       = "user grant <username> <group> <level>",
   .description = "Grant group membership",
@@ -1426,7 +1426,7 @@ static const cmd_decl_t user_grant_decl = {
       "\n"
       "Example:\n"
       "  user grant alice admin 100",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1438,7 +1438,7 @@ static const cmd_decl_t user_grant_decl = {
 };
 
 static const cmd_decl_t user_revoke_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "revoke",
   .usage       = "user revoke <username> <group>",
   .description = "Revoke group membership",
@@ -1447,7 +1447,7 @@ static const cmd_decl_t user_revoke_decl = {
       "\n"
       "Example:\n"
       "  user revoke alice admin",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1459,7 +1459,7 @@ static const cmd_decl_t user_revoke_decl = {
 };
 
 static const cmd_decl_t show_users_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "users",
   .usage       = "show users",
   .description = "List users in the working namespace",
@@ -1467,7 +1467,7 @@ static const cmd_decl_t show_users_decl = {
       "Lists every user in the working namespace with when they were\n"
       "last seen and their description. show user <username> gives one\n"
       "user in detail.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1477,7 +1477,7 @@ static const cmd_decl_t show_users_decl = {
 };
 
 static const cmd_decl_t show_user_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "user",
   .usage       = "show user <username>",
   .description = "Show user details",
@@ -1490,7 +1490,7 @@ static const cmd_decl_t show_user_decl = {
       "\n"
       "Example:\n"
       "  show user alice",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1501,25 +1501,25 @@ static const cmd_decl_t show_user_decl = {
   .arg_count   = (uint8_t)(sizeof(ad_show_user) / sizeof(ad_show_user[0])),
 };
 
-static const cmd_decl_t show_userns_decl = {
-  .module      = "userns",
-  .name        = "userns",
-  .usage       = "show userns",
+static const cmd_decl_t show_namespaces_decl = {
+  .module      = "namespace",
+  .name        = "namespaces",
+  .usage       = "show namespaces",
   .description = "List all namespaces",
   .help_long   =
-      "Lists every user namespace. Each bot uses one, named by\n"
-      "bot.<name>.userns; user cd picks the one other commands act on.",
-  .group       = USERNS_GROUP_ADMIN,
+      "Lists every namespace. Each bot uses one, named by\n"
+      "bot.<name>.namespace; user cd picks the one other commands act on.",
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_show_userns,
+  .cb          = cmd_show_namespaces,
   .parent_path = "show",
   .abbrev      = "ns",
 };
 
 static const cmd_decl_t show_group_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "group",
   .usage       = "show group [name]",
   .description = "List groups or show group members",
@@ -1530,7 +1530,7 @@ static const cmd_decl_t show_group_decl = {
       "\n"
       "Example:\n"
       "  show group admin",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1542,7 +1542,7 @@ static const cmd_decl_t show_group_decl = {
 };
 
 static const cmd_decl_t set_user_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "user",
   .usage       = "set user <username> pass <password>",
   .description = "Set a user's password",
@@ -1556,7 +1556,7 @@ static const cmd_decl_t set_user_decl = {
       "\n"
       "Example:\n"
       "  set user alice pass temporary-password-1",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1568,7 +1568,7 @@ static const cmd_decl_t set_user_decl = {
 };
 
 static const cmd_decl_t set_user_groupdesc_decl = {
-  .module      = "userns",
+  .module      = "namespace",
   .name        = "groupdesc",
   .usage       = "set user groupdesc <group> <description>",
   .description = "Set a group's description",
@@ -1578,7 +1578,7 @@ static const cmd_decl_t set_user_groupdesc_decl = {
       "\n"
       "Example:\n"
       "  set user groupdesc traders People allowed to place orders",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1589,7 +1589,7 @@ static const cmd_decl_t set_user_groupdesc_decl = {
 };
 
 void
-userns_register_commands(void)
+namespace_register_commands(void)
 {
   cmd_register(&user_decl);
 
@@ -1617,7 +1617,7 @@ userns_register_commands(void)
 
   // /show user <name> — single-user detail.
   cmd_register(&show_user_decl);
-  cmd_register(&show_userns_decl);
+  cmd_register(&show_namespaces_decl);
   cmd_register(&show_group_decl);
 
   // /set user — administrative user settings. Unlike the rest of the

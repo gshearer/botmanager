@@ -11,7 +11,7 @@
 #include "bot.h"
 #include "colors.h"
 #include "kv.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -54,12 +54,12 @@ uq_truncate(char *s, uint32_t max)
 static void
 uq_cmd_recall(const cmd_ctx_t *ctx)
 {
-  userns_t  *ns = userns_session_resolve(ctx);
-  uq_quote_t q;
-  int64_t    id      = 0;
-  bool       verbose = false;
-  char       sayer[UQ_SAYER_SZ] = {0};
-  char       line[UQ_QUOTE_SZ + 256];
+  namespace_t *ns = namespace_session_resolve(ctx);
+  uq_quote_t   q;
+  int64_t      id      = 0;
+  bool         verbose = false;
+  char         sayer[UQ_SAYER_SZ] = {0};
+  char         line[UQ_QUOTE_SZ + 256];
   const char *p;
 
   if(ns == NULL)   // resolver already replied with "no namespace set"
@@ -145,14 +145,14 @@ uq_cmd_recall(const cmd_ctx_t *ctx)
 static void
 uq_cmd_add(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns = userns_session_resolve(ctx);
-  const char *method;
-  const char *channel;
-  const char *args;
-  char        sayer[UQ_SAYER_SZ] = {0};
-  char        quote[UQ_QUOTE_SZ] = {0};
-  char        line[256];
-  int64_t     id;
+  namespace_t *ns = namespace_session_resolve(ctx);
+  const char  *method;
+  const char  *channel;
+  const char  *args;
+  char         sayer[UQ_SAYER_SZ] = {0};
+  char         quote[UQ_QUOTE_SZ] = {0};
+  char         line[256];
+  int64_t      id;
 
   if(ns == NULL)
     return;
@@ -185,7 +185,7 @@ uq_cmd_add(const cmd_ctx_t *ctx)
 
     // Resolve the speaker's nick to a username where possible.
     {
-      char ubuf[USERNS_USER_SZ];
+      char ubuf[NAMESPACE_USER_SZ];
 
       user = bot_identity_resolve(ctx->bot, ctx->msg->inst,
           ll.sender, NULL, ubuf, sizeof(ubuf)) ? ubuf : NULL;
@@ -268,11 +268,11 @@ uq_cmd_add(const cmd_ctx_t *ctx)
 static void
 uq_cmd_del(const cmd_ctx_t *ctx)
 {
-  userns_t   *ns = userns_session_resolve(ctx);
-  const char *ids;
-  char        line[128];
-  int64_t     id;
-  int         affected;
+  namespace_t *ns = namespace_session_resolve(ctx);
+  const char  *ids;
+  char         line[128];
+  int64_t      id;
+  int          affected;
 
   if(ns == NULL)
     return;
@@ -360,7 +360,7 @@ static const cmd_decl_t quote_decl = {
                  "  quote\n"
                  "  quote hawken\n"
                  "  quote -v -i 1234",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = uq_cmd_recall,
@@ -388,7 +388,7 @@ static const cmd_decl_t quote_add_decl = {
       "Examples:\n"
       "  quote add hawken I never said that\n"
       "  quote add",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = uq_cmd_add,
@@ -406,7 +406,7 @@ static const cmd_decl_t quote_del_decl = {
                  "\n"
                  "Example:\n"
                  "  quote del 1234",
-  .group       = USERNS_GROUP_USER,
+  .group       = NAMESPACE_GROUP_USER,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

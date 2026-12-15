@@ -868,7 +868,7 @@ imagine_done(const llm_image_response_t *resp)
   char       line[IMG_CMD_REPLY_SZ];
   char       filename[IMG_FILENAME_SZ];
   uuid_t     uu;
-  char       uuid_str[USERNS_UUID_SZ];
+  char       uuid_str[NAMESPACE_UUID_SZ];
   void      *bytes;
   size_t     decoded = 0;
   long       elapsed;
@@ -2024,7 +2024,7 @@ static const cmd_decl_t imagine_decl = {
   .usage       = "imagine [-m <model> | -n <count>] <prompt>",
   .description = "Text-to-image generation (stateless)",
   .help_long   = imagine_cmd_help,
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = imagine_cmd_handler,
@@ -2037,7 +2037,7 @@ static const cmd_decl_t show_imagine_decl = {
   .name        = "imagine",
   .usage       = "show imagine",
   .description = "Report the model and settings imagine would use here",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = show_imagine_handler,
@@ -2049,7 +2049,7 @@ static const cmd_decl_t show_imagine_queue_decl = {
   .name        = "queue",
   .usage       = "show imagine queue",
   .description = "List the imagine renders running and waiting",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = show_imagine_queue_handler,
@@ -2071,7 +2071,7 @@ static const cmd_decl_t show_imagine_history_decl = {
       "Requests made in any channel are listed. One made in a private message\n"
       "is listed only to the person who made it, identified, in a private\n"
       "message. What is still drawing is under show imagine queue.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = show_imagine_history_handler,

@@ -189,7 +189,7 @@ bctl_client_add(bctl_server_t *srv, int fd)
   // Default asserted identity for unix-socket clients: @owner.
   // Overridable per-connection via the AS session command (wired from
   // `botmanctl --as-user <name>`).
-  snprintf(c->as_user, sizeof(c->as_user), "%s", USERNS_OWNER_USER);
+  snprintf(c->as_user, sizeof(c->as_user), "%s", NAMESPACE_OWNER_USER);
 
   pthread_mutex_lock(&srv->client_mutex);
   c->id = bctl_next_client_id++;
@@ -689,7 +689,7 @@ bctl_dispatch(bctl_server_t *srv, bctl_client_t *c, char *line)
   char *args;
   const char *as_user;
   char route[METHOD_ROUTE_SZ];
-  userns_t *ns = NULL;
+  namespace_t *ns = NULL;
 
   // Strip leading whitespace.
   while(*line == ' ' || *line == '\t')
@@ -727,12 +727,12 @@ bctl_dispatch(bctl_server_t *srv, bctl_client_t *c, char *line)
       && (line[2] == ' ' || line[2] == '\0' || line[2] == '\n'))
   {
     char *as_args = line + 2;
-    char reply[USERNS_USER_SZ + 32];
+    char reply[NAMESPACE_USER_SZ + 32];
 
     while(*as_args == ' ' || *as_args == '\t') as_args++;
 
     if(as_args[0] == '\0')
-      snprintf(c->as_user, sizeof(c->as_user), "%s", USERNS_OWNER_USER);
+      snprintf(c->as_user, sizeof(c->as_user), "%s", NAMESPACE_OWNER_USER);
     else
       snprintf(c->as_user, sizeof(c->as_user), "%s", as_args);
 
@@ -770,16 +770,16 @@ bctl_dispatch(bctl_server_t *srv, bctl_client_t *c, char *line)
   // from this client's session state — defaulting to @owner at connect
   // time and overridable with an AS <user> session command.
   as_user = (c->as_user[0] != '\0')
-      ? c->as_user : USERNS_OWNER_USER;
+      ? c->as_user : NAMESPACE_OWNER_USER;
 
-  // Resolve the botmanctl-side userns. Any userns containing @owner
-  // works; we pick the first one loaded. If no userns exists yet
+  // Resolve the botmanctl-side namespace. Any namespace containing @owner
+  // works; we pick the first one loaded. If no namespace exists yet
   // (early boot before any bot created one), the default-groups
-  // seeding in userns.c hasn't run yet, so we pass NULL and rely on
+  // seeding in namespace.c hasn't run yet, so we pass NULL and rely on
   // check_permission's synthetic full-membership path for @owner.
   {
-    extern userns_t *userns_first(void);
-    ns = userns_first();
+    extern namespace_t *namespace_first(void);
+    ns = namespace_first();
   }
 
   if(cmd_dispatch_as(line, args, srv->inst, ns, as_user, route) != SUCCESS)

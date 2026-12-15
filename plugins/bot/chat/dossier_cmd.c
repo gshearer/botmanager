@@ -24,7 +24,7 @@ llm_verb_dossiersweep(const cmd_ctx_t *ctx)
 {
   bot_inst_t *bot = ctx->bot;
 
-  userns_t *ns = bot_get_userns(bot);
+  namespace_t *ns = bot_get_namespace(bot);
   long ms;
   char buf[160];
   size_t n;
@@ -32,7 +32,7 @@ llm_verb_dossiersweep(const cmd_ctx_t *ctx)
   extract_outcome_t why;
   const char *skip = NULL;
 
-  if(ns == NULL) { cmd_reply(ctx, "bot has no userns bound"); return; }
+  if(ns == NULL) { cmd_reply(ctx, "bot has no namespace bound"); return; }
 
   clock_gettime(CLOCK_MONOTONIC, &t0);
   n = extract_run_once(bot_inst_name(bot), ns->id, &why);
@@ -82,7 +82,7 @@ static const cmd_decl_t bot_dossiersweep_decl = {
       "\n"
       "Example:\n"
       "  bot mybot dossiersweep",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -106,9 +106,9 @@ chatbot_dossiersweep_cmd_register(void)
 
 static const cmd_arg_desc_t ad_dossier_merge[] =
 {
-  { "bot",      CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                BOT_NAME_SZ - 1,    NULL },
-  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                USERNS_USER_SZ - 1, NULL },
-  { "ids",      CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                  NULL },
+  { "bot",      CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                BOT_NAME_SZ - 1,       NULL },
+  { "username", CMD_ARG_ALNUM, CMD_ARG_REQUIRED,                NAMESPACE_USER_SZ - 1, NULL },
+  { "ids",      CMD_ARG_NONE,  CMD_ARG_REQUIRED | CMD_ARG_REST, 0,                     NULL },
 };
 
 static const cmd_arg_desc_t ad_dossier_split[] =
@@ -184,7 +184,7 @@ cmd_dossier_merge(const cmd_ctx_t *ctx)
   dossier_id_t ids[32];
   size_t n;
   uint32_t user_id;
-  userns_t *ns;
+  namespace_t *ns;
 
   if(bot == NULL)
   {
@@ -195,11 +195,11 @@ cmd_dossier_merge(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
-  if(ns == NULL) { cmd_reply(ctx, "bot has no userns bound"); return; }
+  if(ns == NULL) { cmd_reply(ctx, "bot has no namespace bound"); return; }
 
-  user_id = userns_user_id(ns, username);
+  user_id = namespace_user_id(ns, username);
 
   if(user_id == 0) { cmd_reply(ctx, "user not found"); return; }
 
@@ -404,7 +404,7 @@ static const cmd_decl_t dossier_decl = {
                  "  channel  correct a channel's dossier\n"
                  "\n"
                  "'show dossier' lists and details them.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -425,7 +425,7 @@ static const cmd_decl_t dossier_merge_decl = {
       "\n"
       "Example:\n"
       "  dossier merge mybot alice 42 57 103",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -451,7 +451,7 @@ static const cmd_decl_t dossier_split_decl = {
       "\n"
       "Example:\n"
       "  dossier split 318",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -467,7 +467,7 @@ static const cmd_decl_t dossier_fact_decl = {
   .name        = "fact",
   .usage       = "dossier fact <set|del> ...",
   .description = "Set or delete one fact on a dossier",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -500,7 +500,7 @@ static const cmd_decl_t dossier_fact_set_decl = {
       "  dossier fact set 42 attribute pronouns she/her\n"
       "  dossier fact set 42 preference favorite_editor neovim 0.9\n"
       "  dossier fact set 17 relation employer \"ACME Corp\"",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -524,7 +524,7 @@ static const cmd_decl_t dossier_fact_del_decl = {
       "\n"
       "Example:\n"
       "  dossier fact del 312",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

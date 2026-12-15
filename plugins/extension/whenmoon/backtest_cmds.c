@@ -48,7 +48,7 @@
 #include "common.h"
 #include "kv.h"
 #include "task.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -2233,7 +2233,7 @@ static const cmd_decl_t whenmoon_backtest_decl = {
       "Examples:\n"
       "  whenmoon backtest compile coinbase-btc-usd /tmp/btc.wm\n"
       "  whenmoon backtest run /tmp/btc.wm example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2303,7 +2303,7 @@ static const cmd_decl_t whenmoon_backtest_run_decl = {
       " fast_period=5:5:30 --rank-by sat\n"
       "  whenmoon backtest run /tmp/btc.wm example_sma_cross"
       " --oos-tail 20 --fill next-open",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2324,7 +2324,7 @@ static const cmd_decl_t whenmoon_backtest_reload_decl = {
       "\n"
       "Example:\n"
       "  whenmoon backtest reload example_sma_cross",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2360,7 +2360,7 @@ static const cmd_decl_t whenmoon_backtest_compile_decl = {
       "  whenmoon backtest compile coinbase-btc-usd /tmp/btc.wm\n"
       "  whenmoon backtest compile coinbase-btc-usd /tmp/btc-r.wm"
       " --until 2025-03-31",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2381,7 +2381,7 @@ static const cmd_decl_t whenmoon_backtest_inspect_decl = {
       "\n"
       "Example:\n"
       "  whenmoon backtest inspect /tmp/btc.wm",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2403,7 +2403,7 @@ static const cmd_decl_t whenmoon_backtest_list_decl = {
       "\n"
       "Example:\n"
       "  whenmoon backtest list",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -2423,7 +2423,7 @@ static const cmd_decl_t whenmoon_backtest_show_decl = {
       "\n"
       "Example:\n"
       "  whenmoon backtest show <sweep-id>",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

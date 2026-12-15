@@ -230,7 +230,7 @@ static const cmd_decl_t bot_hush_decl = {
       "Examples:\n"
       "  bot mybot hush 30m\n"
       "  bot mybot hush 2h",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -258,7 +258,7 @@ static const cmd_decl_t bot_refresh_prompts_decl = {
       "\n"
       "Example:\n"
       "  bot mybot refresh_prompts",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

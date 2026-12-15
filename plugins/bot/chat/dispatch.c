@@ -17,11 +17,11 @@ static void
 cmd_identify(const cmd_ctx_t *ctx)
 {
   const char *username;
-  userns_t *ns;
+  namespace_t *ns;
   const char *mfa_str;
-  userns_auth_t result;
+  namespace_auth_t result;
   const char *pass;
-  char key[USERNS_MFA_PATTERN_SZ];
+  char key[NAMESPACE_MFA_PATTERN_SZ];
 
   // Already identified (temp MFA or permanent pattern)?
   if(ctx->username != NULL)
@@ -30,11 +30,11 @@ cmd_identify(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(ctx->bot);
+  ns = bot_get_namespace(ctx->bot);
 
   if(ns == NULL)
   {
-    cmd_reply(ctx, "No user namespace configured for this bot.");
+    cmd_reply(ctx, "No namespace configured for this bot.");
     return;
   }
 
@@ -62,12 +62,12 @@ cmd_identify(const cmd_ctx_t *ctx)
   // caller's current metadata on success. No permanent-pattern gate:
   // identify exists precisely for users whose pattern no longer
   // matches the host they are on.
-  result = userns_auth(ns, username, pass, mfa_str);
+  result = namespace_auth(ns, username, pass, mfa_str);
 
   switch(result)
   {
-    case USERNS_AUTH_OK:
-      if(userns_tmfa_add(ns, username, bot_inst_name(ctx->bot),
+    case NAMESPACE_AUTH_OK:
+      if(namespace_tmfa_add(ns, username, bot_inst_name(ctx->bot),
           method_inst_kind(ctx->msg->inst), key) != SUCCESS)
       {
         clam(CLAM_WARN, "identify",
@@ -83,7 +83,7 @@ cmd_identify(const cmd_ctx_t *ctx)
           "a nick change keeps it; it lasts while you are active or "
           "in a channel with me, and ends when you quit.");
       break;
-    case USERNS_AUTH_ERR:
+    case NAMESPACE_AUTH_ERR:
       clam(CLAM_WARN, "identify",
           "auth error for '%s' from '%s'", username, mfa_str);
       cmd_reply(ctx, "Authentication error.");
@@ -101,8 +101,8 @@ cmd_identify(const cmd_ctx_t *ctx)
 static void
 cmd_deauth(const cmd_ctx_t *ctx)
 {
-  userns_t *ns;
-  char key[USERNS_MFA_PATTERN_SZ];
+  namespace_t *ns;
+  char key[NAMESPACE_MFA_PATTERN_SZ];
 
   if(ctx->username == NULL)
   {
@@ -110,12 +110,12 @@ cmd_deauth(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(ctx->bot);
+  ns = bot_get_namespace(ctx->bot);
 
   if(ns != NULL &&
      method_identity_key(ctx->msg->inst, ctx->msg->metadata, key,
        sizeof(key)) == SUCCESS &&
-     userns_tmfa_del(ns, ctx->username, key) > 0)
+     namespace_tmfa_del(ns, ctx->username, key) > 0)
   {
     clam(CLAM_INFO, "deauth",
         "'%s' dropped temporary MFA (sender: %s)",
@@ -136,13 +136,13 @@ cmd_deauth(const cmd_ctx_t *ctx)
 static void
 cmd_register_user(const cmd_ctx_t *ctx)
 {
-  userns_t *ns;
+  namespace_t *ns;
   const char *mfa_str;
   const char *matched;
-  userns_auth_t probe;
+  namespace_auth_t probe;
   const char *password;
-  userns_auth_t result;
-  char key[USERNS_MFA_PATTERN_SZ];
+  namespace_auth_t result;
+  char key[NAMESPACE_MFA_PATTERN_SZ];
 
   // Must not already be authenticated.
   if(ctx->username != NULL)
@@ -153,11 +153,11 @@ cmd_register_user(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(ctx->bot);
+  ns = bot_get_namespace(ctx->bot);
 
   if(ns == NULL)
   {
-    cmd_reply(ctx, "No user namespace configured for this bot.");
+    cmd_reply(ctx, "No namespace configured for this bot.");
     return;
   }
 
@@ -170,7 +170,7 @@ cmd_register_user(const cmd_ctx_t *ctx)
     return;
   }
 
-  matched = userns_mfa_match(ns, mfa_str);
+  matched = namespace_mfa_match(ns, mfa_str);
 
   if(matched == NULL)
   {
@@ -183,9 +183,9 @@ cmd_register_user(const cmd_ctx_t *ctx)
 
   // Try to authenticate with empty password to confirm they have no password.
   // If auth returns NO_HASH, they're a discovered user without a password.
-  probe = userns_auth(ns, matched, "probe_will_fail", NULL);
+  probe = namespace_auth(ns, matched, "probe_will_fail", NULL);
 
-  if(probe == USERNS_AUTH_OK || probe == USERNS_AUTH_BAD_PASS)
+  if(probe == NAMESPACE_AUTH_OK || probe == NAMESPACE_AUTH_BAD_PASS)
   {
     clam(CLAM_WARN, "register",
         "register attempt for '%s' which already has a password "
@@ -194,7 +194,7 @@ cmd_register_user(const cmd_ctx_t *ctx)
     return;
   }
 
-  if(probe != USERNS_AUTH_NO_HASH)
+  if(probe != NAMESPACE_AUTH_NO_HASH)
   {
     clam(CLAM_WARN, "register",
         "register probe error for '%s' from '%s'", matched, mfa_str);
@@ -205,7 +205,7 @@ cmd_register_user(const cmd_ctx_t *ctx)
   // Validate password against policy.
   password = ctx->parsed->argv[0];
 
-  if(userns_password_check(password) != SUCCESS)
+  if(namespace_password_check(password) != SUCCESS)
   {
     clam(CLAM_INFO, "register",
         "password policy failure for '%s' from '%s'", matched, mfa_str);
@@ -214,7 +214,7 @@ cmd_register_user(const cmd_ctx_t *ctx)
   }
 
   // Set the password via admin reset (no old password required).
-  if(userns_user_reset_password(ns, matched, password) != SUCCESS)
+  if(namespace_user_reset_password(ns, matched, password) != SUCCESS)
   {
     clam(CLAM_WARN, "register",
         "failed to set password for '%s' from '%s'", matched, mfa_str);
@@ -225,12 +225,12 @@ cmd_register_user(const cmd_ctx_t *ctx)
   // Auto-identify: mint a temp MFA from the caller's identity key. Their
   // permanent pattern already matched (that is what found the account),
   // so this matters only when autoidentify is off for the user.
-  result = userns_auth(ns, matched, password, mfa_str);
+  result = namespace_auth(ns, matched, password, mfa_str);
 
-  if(result == USERNS_AUTH_OK &&
+  if(result == NAMESPACE_AUTH_OK &&
      method_identity_key(ctx->msg->inst, mfa_str, key, sizeof(key))
        == SUCCESS &&
-     userns_tmfa_add(ns, matched, bot_inst_name(ctx->bot),
+     namespace_tmfa_add(ns, matched, bot_inst_name(ctx->bot),
        method_inst_kind(ctx->msg->inst), key) == SUCCESS)
   {
     clam(CLAM_INFO, "register",
@@ -313,7 +313,7 @@ id_pad_field(char *dst, size_t dst_sz, const char *str, int width)
 // session lookup and MFA matching. Writes the formatted line to buf.
 // Returns the number of bytes written (excluding NUL).
 static size_t
-id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
+id_format_nick(const cmd_ctx_t *ctx, namespace_t *ns,
     const char *nick, char *buf, size_t buf_sz)
 {
   char nick_pad[48];
@@ -338,7 +338,7 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
   // Try to resolve identity: full resolution first, then a bare
   // pattern match (recognized, but autoidentify is off and no temp
   // MFA — visible yet not acting-as).
-  char ubuf[USERNS_USER_SZ];
+  char ubuf[NAMESPACE_USER_SZ];
 
   if(ns != NULL && ctx->msg->inst != NULL)
   {
@@ -350,7 +350,7 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
     }
 
     else if(mfa_str[0] != '\0')
-      username = userns_mfa_match(ns, mfa_str);
+      username = namespace_mfa_match(ns, mfa_str);
   }
 
   // Pad nick (ASCII, safe for snprintf padding).
@@ -369,7 +369,7 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
         "  %s " CLR_GRAY "%s" CLR_RESET
         " " CLR_GRAY "%s" CLR_RESET
         " " CLR_CYAN "%s" CLR_RESET ":0",
-        nick_pad, user_pad, status_pad, USERNS_GROUP_EVERYONE);
+        nick_pad, user_pad, status_pad, NAMESPACE_GROUP_EVERYONE);
     return(n > 0 ? (size_t)n : 0);
   }
 
@@ -399,13 +399,13 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
   if(n > 0) pos = (size_t)n;
 
   // Append group memberships.
-  if(ns != NULL && !userns_is_owner(username))
+  if(ns != NULL && !namespace_is_owner(username))
   {
     id_group_state_t gs = {
       .buf = buf, .sz = buf_sz, .pos = pos, .count = 0
     };
 
-    userns_membership_iterate(ns, username, id_group_cb, &gs);
+    namespace_membership_iterate(ns, username, id_group_cb, &gs);
     pos = gs.pos;
 
     if(gs.count == 0)
@@ -416,7 +416,7 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
     }
   }
 
-  else if(userns_is_owner(username))
+  else if(namespace_is_owner(username))
   {
     n = snprintf(buf + pos, buf_sz - pos,
         CLR_PURPLE "*" CLR_RESET " " CLR_GRAY "(owner)" CLR_RESET);
@@ -430,7 +430,7 @@ id_format_nick(const cmd_ctx_t *ctx, userns_t *ns,
 typedef struct
 {
   const cmd_ctx_t *ctx;
-  userns_t        *ns;
+  namespace_t     *ns;
   const char      *self_nick;   // bot's own nick to skip
   uint32_t         count;
 } id_chan_state_t;
@@ -454,7 +454,7 @@ id_chan_member_cb(const char *nick, void *data)
 // Format a single-line identity summary for self-query or single-nick
 // query. Uses the inline "nick (user) [status] groups: ..." format.
 static void
-id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
+id_format_self(const cmd_ctx_t *ctx, namespace_t *ns, const char *nick,
     const char *mfa_str)
 {
   const char *status;
@@ -464,7 +464,7 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
   size_t pos = 0;
   char line[1024];
 
-  char ubuf[USERNS_USER_SZ];
+  char ubuf[NAMESPACE_USER_SZ];
 
   if(ns != NULL && ctx->msg->inst != NULL)
   {
@@ -476,7 +476,7 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
     }
 
     else if(mfa_str != NULL && mfa_str[0] != '\0')
-      username = userns_mfa_match(ns, mfa_str);
+      username = namespace_mfa_match(ns, mfa_str);
   }
 
   if(username == NULL)
@@ -485,7 +485,7 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
         CLR_BOLD "%s" CLR_RESET
         " " CLR_GRAY "[anonymous]" CLR_RESET
         " groups: " CLR_CYAN "%s" CLR_RESET ":0",
-        nick, USERNS_GROUP_EVERYONE);
+        nick, NAMESPACE_GROUP_EVERYONE);
     (void)n;
     cmd_reply(ctx, line);
     return;
@@ -506,13 +506,13 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
 
   if(n > 0) pos = (size_t)n;
 
-  if(ns != NULL && !userns_is_owner(username))
+  if(ns != NULL && !namespace_is_owner(username))
   {
     id_group_state_t gs = {
       .buf = line, .sz = sizeof(line), .pos = pos, .count = 0
     };
 
-    userns_membership_iterate(ns, username, id_group_cb, &gs);
+    namespace_membership_iterate(ns, username, id_group_cb, &gs);
     pos = gs.pos;
 
     if(gs.count == 0)
@@ -523,7 +523,7 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
     }
   }
 
-  else if(userns_is_owner(username))
+  else if(namespace_is_owner(username))
   {
     n = snprintf(line + pos, sizeof(line) - pos,
         CLR_PURPLE "*" CLR_RESET " " CLR_GRAY "(owner)" CLR_RESET);
@@ -536,7 +536,7 @@ id_format_self(const cmd_ctx_t *ctx, userns_t *ns, const char *nick,
 static void
 cmd_id(const cmd_ctx_t *ctx)
 {
-  userns_t *ns = bot_get_userns(ctx->bot);
+  namespace_t *ns = bot_get_namespace(ctx->bot);
 
   // Argument mode: !id <nickname> — single-line lookup for a specific nick.
   if(ctx->parsed != NULL && ctx->parsed->argc > 0)
@@ -608,14 +608,14 @@ text_dispatch_summary(const cmd_ctx_t *ctx, bot_inst_t *bot)
   char line[256];
   uint64_t cmds;
   time_t last;
-  userns_t *ns;
+  namespace_t *ns;
 
   if(ctx == NULL || bot == NULL)
     return;
 
   cmds = bot_cmd_count(bot);
   last = bot_last_activity(bot);
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   snprintf(line, sizeof(line), "  commands:    %lu", (unsigned long)cmds);
   cmd_reply(ctx, line);
@@ -643,9 +643,9 @@ text_dispatch_summary(const cmd_ctx_t *ctx, bot_inst_t *bot)
 void
 text_identity_observe(bot_inst_t *inst, const method_msg_t *msg)
 {
-  userns_t   *ns;
-  const char *seen_user;
-  char        ubuf[USERNS_USER_SZ];
+  namespace_t *ns;
+  const char  *seen_user;
+  char         ubuf[NAMESPACE_USER_SZ];
 
   if(inst == NULL || msg == NULL || msg->metadata[0] == '\0')
     return;
@@ -653,7 +653,7 @@ text_identity_observe(bot_inst_t *inst, const method_msg_t *msg)
   // Attempt user discovery from the method metadata (e.g. nick!user@host).
   bot_discover_user(inst, msg->metadata);
 
-  ns = bot_get_userns(inst);
+  ns = bot_get_namespace(inst);
 
   if(ns == NULL)
     return;
@@ -669,13 +669,13 @@ text_identity_observe(bot_inst_t *inst, const method_msg_t *msg)
 
   // A permanent pattern is a sighting with or without autoidentify, so
   // it is asked first and the login only fills in when it says nothing.
-  seen_user = userns_mfa_match(ns, msg->metadata);
+  seen_user = namespace_mfa_match(ns, msg->metadata);
 
   if(seen_user == NULL && ubuf[0] != '\0')
     seen_user = ubuf;
 
   if(seen_user != NULL)
-    userns_user_touch_lastseen(ns, seen_user,
+    namespace_user_touch_lastseen(ns, seen_user,
         method_inst_kind(msg->inst), msg->metadata);
 }
 
@@ -794,7 +794,7 @@ static const cmd_decl_t identify_decl = {
       "\n"
       "Example:\n"
       "  identify alice correct-horse-battery",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_identify,
@@ -811,7 +811,7 @@ static const cmd_decl_t deauth_decl = {
       "Drops the login 'identify' gave this connection. If the bot\n"
       "knows you from where you connect rather than from a login, there\n"
       "is nothing to drop and it says so.",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_deauth,
@@ -832,7 +832,7 @@ static const cmd_decl_t register_decl = {
       "\n"
       "Example:\n"
       "  register correct-horse-battery",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_register_user,
@@ -855,7 +855,7 @@ static const cmd_decl_t id_decl = {
       "Examples:\n"
       "  id\n"
       "  id alice",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_id,

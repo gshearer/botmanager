@@ -383,7 +383,7 @@ void plugin_exit(void);
 #include "cmd.h"
 #include "colors.h"
 #include "alloc.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include "curl.h"
 #include "db.h"

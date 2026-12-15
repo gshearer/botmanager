@@ -4406,7 +4406,7 @@ chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
 {
   uint32_t top_k;
   uint32_t rr_cap;
-  userns_t *ns;
+  namespace_t *ns;
   const char *nlc;
   const char *cm;
   const char *cl;
@@ -4652,11 +4652,11 @@ chatbot_reply_submit(chatbot_state_t *st, const method_msg_t *msg,
   // the registered-user id (0 for anonymous senders) purely as context
   // for admins reading conversation_log; the canonical identity for
   // memory retrieval is r->dossier_id.
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
   if(ns != NULL)
   {
     r->ns_id   = ns->id;
-    r->user_id = (int)userns_user_id(ns, msg->sender);
+    r->user_id = (int)namespace_user_id(ns, msg->sender);
   }
   r->dossier_id = chatbot_resolve_dossier(st, msg);
 
@@ -4880,7 +4880,7 @@ chatbot_reply_submit_vision(chatbot_state_t *st, const method_msg_t *msg,
 {
   uint32_t top_k;
   uint32_t rr_cap;
-  userns_t *ns;
+  namespace_t *ns;
   const char *cl;
   const char *botname;
   chatbot_personality_t p = {0};
@@ -5104,11 +5104,11 @@ chatbot_reply_submit_vision(chatbot_state_t *st, const method_msg_t *msg,
   if(r->mention_max_chars == 0)
     r->mention_max_chars = 2048;
 
-  ns = bot_get_userns(st->inst);
+  ns = bot_get_namespace(st->inst);
   if(ns != NULL)
   {
     r->ns_id   = ns->id;
-    r->user_id = (int)userns_user_id(ns, msg->sender);
+    r->user_id = (int)namespace_user_id(ns, msg->sender);
   }
   r->dossier_id = chatbot_resolve_dossier(st, msg);
 

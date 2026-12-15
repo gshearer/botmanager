@@ -12,7 +12,7 @@
 #include "mw.h"
 #include "dl_commands.h"
 #include "exchange_api.h"
-#include "userns.h"
+#include "namespace.h"
 #include "method.h"
 #include "cmd.h"
 #include "common.h"
@@ -195,7 +195,7 @@ static const cmd_decl_t whenmoon_mw_decl = {
       "Examples:\n"
       "  whenmoon mw enable coinbase\n"
       "  whenmoon mw global off",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -216,7 +216,7 @@ static const cmd_decl_t whenmoon_mw_enable_decl = {
       "\n"
       "Example:\n"
       "  whenmoon mw enable coinbase",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -235,7 +235,7 @@ static const cmd_decl_t whenmoon_mw_disable_decl = {
       "\n"
       "Example:\n"
       "  whenmoon mw disable coinbase",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -257,7 +257,7 @@ static const cmd_decl_t whenmoon_mw_global_decl = {
       "Examples:\n"
       "  whenmoon mw global on\n"
       "  whenmoon mw global off",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -279,7 +279,7 @@ static const cmd_decl_t show_whenmoon_mw_decl = {
       "Examples:\n"
       "  show whenmoon mw\n"
       "  show whenmoon mw coinbase",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

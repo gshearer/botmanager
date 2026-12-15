@@ -7,7 +7,7 @@
 #include "cmd.h"
 #include "db.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -723,7 +723,7 @@ static const cmd_decl_t cmd_decl = {
   .name        = ACQUIRE_CTX,
   .usage       = "acquire",
   .description = "Acquisition engine commands",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -777,7 +777,7 @@ static const cmd_decl_t show_acquire_decl = {
       "  show acquire topics\n"
       "  show acquire feeds\n"
       "  show acquire hosts",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -818,7 +818,7 @@ static const cmd_decl_t show_acquire_topics_decl = {
       "Examples:\n"
       "  show acquire topics\n"
       "  show acquire topics hedgehogg",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -855,7 +855,7 @@ static const cmd_decl_t show_acquire_feeds_decl = {
       "Examples:\n"
       "  show acquire feeds\n"
       "  show acquire feeds hedgehogg",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -892,7 +892,7 @@ static const cmd_decl_t show_acquire_hosts_decl = {
       "acquire.page_url_skip_regex - a link it matches is never fetched\n"
       "at all. Both apply to acquisition only; the search and news\n"
       "commands are untouched. acquire unskip <host> forgets one host.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -913,7 +913,7 @@ static const cmd_decl_t unskip_decl = {
       "\n"
       "Example:\n"
       "  acquire unskip www.reuters.com",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -942,7 +942,7 @@ static const cmd_decl_t trigger_decl = {
       "Examples:\n"
       "  acquire trigger hedgehogg cryptocurrency\n"
       "  acquire trigger hedgehogg world news",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -967,7 +967,7 @@ static const cmd_decl_t fire_decl = {
       "Examples:\n"
       "  acquire fire hedgehogg cryptocurrency bitcoin etf\n"
       "  acquire fire hedgehogg world news ceasefire talks",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -991,7 +991,7 @@ static const cmd_decl_t digest_test_decl = {
       "\n"
       "Example:\n"
       "  acquire digest-test cryptocurrency Bitcoin rose 4% after the ETF vote.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -1004,7 +1004,7 @@ static const cmd_decl_t source_decl = {
   .name        = "source",
   .usage       = "acquire source <subcommand>",
   .description = "Commands for the feeds a bot's personality declares",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,
@@ -1026,7 +1026,7 @@ static const cmd_decl_t acquire_source_trigger_decl = {
       "\n"
       "Example:\n"
       "  acquire source trigger hedgehogg https://www.rockpapershotgun.com/feed/",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_PRIVATE,
   .methods     = METHOD_T_ANY,

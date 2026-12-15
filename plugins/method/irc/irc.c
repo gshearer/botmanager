@@ -718,7 +718,7 @@ irc_kick_unident_task(task_t *t)
   bool still_here = false;
   char botname[METHOD_NAME_SZ] = {0};
   bot_inst_t *bot;
-  char ubuf[USERNS_USER_SZ];
+  char ubuf[NAMESPACE_USER_SZ];
   const char *channame;
   char key[KV_KEY_SZ];
   const char *msg;
@@ -1140,7 +1140,7 @@ irc_handle_join(irc_state_t *st, const irc_parsed_msg_t *p)
   char botname[METHOD_NAME_SZ] = {0};
   bot_inst_t *bot;
   char mfa[IRC_MFA_SZ];
-  char ubuf[USERNS_USER_SZ];
+  char ubuf[NAMESPACE_USER_SZ];
   uint32_t delay;
   irc_kick_check_t *kc;
 

@@ -3,7 +3,7 @@
 
 // botmanager — MIT
 // userquote: a cosmetic "quote another user" feature. Users capture a
-// memorable line into a per-userns quote book and recall it later. The
+// memorable line into a per-namespace quote book and recall it later. The
 // command surface is registered globally and works from any bot on any
 // method. A bare `!quote add` immortalises whoever just spoke by reading
 // the dispatching bot's last-witnessed public line (bot_last_public_line

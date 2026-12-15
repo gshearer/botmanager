@@ -19,7 +19,7 @@ void nylottery_cmd_unregister(void);
 #include "colors.h"
 #include "common.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include "nylottery_api.h"
 
@@ -131,7 +131,7 @@ static const cmd_decl_t nylottery_decl = {
   .usage       = NYLOTTERY_CMD_USAGE,
   .description = "Latest Powerball and Mega Millions winning numbers",
   .help_long   = nylottery_help,
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = nylottery_cmd_all,
@@ -143,7 +143,7 @@ static const cmd_decl_t nylottery_powerball_decl = {
   .name        = "powerball",
   .usage       = "lotto powerball",
   .description = "Latest Powerball numbers",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = nylottery_cmd_powerball,
@@ -156,7 +156,7 @@ static const cmd_decl_t nylottery_megamillions_decl = {
   .name        = "megamillions",
   .usage       = "lotto megamillions",
   .description = "Latest Mega Millions numbers",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = nylottery_cmd_megamillions,

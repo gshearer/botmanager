@@ -12,11 +12,11 @@ CREATE TABLE IF NOT EXISTS kv (
   value TEXT     NOT NULL
 );
 
--- User namespaces: shared identity/auth/authorization stores.
+-- Namespaces: shared identity/auth/authorization stores.
 -- A namespace exists independently of bot instances; multiple bots may
 -- share the same namespace. Created on first request.
 
-CREATE TABLE IF NOT EXISTS userns (
+CREATE TABLE IF NOT EXISTS namespace (
   id       SERIAL       PRIMARY KEY,
   name     VARCHAR(64)  NOT NULL UNIQUE,
   created  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS userns (
 -- Passwords are hashed with argon2id and stored in passhash.
 -- UUID is auto-generated at creation time for stable external identification.
 
-CREATE TABLE IF NOT EXISTS userns_user (
+CREATE TABLE IF NOT EXISTS namespace_user (
   id             SERIAL       PRIMARY KEY,
-  ns_id          INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,
+  ns_id          INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,
   username       VARCHAR(64)  NOT NULL,
   uuid           VARCHAR(36)  NOT NULL DEFAULT '',
   passhash       TEXT,
@@ -44,9 +44,9 @@ CREATE TABLE IF NOT EXISTS userns_user (
 
 -- Groups within a namespace. Group names are unique per namespace.
 
-CREATE TABLE IF NOT EXISTS userns_group (
+CREATE TABLE IF NOT EXISTS namespace_group (
   id           SERIAL       PRIMARY KEY,
-  ns_id        INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,
+  ns_id        INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,
   name         VARCHAR(64)  NOT NULL,
   description  VARCHAR(101) NOT NULL DEFAULT '',
   created      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -56,9 +56,9 @@ CREATE TABLE IF NOT EXISTS userns_group (
 -- Group membership: maps users to groups within the same namespace.
 -- Level is the privilege level (0-65535, higher = more access).
 
-CREATE TABLE IF NOT EXISTS userns_member (
-  user_id   INTEGER  NOT NULL REFERENCES userns_user(id) ON DELETE CASCADE,
-  group_id  INTEGER  NOT NULL REFERENCES userns_group(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS namespace_member (
+  user_id   INTEGER  NOT NULL REFERENCES namespace_user(id) ON DELETE CASCADE,
+  group_id  INTEGER  NOT NULL REFERENCES namespace_group(id) ON DELETE CASCADE,
   level     INTEGER  NOT NULL DEFAULT 0,
   PRIMARY KEY(user_id, group_id)
 );
@@ -68,19 +68,19 @@ CREATE TABLE IF NOT EXISTS userns_member (
 
 CREATE TABLE IF NOT EXISTS user_mfa (
   id       SERIAL   PRIMARY KEY,
-  user_id  INTEGER  NOT NULL REFERENCES userns_user(id) ON DELETE CASCADE,
+  user_id  INTEGER  NOT NULL REFERENCES namespace_user(id) ON DELETE CASCADE,
   pattern  VARCHAR(200) NOT NULL,
   UNIQUE(user_id, pattern)
 );
 
 -- Bot instances: persisted bot configuration for restart recovery.
 -- Each row represents a configured bot instance with its driver kind,
--- optional user namespace, and auto-start preference.
+-- optional namespace, and auto-start preference.
 
 CREATE TABLE IF NOT EXISTS bot_instances (
   name         VARCHAR(64)  PRIMARY KEY,
   kind         VARCHAR(64)  NOT NULL,
-  userns_name  VARCHAR(64),
+  namespace_name  VARCHAR(64),
   auto_start   BOOLEAN      NOT NULL DEFAULT FALSE,
   created      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS bot_methods (
 -- plugin loads. See plugins/bot/chat/MEMSTORE.md.
 --
 -- The user-keyed fact store (user_facts, user_fact_embeddings) was
--- deleted 2026-08-07: facts hang off a dossier, not a userns_user.
+-- deleted 2026-08-07: facts hang off a dossier, not a namespace_user.
 
 -- Dossiers: the llm bot's single source of truth for participant
 -- memory. A dossier represents one real person observed across chat

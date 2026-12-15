@@ -12,7 +12,7 @@
 #include "hold.h"
 #include "kv.h"
 #include "method.h"
-#include "userns.h"
+#include "namespace.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -229,7 +229,7 @@ static const cmd_decl_t look_decl = {
       "Examples:\n"
       "  look\n"
       "  look is the door open?",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_REACHY,
   .cb          = cmd_look,

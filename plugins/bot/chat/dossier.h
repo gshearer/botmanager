@@ -16,7 +16,7 @@
 // identity onto those fields — see plugins/method/<kind>/AGENTS.md
 // for the per-method contract — and the chat plugin owns scoring.
 //
-// A dossier optionally links to a registered userns_user via user_id;
+// A dossier optionally links to a registered namespace_user via user_id;
 // when set, the dossier is the canonical identity for that user. Until
 // a registration happens, dossiers are anonymous and may later be
 // consolidated into a user via dossier_merge().
@@ -127,7 +127,7 @@ typedef struct
 void dossier_init(void);
 
 // Ensure the dossier/dossier_signature/dossier_facts tables and their
-// indexes exist. Must be called after userns_init() (FK dependency).
+// indexes exist. Must be called after namespace_init() (FK dependency).
 void dossier_register_config(void);
 
 // Shut down the subsystem. Does not touch DB. Safe to call multiple times.
@@ -236,7 +236,7 @@ void dossier_register_commands(void);
 // Candidate dossiers are those seen anywhere in `ns_id` within the
 // last `window_secs` seconds according to `conversation_log`. The
 // namespace is the identity boundary -- users are scoped to the
-// userns, so dossiers are too; a bot sharing a userns knows any
+// namespace, so dossiers are too; a bot sharing a namespace knows any
 // dossier recently active anywhere in it. When `window_secs` is 0,
 // no time bound is applied.
 //

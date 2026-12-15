@@ -3,7 +3,7 @@
 
 #include "cmd.h"
 #include "cmd_misc.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdio.h>
 
@@ -36,7 +36,7 @@ static const cmd_decl_t ping_decl = {
   .name        = "ping",
   .usage       = "ping [text]",
   .description = "Reply with PONG, echoing any text given",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_ping,

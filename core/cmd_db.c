@@ -7,12 +7,12 @@
 // The tree mirrors the /set and /show containers — a usage-only parent
 // with leaf verbs beneath it:
 //
-//   /db                      usage
-//   /db delete               usage
-//   /db delete kv <key>      drop one KV key from memory AND its DB row
-//   /db orphans              usage
-//   /db orphans kv           list persisted KV rows no live entry claims
-//   /db orphans userns       list rows keyed to a userns id that is gone
+//   /db                        usage
+//   /db delete                 usage
+//   /db delete kv <key>        drop one KV key from memory AND its DB row
+//   /db orphans                usage
+//   /db orphans kv             list persisted KV rows no live entry claims
+//   /db orphans namespace      list rows keyed to a namespace id that is gone
 //
 // Everything here is destructive by intent and admin-gated accordingly.
 
@@ -20,7 +20,7 @@
 #include "cmd.h"
 #include "db.h"
 #include "kv.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <stdio.h>
 
@@ -105,7 +105,7 @@ cmd_db_delete(const cmd_ctx_t *ctx)
 static void
 cmd_db_orphans(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, "usage: db orphans <what>  (kv, userns)");
+  cmd_reply(ctx, "usage: db orphans <what>  (kv, namespace)");
 }
 
 // -----------------------------------------------------------------------
@@ -215,22 +215,22 @@ cmd_db_orphans_kv(const cmd_ctx_t *ctx)
 }
 
 // -----------------------------------------------------------------------
-// /db orphans userns
+// /db orphans namespace
 // -----------------------------------------------------------------------
 
 // Postgres caps an identifier at NAMEDATALEN-1; nothing here needs more.
 #define DB_TABLE_NAME_SZ  64
 #define DB_ORPHAN_SQL_SZ  320
 
-// Every table that keys rows by user namespace carries an `ns_id`, and a
-// userns id is not stable across a wipe: bm-wipe.sh drops and recreates
-// `userns`, so the ids move underneath everything that stored one. The
+// Every table that keys rows by namespace carries an `ns_id`, and a
+// namespace id is not stable across a wipe: bm-wipe.sh drops and recreates
+// `namespace`, so the ids move underneath everything that stored one. The
 // 2026-08-18 wipe moved drow from 4 to 2 and silently stranded 1,771
 // quotes that way.
 //
 // A foreign key is the obvious guard and it does not survive the event it
-// guards against: DROP TABLE userns CASCADE removes the constraints that
-// point AT userns while leaving the referencing tables in place, after
+// guards against: DROP TABLE namespace CASCADE removes the constraints that
+// point AT namespace while leaving the referencing tables in place, after
 // which CREATE TABLE IF NOT EXISTS is a no-op and never puts them back.
 // Measured 2026-08-20 — four chat tables declare the reference in their
 // DDL and carry no constraint in the live database.
@@ -268,7 +268,7 @@ db_orphan_scan_table(const char *table, int64_t *out_rows, char *out_ns,
       "SELECT count(*),"
       " COALESCE(string_agg(DISTINCT t.ns_id::text, ','), '')"
       " FROM public.%s t"
-      " WHERE NOT EXISTS (SELECT 1 FROM userns u WHERE u.id = t.ns_id)",
+      " WHERE NOT EXISTS (SELECT 1 FROM namespace u WHERE u.id = t.ns_id)",
       table);
 
   if(db_query(sql, res) == SUCCESS && res->ok && res->rows > 0)
@@ -287,7 +287,7 @@ db_orphan_scan_table(const char *table, int64_t *out_rows, char *out_ns,
 // the rows mean, which is the operator's call and not a thing core can
 // infer from a count.
 static void
-cmd_db_orphans_userns(const cmd_ctx_t *ctx)
+cmd_db_orphans_namespace(const cmd_ctx_t *ctx)
 {
   db_result_t *tables = db_result_alloc();
   char         table[DB_TABLE_NAME_SZ];
@@ -307,7 +307,7 @@ cmd_db_orphans_userns(const cmd_ctx_t *ctx)
     return;
   }
 
-  cmd_reply(ctx, "rows keyed to a userns id that no longer exists:");
+  cmd_reply(ctx, "rows keyed to a namespace id that no longer exists:");
 
   for(i = 0; i < tables->rows; i++)
   {
@@ -360,7 +360,7 @@ cmd_db_orphans_userns(const cmd_ctx_t *ctx)
   if(unguarded > 0)
   {
     snprintf(line, sizeof(line),
-        "%u of %u ns_id table(s) carry no foreign key to userns",
+        "%u of %u ns_id table(s) carry no foreign key to namespace",
         unguarded, tables->rows);
     cmd_reply(ctx, line);
   }
@@ -380,7 +380,7 @@ static const cmd_decl_t db_decl = {
   .help_long   =
       "Housekeeping for stored state nothing uses any more. orphans\n"
       "reports it; delete removes it. Needs admin level 1000.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -392,7 +392,7 @@ static const cmd_decl_t db_delete_decl = {
   .name        = "delete",
   .usage       = "db delete kv <key>",
   .description = "Delete stored state (configuration keys)",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -418,7 +418,7 @@ static const cmd_decl_t db_delete_kv_decl = {
       "\n"
       "Example:\n"
       "  db delete kv plugin.ask.system",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -431,9 +431,9 @@ static const cmd_decl_t db_delete_kv_decl = {
 static const cmd_decl_t db_orphans_decl = {
   .module      = "cmd",
   .name        = "orphans",
-  .usage       = "db orphans kv | userns",
-  .description = "Report stored state nothing claims (kv, userns)",
-  .group       = USERNS_GROUP_ADMIN,
+  .usage       = "db orphans kv | namespace",
+  .description = "Report stored state nothing claims (kv, namespace)",
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -455,7 +455,7 @@ static const cmd_decl_t db_orphans_kv_decl = {
       "unloaded since startup, which come back when it is loaded again.\n"
       "A key a code change retired does not appear here. Nothing is\n"
       "deleted; when you are sure a key is dead, use db delete kv <key>.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -463,13 +463,13 @@ static const cmd_decl_t db_orphans_kv_decl = {
   .parent_path = "db/orphans",
 };
 
-static const cmd_decl_t db_orphans_userns_decl = {
+static const cmd_decl_t db_orphans_namespace_decl = {
   .module      = "cmd",
-  .name        = "userns",
-  .usage       = "db orphans userns",
-  .description = "List rows that point at a user namespace that is gone",
+  .name        = "namespace",
+  .usage       = "db orphans namespace",
+  .description = "List rows that point at a namespace that is gone",
   .help_long   =
-      "Rows in many tables are tied to a user namespace by its number,\n"
+      "Rows in many tables are tied to a namespace by its number,\n"
       "and that number can change when the database is wiped and\n"
       "restored. Rows left pointing at a number that no longer exists\n"
       "are never read again, and nothing reports it.\n"
@@ -479,11 +479,11 @@ static const cmd_decl_t db_orphans_userns_decl = {
       "name, and how many tables lack a database-enforced link. It only\n"
       "reports; moving or dropping the rows is your call. Run it after\n"
       "any wipe and restore.",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = DB_CMD_LEVEL,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_db_orphans_userns,
+  .cb          = cmd_db_orphans_namespace,
   .parent_path = "db/orphans",
 };
 
@@ -495,5 +495,5 @@ cmd_db_register(void)
   cmd_register(&db_delete_kv_decl);
   cmd_register(&db_orphans_decl);
   cmd_register(&db_orphans_kv_decl);
-  cmd_register(&db_orphans_userns_decl);
+  cmd_register(&db_orphans_namespace_decl);
 }

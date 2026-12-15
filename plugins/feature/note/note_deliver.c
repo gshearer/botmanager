@@ -39,7 +39,7 @@ typedef struct
 {
   bool     used;
   uint32_t ns_id;
-  char     user[USERNS_USER_SZ];
+  char     user[NAMESPACE_USER_SZ];
 } note_pending_t;
 
 static note_pending_t  note_pending[NOTE_PENDING_SLOTS];
@@ -181,7 +181,7 @@ typedef struct
   char     method_name[METHOD_NAME_SZ];
   char     target     [METHOD_CHANNEL_SZ];   // channel, or the sender for a DM
   char     display    [METHOD_NICKNAME_SZ];  // how to address the recipient
-  char     user       [USERNS_USER_SZ];      // canonical recipient username
+  char     user       [NAMESPACE_USER_SZ];   // canonical recipient username
   uint32_t ns_id;
 } note_deliver_t;
 
@@ -256,10 +256,10 @@ note_observe(const method_msg_t *msg, void *data)
 {
   note_actx_t    *ctx = data;
   bot_inst_t     *bot;
-  userns_t       *ns;
+  namespace_t    *ns;
   note_deliver_t *d;
   const char     *method_name;
-  char            user[USERNS_USER_SZ];
+  char            user[NAMESPACE_USER_SZ];
 
   if(ctx == NULL || msg == NULL || msg->kind != METHOD_MSG_MESSAGE)
     return;
@@ -269,7 +269,7 @@ note_observe(const method_msg_t *msg, void *data)
   if(bot == NULL)                       // bot torn down; detached at deinit
     return;
 
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   if(ns == NULL)
     return;
@@ -285,7 +285,7 @@ note_observe(const method_msg_t *msg, void *data)
   // from whichever caller gets there first, exactly once either way.
   if(!bot_identity_resolve(bot, msg->inst, msg->sender, msg->metadata,
       user, sizeof(user)))
-    return;                             // anonymous: no userns identity
+    return;                             // anonymous: no namespace identity
 
   if(!note_pending_maybe(ns->id, user))
     return;
@@ -461,14 +461,14 @@ typedef struct
 
 static void
 note_bot_collect(const char *name, const char *method_kinds,
-    bot_state_t state, uint32_t method_count, const char *userns_name,
+    bot_state_t state, uint32_t method_count, const char *namespace_name,
     uint64_t cmd_count, time_t last_activity, void *data)
 {
   note_botlist_t *bl = data;
 
   (void)method_kinds;
   (void)method_count;
-  (void)userns_name;
+  (void)namespace_name;
   (void)cmd_count;
   (void)last_activity;
 

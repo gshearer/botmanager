@@ -13,7 +13,7 @@
 // between two creatures sharing one body.
 static const plugin_kv_entry_t reachy_inst_kv_schema[] = {
   { "speaker", KV_STR, "",
-    "User namespace handle every utterance is attributed to; empty "
+    "Namespace handle every utterance is attributed to; empty "
     "leaves the voice anonymous" },
   { "channel", KV_STR, "voice",
     "Room name utterances arrive on. Empty would make them direct "

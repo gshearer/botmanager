@@ -1,5 +1,5 @@
 // botmanager — MIT
-// Per-userns stock symbol lists: the storage behind `!stock @name`.
+// Per-namespace stock symbol lists: the storage behind `!stock @name`.
 // Symbols are charset-validated before storage (the set deliberately
 // excludes the comma that delimits them) and every user-originated value
 // is routed through db_escape before it touches a query; the only

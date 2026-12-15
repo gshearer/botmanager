@@ -399,7 +399,7 @@ typedef struct
 
 static void
 extract_botname_cb(const char *name, const char *method_kinds,
-    bot_state_t state, uint32_t method_count, const char *userns_name,
+    bot_state_t state, uint32_t method_count, const char *namespace_name,
     uint64_t cmd_count, time_t last_activity, void *data)
 {
   extract_botname_scan_t *s = data;
@@ -411,7 +411,7 @@ extract_botname_cb(const char *name, const char *method_kinds,
   (void)method_kinds;
   (void)state;
   (void)method_count;
-  (void)userns_name;
+  (void)namespace_name;
   (void)cmd_count;
   (void)last_activity;
 

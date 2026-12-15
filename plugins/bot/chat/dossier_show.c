@@ -11,7 +11,7 @@
 #include "dossier.h"
 #include "memory.h"
 #include "show_kit.h"
-#include "userns.h"
+#include "namespace.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -170,7 +170,7 @@ enum
     "   FROM dossier_optout o WHERE o.dossier_id = d.id)," \
     " COUNT(*) OVER ()," \
     " COUNT(*) FILTER (WHERE d.user_id IS NOT NULL) OVER ()" \
-    " FROM dossier d LEFT JOIN userns_user u ON u.id = d.user_id" \
+    " FROM dossier d LEFT JOIN namespace_user u ON u.id = d.user_id" \
     " WHERE d.ns_id = %u%s" \
     " ORDER BY d.last_seen DESC NULLS LAST, d.id DESC" \
     " LIMIT " DOS_STR(DOS_LIST_MAX)
@@ -324,11 +324,11 @@ dos_table(const cmd_ctx_t *ctx, const db_result_t *r, const char *left,
 // -----------------------------------------------------------------------
 
 static void
-dos_show_list(const cmd_ctx_t *ctx, const userns_t *ns)
+dos_show_list(const cmd_ctx_t *ctx, const namespace_t *ns)
 {
   db_result_t *r = db_result_alloc();
   char         sql[2048];
-  char         left[USERNS_NAME_SZ + 48];
+  char         left[NAMESPACE_NAME_SZ + 48];
   char         note[160];
   char         a[32];
   char         b[32];
@@ -372,16 +372,16 @@ enum
 };
 
 static void
-dos_one_head(const cmd_ctx_t *ctx, const db_result_t *r, const userns_t *ns,
+dos_one_head(const cmd_ctx_t *ctx, const db_result_t *r, const namespace_t *ns,
     dossier_id_t did)
 {
   struct tm tm;
   time_t    first = (time_t)db_result_get_i64(r, 0, DH_FIRST, 0);
   char      left[DOSSIER_LABEL_SZ + 64];
-  char      right[USERNS_NAME_SZ + USERNS_USER_SZ + 48];
+  char      right[NAMESPACE_NAME_SZ + NAMESPACE_USER_SZ + 48];
   char      val[CHAT_SHOW_LINE];
   char      name[DOSSIER_LABEL_SZ];
-  char      user[USERNS_USER_SZ];
+  char      user[NAMESPACE_USER_SZ];
   char      quiet[DOS_CELL];
   char      ago[48];
   char      since[32] = "";
@@ -914,7 +914,7 @@ dos_show_facts(const cmd_ctx_t *ctx, dossier_id_t did)
 // file about it. The namespace is in the query, so a dossier in another
 // one is simply not found.
 static void
-dos_show_one(const cmd_ctx_t *ctx, const userns_t *ns, dossier_id_t did)
+dos_show_one(const cmd_ctx_t *ctx, const namespace_t *ns, dossier_id_t did)
 {
   db_result_t *r = db_result_alloc();
   char         sql[768];
@@ -927,7 +927,7 @@ dos_show_one(const cmd_ctx_t *ctx, const userns_t *ns, dossier_id_t did)
       " (SELECT COALESCE(string_agg(" DOS_CHORE_SQL ", ', '"
       "     ORDER BY o.chore), '')"
       "   FROM dossier_optout o WHERE o.dossier_id = d.id)"
-      " FROM dossier d LEFT JOIN userns_user u ON u.id = d.user_id"
+      " FROM dossier d LEFT JOIN namespace_user u ON u.id = d.user_id"
       " WHERE d.id = %" PRId64 " AND d.ns_id = %u",
       (int64_t)did, ns->id);
 
@@ -964,10 +964,10 @@ static const cmd_arg_desc_t ad_show_dossier[] = {
 static void
 cmd_show_dossier(const cmd_ctx_t *ctx)
 {
-  const userns_t *ns = userns_session_resolve(ctx);
-  dossier_id_t    did;
+  const namespace_t *ns = namespace_session_resolve(ctx);
+  dossier_id_t       did;
 
-  // userns_session_resolve has said why.
+  // namespace_session_resolve has said why.
   if(ns == NULL)
     return;
 
@@ -1107,13 +1107,13 @@ cmd_show_dossier_stats(const cmd_ctx_t *ctx)
 //
 // Reconstructs each dossier's nick!user@host from its identities and
 // tests it against the user's registered host patterns
-// (userns_user_mfa_match). Only IRC identities take part: the patterns
+// (namespace_user_mfa_match). Only IRC identities take part: the patterns
 // are written in IRC's hostmask shape.
 
 typedef struct
 {
-  const userns_t *ns;
-  const char     *username;
+  const namespace_t *ns;
+  const char        *username;
 } mfa_filter_t;
 
 // An alias row — one with no user or host — is not a real sighting and
@@ -1135,13 +1135,13 @@ mfa_sig_filter(const dossier_sig_t *sig, void *user)
   snprintf(mfa, sizeof(mfa), "%s!%s@%s",
       sig->nickname, sig->username, sig->hostname);
 
-  return(userns_user_mfa_match(f->ns, f->username, mfa));
+  return(namespace_user_mfa_match(f->ns, f->username, mfa));
 }
 
 static const cmd_arg_desc_t ad_show_dossiers_candidates[] =
 {
-  { "bot",  CMD_ARG_ALNUM, CMD_ARG_REQUIRED, BOT_NAME_SZ - 1,    NULL },
-  { "user", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, USERNS_USER_SZ - 1, NULL },
+  { "bot",  CMD_ARG_ALNUM, CMD_ARG_REQUIRED, BOT_NAME_SZ - 1,       NULL },
+  { "user", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_USER_SZ - 1, NULL },
 };
 
 static void
@@ -1160,13 +1160,13 @@ cmd_show_dossiers_candidates(const cmd_ctx_t *ctx)
   dossier_id_t ids[64];
   mfa_filter_t f;
   db_result_t *r;
-  userns_t    *ns;
+  namespace_t *ns;
   size_t       n;
   size_t       o;
   char         in[64 * 22 + 32];
   char         sql[2048 + sizeof in];
-  char         left[USERNS_USER_SZ + 64];
-  char         line[BOT_NAME_SZ + USERNS_USER_SZ + 160];
+  char         left[NAMESPACE_USER_SZ + 64];
+  char         line[BOT_NAME_SZ + NAMESPACE_USER_SZ + 160];
 
   if(bot == NULL)
   {
@@ -1176,7 +1176,7 @@ cmd_show_dossiers_candidates(const cmd_ctx_t *ctx)
     return;
   }
 
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   if(ns == NULL)
   {
@@ -1185,14 +1185,14 @@ cmd_show_dossiers_candidates(const cmd_ctx_t *ctx)
     return;
   }
 
-  if(!userns_user_exists(ns, username))
+  if(!namespace_user_exists(ns, username))
   {
     snprintf(line, sizeof(line), "no user '%s' in %s", username, ns->name);
     cmd_reply(ctx, line);
     return;
   }
 
-  if(!userns_user_has_mfa(ns, username))
+  if(!namespace_user_has_mfa(ns, username))
   {
     snprintf(line, sizeof(line), "%s has no host patterns registered, so"
         " nothing can be matched to them", username);
@@ -1261,7 +1261,7 @@ static const cmd_decl_t show_dossiers_decl = {
   .name        = "dossiers",
   .usage       = "show dossiers candidates <bot> <user>",
   .description = "Find the dossiers that could belong to a user",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1286,7 +1286,7 @@ static const cmd_decl_t show_dossiers_candidates_decl = {
       "\n"
       "Example:\n"
       "  show dossiers candidates mybot alice",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1370,7 +1370,7 @@ static const cmd_decl_t show_dossier_decl = {
       "See also:\n"
       "  show dossier stats\n"
       "  show dossiers candidates",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1404,7 +1404,7 @@ static const cmd_decl_t show_dossier_stats_decl = {
       "  sightings  times one was recorded on a dossier, found or new\n"
       "  merged     dossiers folded into another by dossier merge\n"
       "  compared   identities compared to do the looking up",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

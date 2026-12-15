@@ -739,7 +739,7 @@ searxng_cmd_init(void)
       .usage       = e->usage,
       .description = e->desc,
       .help_long   = searxng_cmd_help,
-      .group       = USERNS_GROUP_EVERYONE,
+      .group       = NAMESPACE_GROUP_EVERYONE,
       .scope       = CMD_SCOPE_ANY,
       .methods     = METHOD_T_ANY,
       .cb          = e->cb,

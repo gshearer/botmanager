@@ -46,7 +46,7 @@ regex (the literal context portion, before any `<placeholder>`).
 | `bot_add` | core/bot_cmd.c | `/bot add` command |
 | `bot_bind` | core/bot_cmd.c | `/bot bind` command |
 | `bot_bind_method` | core/bot.c | method-binding step on a bot |
-| `bot_clear_userns` | core/bot.c | clearing a bot's userns binding |
+| `bot_clear_namespace` | core/bot.c | clearing a bot's namespace binding |
 | `bot_create` | core/bot.c | bot create path |
 | `bot_del` | core/bot_cmd.c | `/bot del` command |
 | `bot_destroy` | core/bot.c | bot destroy path |
@@ -61,7 +61,7 @@ regex (the literal context portion, before any `<placeholder>`).
 | `bot_restore` | core/bot.c | bot restore from persistent store |
 | `bot_resume` | core/bot.c | re-attaching a bot to a reloaded driver/method |
 | `bot_say` | core/bot_cmd.c | `/say` command (bot emits to a channel) |
-| `bot_set_userns` | core/bot.c | binding a userns to a bot |
+| `bot_set_namespace` | core/bot.c | binding a namespace to a bot |
 | `bot_start` | core/bot.c | bot start lifecycle hook |
 | `bot_stop` | core/bot.c | bot stop lifecycle hook |
 | `bot_suspend` | core/bot.c | detaching a bot across a plugin reload |
@@ -114,6 +114,27 @@ regex (the literal context portion, before any `<placeholder>`).
 | `method_release` | core/method.c | last reference gone, instance freed |
 | `method_send` | core/method.c | method send (text) |
 | `method_send_emote` | core/method.c | method send (emote) |
+| `namespace` | core/namespace_util.c | namespace helpers |
+| `namespace_auth` | core/namespace.c | namespace auth events |
+| `namespace_delete` | core/namespace.c | namespace delete |
+| `namespace_exit` | core/namespace.c | namespace subsystem teardown |
+| `namespace_get` | core/namespace.c | namespace lookup |
+| `namespace_group_create` | core/namespace.c | group create |
+| `namespace_group_create_desc` | core/namespace.c | group description set on create |
+| `namespace_group_delete` | core/namespace.c | group delete |
+| `namespace_group_set_desc` | core/namespace.c | group description set |
+| `namespace_init` | core/namespace.c | namespace subsystem init |
+| `namespace_member_add` | core/namespace.c | group member add |
+| `namespace_member_remove` | core/namespace.c | group member remove |
+| `namespace_member_set_level` | core/namespace.c | group member level set |
+| `namespace_tmfa` | core/namespace_tmfa.c | temporary MFA mint/refresh/expiry/eviction, QUIT drop, presence sweep |
+| `namespace_user_add_mfa` | core/namespace_mfa.c | per-user MFA enroll |
+| `namespace_user_create` | core/namespace.c | user create |
+| `namespace_user_create_nopass` | core/namespace.c | user create (no password) |
+| `namespace_user_delete` | core/namespace.c | user delete |
+| `namespace_user_remove_mfa` | core/namespace_mfa.c | per-user MFA unenroll |
+| `namespace_user_reset_password` | core/namespace.c | password reset |
+| `namespace_user_set_password` | core/namespace.c | password set |
 | `method_set_state` | core/method.c | method state transition |
 | `method_subscribe` | core/method.c | method subscribe |
 | `method_unregister` | core/method.c | method driver unregistration |
@@ -127,7 +148,7 @@ regex (the literal context portion, before any `<placeholder>`).
 | `pool_shutdown` | core/pool.c | worker pool shutdown drain |
 | `proc` | core/proc.c | child-process spawn / wait (`PROC_CTX`) |
 | `resolve` | core/resolve.c | identity resolution path |
-| `set user pass` | core/userns_cmd.c | admin password reset — the actor of a reset, and a reset refused for being asked in public |
+| `set user pass` | core/namespace_cmd.c | admin password reset — the actor of a reset, and a reset refused for being asked in public |
 | `sig_exit` | core/sig.c | signal subsystem teardown |
 | `sig_init` | core/sig.c | signal subsystem init |
 | `sock` | core/sock.c | core socket helpers |
@@ -138,27 +159,6 @@ regex (the literal context portion, before any `<placeholder>`).
 | `task_init` | core/task.c | task scheduler init |
 | `task_submit` | core/task.c | task submit surface |
 | `urlgrabber` | plugins/feature/urlgrabber/*.c | URL-title watcher (detect, fetch, announce) |
-| `userns` | core/userns_util.c | userns helpers |
-| `userns_auth` | core/userns.c | userns auth events |
-| `userns_delete` | core/userns.c | userns delete |
-| `userns_exit` | core/userns.c | userns subsystem teardown |
-| `userns_get` | core/userns.c | userns lookup |
-| `userns_group_create` | core/userns.c | group create |
-| `userns_group_create_desc` | core/userns.c | group description set on create |
-| `userns_group_delete` | core/userns.c | group delete |
-| `userns_group_set_desc` | core/userns.c | group description set |
-| `userns_init` | core/userns.c | userns subsystem init |
-| `userns_member_add` | core/userns.c | group member add |
-| `userns_member_remove` | core/userns.c | group member remove |
-| `userns_member_set_level` | core/userns.c | group member level set |
-| `userns_tmfa` | core/userns_tmfa.c | temporary MFA mint/refresh/expiry/eviction, QUIT drop, presence sweep |
-| `userns_user_add_mfa` | core/userns_mfa.c | per-user MFA enroll |
-| `userns_user_create` | core/userns.c | user create |
-| `userns_user_create_nopass` | core/userns.c | user create (no password) |
-| `userns_user_delete` | core/userns.c | user delete |
-| `userns_user_remove_mfa` | core/userns_mfa.c | per-user MFA unenroll |
-| `userns_user_reset_password` | core/userns.c | password reset |
-| `userns_user_set_password` | core/userns.c | password set |
 | `util` | core/util.c | shared utility helpers |
 
 ## Cross-plugin contracts (`include/`)
@@ -215,11 +215,11 @@ halves. Same shape as `gemini` / `gemini.ws`.
 |---|---|---|
 | `ask` | plugins/extension/inference/ask/ask_cmd.c | `!ask` one-shot LLM command (`ASK_CMD_CTX`) |
 | `claude` | plugins/extension/inference/claude/claude.c | `/claude` bridge command (`CLAUDE_CTX`) |
-| `crypto` | plugins/feature/crypto/crypto.c · plugins/feature/crypto/crypto_lists.c | `/crypto` price command and its per-userns symbol lists (`CRYPTO_CTX`) |
+| `crypto` | plugins/feature/crypto/crypto.c · plugins/feature/crypto/crypto_lists.c | `/crypto` price command and its per-namespace symbol lists (`CRYPTO_CTX`) |
 | `imagine` | plugins/extension/inference/imagine/imagine_cmd.c (`IMG_CMD_CTX`) | `!imagine` text-to-image command, over the inference engine's `image` kind |
 | `reachycmd` | plugins/feature/reachycmd/reachycmd.c | `/bot <name> …` and `/show bot <name> robot\|moves` — the Reachy Mini's bot-scoped verbs (`REACHYCMD_CTX`) |
 | `searxng` | plugins/extension/inference/search/searxng_cmd.c | `!search` / `!image` / `!news` / `!video` / `!music` command surface (`SEARXNG_CMD_CTX`) — shares the root context with the `searxng` service above |
-| `stock` | plugins/feature/stock/stock.c · plugins/feature/stock/stock_lists.c | `!stock` quote command and its per-userns symbol lists (`STOCK_CTX`) |
+| `stock` | plugins/feature/stock/stock.c · plugins/feature/stock/stock_lists.c | `!stock` quote command and its per-namespace symbol lists (`STOCK_CTX`) |
 | `weather` | plugins/feature/weather/weather.c | `/weather` command (`WEATHER_CTX`) |
 | `wiki` | plugins/feature/wiki/wiki.c · plugins/feature/wiki/wiki_render.c | `!wiki` — the deterministic Wikidata / Wikipedia surface over the `wikimedia` service (`WIKI_CTX`) |
 

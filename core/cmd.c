@@ -361,7 +361,7 @@ reg_populate_def(const cmd_decl_t *decl, cmd_def_t *parent)
   d->description = decl->description;
   d->help_long   = decl->help_long;
 
-  strlcpy(d->group, decl->group, USERNS_GROUP_SZ);
+  strlcpy(d->group, decl->group, NAMESPACE_GROUP_SZ);
   d->level   = decl->level;
   d->scope   = decl->scope;
   d->cb      = decl->cb;
@@ -1260,23 +1260,23 @@ cmd_parse_args(const char *args, const cmd_arg_desc_t *desc,
   return true;
 }
 
-// True iff the resolved caller is an admin in the bot's userns. Used to
+// True iff the resolved caller is an admin in the bot's namespace. Used to
 // arm the thread-local admin context so secret-tier KVs deredact for the
 // duration of the command callback.
 static bool
 cmd_caller_is_admin(bot_inst_t *bot, const char *username)
 {
-  userns_t *ns;
+  namespace_t *ns;
 
   if(bot == NULL || username == NULL || username[0] == '\0')
     return(false);
 
-  ns = bot_get_userns(bot);
+  ns = bot_get_namespace(bot);
 
   if(ns == NULL)
     return(false);
 
-  return(userns_member_check(ns, username, USERNS_GROUP_ADMIN));
+  return(namespace_member_check(ns, username, NAMESPACE_GROUP_ADMIN));
 }
 
 // True iff secret-tier (`.creds.*`) KV values may be de-redacted for the
@@ -1446,7 +1446,7 @@ cmd_task_cb(task_t *t)
 
 // Unified permission formula — single source of truth. Shared by
 // cmd_dispatch, cmd_dispatch_as, and help visibility.
-static bool check_permission(userns_t *ns, const char *username,
+static bool check_permission(namespace_t *ns, const char *username,
     const char *req_group, uint16_t req_level);
 
 // Pure predicate form of the cmd_dispatch gate. Mirrors the method-type
@@ -1462,8 +1462,8 @@ cmd_permits(bot_inst_t *inst, const method_msg_t *msg, const cmd_def_t *def)
 {
   method_type_t inst_type;
   const char *username;
-  char ubuf[USERNS_USER_SZ];
-  userns_t   *ns;
+  char ubuf[NAMESPACE_USER_SZ];
+  namespace_t   *ns;
 
   if(inst == NULL || msg == NULL || def == NULL)
     return(false);
@@ -1495,10 +1495,10 @@ cmd_permits(bot_inst_t *inst, const method_msg_t *msg, const cmd_def_t *def)
 
   // Permission gate: same formula as cmd_dispatch. Unauthenticated
   // callers are implicit members of "everyone" at level 0; authenticated
-  // callers resolve through the bot's userns.
+  // callers resolve through the bot's namespace.
   username = bot_identity_resolve(inst, msg->inst, msg->sender,
       msg->metadata, ubuf, sizeof(ubuf)) ? ubuf : NULL;
-  ns       = (username != NULL) ? bot_get_userns(inst) : NULL;
+  ns       = (username != NULL) ? bot_get_namespace(inst) : NULL;
 
   return(check_permission(ns, username, def->group, def->level));
 }
@@ -1557,14 +1557,14 @@ help_path_locked(const cmd_def_t *d, char *out, size_t sz)
 //
 // `inst` and `ns` are the two ways a caller's identity gets resolved
 // and every caller has exactly one of them: a bot to reach through, or
-// a namespace handed over because there is no bot. See ctx_userns.
+// a namespace handed over because there is no bot. See ctx_namespace.
 //
 // The callback is core's own `cmd_builtin_help`, which is why it is
 // invoked with no in-flight record: there is no mapping here that can
 // go away underneath it.
 // returns: SUCCESS, or FAIL when no `help` command is registered
 static bool
-help_redirect(const char *path, bot_inst_t *inst, userns_t *ns,
+help_redirect(const char *path, bot_inst_t *inst, namespace_t *ns,
     const method_msg_t *msg, const char *username)
 {
   cmd_def_t *help_cmd;
@@ -1618,14 +1618,14 @@ cmd_dispatch(bot_inst_t *inst, const method_msg_t *msg)
   void *cb_data;
   uint16_t req_level;
   cmd_scope_t scope;
-  char group[USERNS_GROUP_SZ];
+  char group[NAMESPACE_GROUP_SZ];
   const cmd_arg_desc_t *arg_desc;
   uint8_t arg_count;
   const char *usage;
   const cmd_feat_t *feat;
   const char *username;
-  char ubuf[USERNS_USER_SZ];
-  userns_t *ns_for_check;
+  char ubuf[NAMESPACE_USER_SZ];
+  namespace_t *ns_for_check;
   cmd_task_data_t *td;
   char task_name[TASK_NAME_SZ];
   task_t *t;
@@ -1743,7 +1743,7 @@ cmd_dispatch(bot_inst_t *inst, const method_msg_t *msg)
   req_level = d->level;
   scope = d->scope;
   memset(group, 0, sizeof(group));
-  memcpy(group, d->group, USERNS_GROUP_SZ);
+  memcpy(group, d->group, NAMESPACE_GROUP_SZ);
   arg_desc = d->arg_desc;
   arg_count = d->arg_count;
   usage = d->usage;
@@ -1794,11 +1794,11 @@ cmd_dispatch(bot_inst_t *inst, const method_msg_t *msg)
 
   // Unified permission check: caller must be a member of the required
   // group at >= required level. Authenticated callers resolve through
-  // the bot's userns; unauthenticated callers are implicit members of
+  // the bot's namespace; unauthenticated callers are implicit members of
   // "everyone" at level 0. The owner principal has no special path —
-  // @owner passes because userns instantiation seeds membership in all
+  // @owner passes because namespace instantiation seeds membership in all
   // default groups at max level.
-  ns_for_check = (username != NULL) ? bot_get_userns(inst) : NULL;
+  ns_for_check = (username != NULL) ? bot_get_namespace(inst) : NULL;
   if(!check_permission(ns_for_check, username, group, req_level))
   {
     const char *reason;
@@ -1841,7 +1841,7 @@ cmd_dispatch(bot_inst_t *inst, const method_msg_t *msg)
   // field for free — and skips strncpy's zero-fill of the whole buffer
   // on a path every command takes.
   if(username != NULL)
-    memcpy(td->username, username, strnlen(username, USERNS_USER_SZ - 1));
+    memcpy(td->username, username, strnlen(username, NAMESPACE_USER_SZ - 1));
 
   td->arg_desc  = arg_desc;
   td->arg_count = arg_count;
@@ -2216,13 +2216,13 @@ cmd_reply_table_head(const cmd_ctx_t *ctx, const char *head)
 // about the same caller — they did until featreq #82, where every
 // command read as forbidden to a botmanctl session that had asserted
 // any identity but @owner.
-static userns_t *
-ctx_userns(const cmd_ctx_t *ctx)
+static namespace_t *
+ctx_namespace(const cmd_ctx_t *ctx)
 {
   if(ctx->ns != NULL)
     return(ctx->ns);
 
-  return((ctx->bot != NULL) ? bot_get_userns(ctx->bot) : NULL);
+  return((ctx->bot != NULL) ? bot_get_namespace(ctx->bot) : NULL);
 }
 
 // Permission check: can the caller see this command in help listings?
@@ -2235,7 +2235,7 @@ help_check_access(const cmd_ctx_t *ctx, const cmd_def_t *d)
   if(mt != 0 && !(d->methods & mt))
     return(false);
 
-  return(check_permission(ctx_userns(ctx), ctx->username,
+  return(check_permission(ctx_namespace(ctx), ctx->username,
       d->group, d->level));
 }
 
@@ -3270,36 +3270,36 @@ cmd_audit_iterate(cmd_audit_cb_t cb, void *data)
 
 // Evaluate the group+level check. Returns true if allowed.
 //
-// The literal owner principal (USERNS_OWNER_USER) is always granted.
+// The literal owner principal (NAMESPACE_OWNER_USER) is always granted.
 // It is the operator's emergency identity — asserted over botmanctl's
 // unix socket, which is itself filesystem-gated to operator access.
-// Bypassing the userns lookup here makes operator-only commands
+// Bypassing the namespace lookup here makes operator-only commands
 // (currently /quit) a reliable kill switch: they cannot be denied by
-// corrupt, half-seeded, or temporarily-unreachable userns state. Any
+// corrupt, half-seeded, or temporarily-unreachable namespace state. Any
 // principal wanting reduced authority can downgrade via the AS
 // session command before dispatch.
 static bool
-check_permission(userns_t *ns, const char *username,
+check_permission(namespace_t *ns, const char *username,
     const char *req_group, uint16_t req_level)
 {
   if(username == NULL)
   {
     // Anonymous principal: implicit member of "everyone" at level 0.
-    // The group name is the userns default; if the user renames their
+    // The group name is the namespace default; if the user renames their
     // anon-group they should adjust commands accordingly.
-    if(strcmp(req_group, USERNS_GROUP_EVERYONE) == 0 && req_level == 0)
+    if(strcmp(req_group, NAMESPACE_GROUP_EVERYONE) == 0 && req_level == 0)
       return(true);
     return(false);
   }
 
-  if(strcmp(username, USERNS_OWNER_USER) == 0)
+  if(strcmp(username, NAMESPACE_OWNER_USER) == 0)
     return(true);
 
   if(ns == NULL)
     return(false);
 
   {
-    int32_t ulevel = userns_member_level(ns, username, req_group);
+    int32_t ulevel = namespace_member_level(ns, username, req_group);
     return(ulevel >= 0 && (uint16_t)ulevel >= req_level);
   }
 }
@@ -3309,7 +3309,7 @@ check_permission(userns_t *ns, const char *username,
 // (no bypasses). Executes synchronously.
 bool
 cmd_dispatch_as(const char *cmd_name, const char *args,
-    method_inst_t *inst, userns_t *ns, const char *username,
+    method_inst_t *inst, namespace_t *ns, const char *username,
     const char *reply_route)
 {
   cmd_def_t *d;
@@ -3320,7 +3320,7 @@ cmd_dispatch_as(const char *cmd_name, const char *args,
   const char *usage;
   const cmd_feat_t *feat;
   uint16_t req_level;
-  char req_group[USERNS_GROUP_SZ];
+  char req_group[NAMESPACE_GROUP_SZ];
   method_msg_t msg;
   cmd_ctx_t ctx;
   cmd_args_t parsed;
@@ -3374,7 +3374,7 @@ cmd_dispatch_as(const char *cmd_name, const char *args,
   usage = d->usage;
   feat = d->feat;
   req_level = d->level;
-  memcpy(req_group, d->group, USERNS_GROUP_SZ);
+  memcpy(req_group, d->group, NAMESPACE_GROUP_SZ);
   strlcpy(cmd_leaf, d->name, sizeof(cmd_leaf));
 
   pthread_mutex_unlock(&cmd_mutex);
@@ -3462,7 +3462,7 @@ cmd_dispatch_as(const char *cmd_name, const char *args,
 
   {
     bool admin = (ns != NULL && username != NULL && username[0] != '\0' &&
-        userns_member_check(ns, username, USERNS_GROUP_ADMIN));
+        namespace_member_check(ns, username, NAMESPACE_GROUP_ADMIN));
     bool creds = cmd_creds_visible(inst, admin);
 
     if(creds)
@@ -3507,7 +3507,7 @@ cmd_dispatch_resolved(bot_inst_t *inst, const method_msg_t *msg,
   task_t          *t;
   char             task_name[CMD_NAME_SZ + 8];
   const char      *username;
-  char             ubuf[USERNS_USER_SZ];
+  char             ubuf[NAMESPACE_USER_SZ];
 
   if(inst == NULL || msg == NULL || def == NULL || def->cb == NULL)
     return(FAIL);
@@ -3528,7 +3528,7 @@ cmd_dispatch_resolved(bot_inst_t *inst, const method_msg_t *msg,
 
   // See cmd_dispatch: td is zeroed, so the characters alone are enough.
   if(username != NULL)
-    memcpy(td->username, username, strnlen(username, USERNS_USER_SZ - 1));
+    memcpy(td->username, username, strnlen(username, NAMESPACE_USER_SZ - 1));
 
   td->arg_desc  = def->arg_desc;
   td->arg_count = def->arg_count;
@@ -3624,7 +3624,7 @@ static const cmd_decl_t help_decl = {
                  "  help weather\n"
                  "  help -v show bot\n"
                  "  help kv core.pool.max_threads",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_builtin_help,
@@ -3637,7 +3637,7 @@ static const cmd_decl_t show_decl = {
   .name        = "show",
   .usage       = "show <subcommand> ...",
   .description = "Show system information",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -3650,7 +3650,7 @@ static const cmd_decl_t set_decl = {
   .name        = "set",
   .usage       = "set <subcommand> ...",
   .description = "Configure system settings",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -3662,7 +3662,7 @@ static const cmd_decl_t version_decl = {
   .name        = "version",
   .usage       = "version",
   .description = "Show which version of botmanager is running",
-  .group       = USERNS_GROUP_EVERYONE,
+  .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_builtin_version,

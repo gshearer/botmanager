@@ -616,7 +616,7 @@ static bool
 chandoss_room_of(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *channel,
     chandoss_room_t *room)
 {
-  userns_t      *ns = bot_get_userns(bot);
+  namespace_t   *ns = bot_get_namespace(bot);
   method_inst_t *m  = bot_first_method(bot);
   bool           rc = (ns != NULL && m != NULL) ? SUCCESS : FAIL;
 
@@ -814,7 +814,7 @@ static const cmd_decl_t show_bot_channel_decl = {
       "  show bot mybot channel #lobby\n"
       "  show bot mybot channel #lobby all\n"
       "  show bot mybot channel #lobby 42",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -963,7 +963,7 @@ static const cmd_arg_desc_t ad_dossier_channel_id[] = {
     .usage       = "dossier channel " verb args, \
     .description = desc, \
     .help_long   = help, \
-    .group       = USERNS_GROUP_ADMIN, \
+    .group       = NAMESPACE_GROUP_ADMIN, \
     .level       = 100, \
     .scope       = CMD_SCOPE_ANY, \
     .methods     = METHOD_T_ANY, \
@@ -994,7 +994,7 @@ static const cmd_decl_t dossier_channel_decl = {
       "Examples:\n"
       "  dossier channel add mybot #lobby joke the toaster is a person\n"
       "  dossier channel drop 42",
-  .group       = USERNS_GROUP_ADMIN,
+  .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
@@ -1061,7 +1061,7 @@ chatbot_channel_dossier_ensure_schema(void)
   (void)db_exec(
       "CREATE TABLE IF NOT EXISTS chat_channel_notes ("
       " id         BIGSERIAL    PRIMARY KEY,"
-      " ns_id      INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id      INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " method     VARCHAR(64)  NOT NULL,"
       " channel    VARCHAR(128) NOT NULL,"
       " kind       VARCHAR(16)  NOT NULL,"
@@ -1095,7 +1095,7 @@ chatbot_channel_dossier_ensure_schema(void)
   // outlive the line it names.
   (void)db_exec(
       "CREATE TABLE IF NOT EXISTS chat_channel_reads ("
-      " ns_id    INTEGER      NOT NULL REFERENCES userns(id) ON DELETE CASCADE,"
+      " ns_id    INTEGER      NOT NULL REFERENCES namespace(id) ON DELETE CASCADE,"
       " method   VARCHAR(64)  NOT NULL,"
       " channel  VARCHAR(128) NOT NULL,"
       " read_to  BIGINT       NOT NULL DEFAULT 0,"
