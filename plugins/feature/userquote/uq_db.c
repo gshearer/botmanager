@@ -365,6 +365,63 @@ uq_db_del(uint32_t ns_id, int64_t id)
 }
 
 // ------------------------------------------------------------------ //
+// Merge                                                               //
+// ------------------------------------------------------------------ //
+
+int64_t
+uq_db_merge(uint32_t ns_id, const char *from, const char *to)
+{
+  db_result_t *res;
+  char         table[UQ_TABLE_SZ];
+  char         sql[256 + 4 * UQ_SAYER_SZ];
+  char        *e_from;
+  char        *e_to;
+  int64_t      affected = -1;
+  int          n;
+
+  if(uq_table_name(table, sizeof(table)) != SUCCESS)
+    return(-1);
+
+  e_from = db_escape(from);
+  e_to   = db_escape(to);
+
+  if(e_from == NULL || e_to == NULL)
+  {
+    if(e_from != NULL) mem_free(e_from);
+    if(e_to != NULL)   mem_free(e_to);
+    return(-1);
+  }
+
+  n = snprintf(sql, sizeof(sql),
+      "UPDATE %s SET sayer = '%s'"
+      " WHERE ns_id = %" PRIu32 " AND LOWER(sayer) = LOWER('%s')",
+      table, e_to, ns_id, e_from);
+
+  mem_free(e_from);
+  mem_free(e_to);
+
+  // Cut short it would be a different statement; never send that one.
+  if(n < 0 || (size_t)n >= sizeof(sql))
+  {
+    clam(CLAM_WARN, UQ_CTX, "merge statement outgrew its %zu-byte buffer",
+        sizeof(sql));
+    return(-1);
+  }
+
+  res = db_result_alloc();
+
+  if(db_query(sql, res) == SUCCESS && res->ok)
+    affected = (int64_t)res->rows_affected;
+
+  else
+    clam(CLAM_WARN, UQ_CTX, "quote merge failed: %s",
+        (res->error[0] != '\0') ? res->error : "(no driver error)");
+
+  db_result_free(res);
+  return(affected);
+}
+
+// ------------------------------------------------------------------ //
 // Telemetry                                                          //
 // ------------------------------------------------------------------ //
 

@@ -311,6 +311,67 @@ uq_cmd_del(const cmd_ctx_t *ctx)
 }
 
 // ------------------------------------------------------------------ //
+// quote merge                                                         //
+// ------------------------------------------------------------------ //
+
+static void
+uq_cmd_merge(const cmd_ctx_t *ctx)
+{
+  namespace_t *ns = namespace_session_resolve(ctx);
+  char         from[UQ_SAYER_SZ];
+  char         to[UQ_SAYER_SZ];
+  char         line[64 + 2 * UQ_SAYER_SZ];
+  int64_t      moved;
+
+  if(ns == NULL)
+    return;
+
+  if(ctx->parsed == NULL || ctx->parsed->argc < 2)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "usage: quote merge <from> <to>");
+    return;
+  }
+
+  // uq_merge_args bounds both to UQ_SAYER_SZ - 1, so neither copy cuts.
+  strlcpy(from, ctx->parsed->argv[0], sizeof(from));
+  strlcpy(to, ctx->parsed->argv[1], sizeof(to));
+
+  // The new name is stored, so it meets the same bound `add` applies.
+  uq_truncate(to, (uint32_t)kv_get_uint(UQ_KV_MAX_SAYER));
+
+  if(strcmp(from, to) == 0)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "Those are the same name.");
+    return;
+  }
+
+  moved = uq_db_merge(ns->id, from, to);
+
+  if(moved < 0)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "Failed to merge the quotes. :~(");
+  }
+
+  else if(moved == 0)
+  {
+    snprintf(line, sizeof(line), "No quotes saved under %s here.", from);
+    cmd_reply(ctx, line);
+  }
+
+  else
+  {
+    snprintf(line, sizeof(line),
+        CLR_GREEN "Merged" CLR_RESET " %" PRId64 " quote%s from "
+        CLR_CYAN "%s" CLR_RESET " into " CLR_CYAN "%s" CLR_RESET ".",
+        moved, moved == 1 ? "" : "s", from, to);
+    cmd_reply(ctx, line);
+  }
+}
+
+// ------------------------------------------------------------------ //
 // Registration                                                        //
 // ------------------------------------------------------------------ //
 
@@ -354,6 +415,7 @@ static const cmd_decl_t quote_decl = {
                  "                      it was last shown\n"
                  "  quote add ...       save a quote (see help quote add)\n"
                  "  quote del <id>      delete one\n"
+                 "  quote merge <a> <b> re-file a's quotes under b\n"
                  "  \" ...               short form of quote\n"
                  "\n"
                  "Examples:\n"
@@ -416,6 +478,34 @@ static const cmd_decl_t quote_del_decl = {
   .arg_count   = 1,
 };
 
+static const cmd_arg_desc_t uq_merge_args[] = {
+  { "from", CMD_ARG_NONE, CMD_ARG_REQUIRED, UQ_SAYER_SZ - 1, NULL },
+  { "to",   CMD_ARG_NONE, CMD_ARG_REQUIRED, UQ_SAYER_SZ - 1, NULL },
+};
+
+static const cmd_decl_t quote_merge_decl = {
+  .module      = "userquote",
+  .name        = "merge",
+  .usage       = "quote merge <from> <to>",
+  .description = "Re-file every quote under one name to another",
+  .help_long   = "Rename a sayer in this namespace's quote book: every quote\n"
+                 "saved under <from> (exact name, any case) is saved under\n"
+                 "<to> instead. If <to> already has quotes, the two sets\n"
+                 "become one. Needs an identified user at level 100 or higher.\n"
+                 "\n"
+                 "Examples:\n"
+                 "  quote merge hawken_ hawken\n"
+                 "  quote merge Doc doc",
+  .group       = NAMESPACE_GROUP_USER,
+  .level       = 100,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = uq_cmd_merge,
+  .parent_path = "quote",
+  .arg_desc    = uq_merge_args,
+  .arg_count   = 2,
+};
+
 bool
 uq_commands_register(void)
 {
@@ -429,6 +519,10 @@ uq_commands_register(void)
 
   // quote del — registered users at level >= 100.
   if(cmd_register(&quote_del_decl) != SUCCESS)
+    return(FAIL);
+
+  // quote merge — rewrites many rows at once, so the same bar as del.
+  if(cmd_register(&quote_merge_decl) != SUCCESS)
     return(FAIL);
 
   // `show quotes` hangs off the observability root, not off `quote`.

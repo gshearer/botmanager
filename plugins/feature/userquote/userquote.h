@@ -130,6 +130,11 @@ bool uq_db_get(uint32_t ns_id, int64_t id, const char *sayer,
 // or -1 on error.
 int uq_db_del(uint32_t ns_id, int64_t id);
 
+// Re-file every quote saved under `from` (exact name, any case — the way
+// recall matches it) under `to`, within `ns_id`. Returns rows changed, or
+// -1 on error.
+int64_t uq_db_merge(uint32_t ns_id, const char *from, const char *to);
+
 // Aggregate `ns_id`'s book into `out` — all of it when `sayer` is NULL,
 // otherwise only the quotes saved under that name, matched the way recall
 // matches it. Three reads: the aggregate row, the leaderboard, the
