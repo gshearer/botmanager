@@ -515,18 +515,40 @@ uq_cmd_show_sayers(const cmd_ctx_t *ctx)
 // Registration                                                        //
 // ------------------------------------------------------------------ //
 
+// The model is taught the leaf's own name, and `dispatch_text` supplies
+// the path to it. The bridge looks up the first word of the line it is
+// handed, so a hint written as `/show quotes` asks it for `show`, which
+// is nothing a model may run, and the question is refused.
+//
+// The index has no hint of its own: it is longer than the bridge's
+// capture and in alphabetical order, so a persona retelling it would be
+// reading out whoever sorts first. "Who is in the book?" is answered
+// from the card, which carries the head count and the five who lead it.
+static const cmd_nl_slot_t uq_show_slots[] = {
+  { .name = "sayer", .type = CMD_NL_ARG_NICK, .flags = CMD_NL_SLOT_OPTIONAL },
+};
+
 static const cmd_nl_example_t uq_show_examples[] = {
-  { .utterance = "how many quotes do we have?", .invocation = "/show quotes" },
-  { .utterance = "quote book stats",            .invocation = "/show quotes" },
+  { .utterance  = "how many quotes do we have?",
+    .invocation = "/quotes" },
+  { .utterance  = "who's in the quote book?",
+    .invocation = "/quotes" },
+  { .utterance  = "how many quotes does hawken have?",
+    .invocation = "/quotes hawken" },
+  { .utterance  = "who quotes doc the most?",
+    .invocation = "/quotes doc" },
 };
 
 static const cmd_nl_t uq_show_nl = {
-  .when          = "User asks about the size, age or composition of the quote book.",
-  .syntax        = "/show quotes",
-  .slots         = NULL,
-  .slot_count    = 0,
+  .when          = "User asks about the quote book itself: its size or"
+                   " age, who is in it, or how many quotes one person has"
+                   " and who saved them. Not for recalling a quote.",
+  .syntax        = "/quotes [sayer]",
+  .slots         = uq_show_slots,
+  .slot_count    = (uint8_t)(sizeof(uq_show_slots) / sizeof(uq_show_slots[0])),
   .examples      = uq_show_examples,
   .example_count = (uint8_t)(sizeof(uq_show_examples) / sizeof(uq_show_examples[0])),
+  .dispatch_text = "show quotes",
 };
 
 static const cmd_arg_desc_t uq_show_args[] = {
