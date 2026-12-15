@@ -40,6 +40,10 @@
 #define UQ_QUOTER_SZ        64
 #define UQ_QUOTE_SZ         1024
 
+// A WHERE fragment naming one sayer: its fixed text, plus a name that
+// escaping can at worst double.
+#define UQ_SCOPE_SZ         (64 + 2 * UQ_SAYER_SZ)
+
 // One recalled/looked-up quote row.
 typedef struct
 {
@@ -51,27 +55,29 @@ typedef struct
   char    lastview[40];                // rendered timestamp
 } uq_quote_t;
 
-// How many sayers the `show quotes` leaderboard names.
-#define UQ_TOP_SAYERS       5
+// How many names a leaderboard carries, and so how many the sayer index
+// sets in bold: the two views agree about who leads the book.
+#define UQ_LEADERS          5
 
-// One leaderboard entry: a sayer and how many of the book is theirs.
+// One leaderboard entry: a name and how many quotes stand against it.
 typedef struct
 {
   char    name[UQ_SAYER_SZ];
   int64_t count;
 } uq_tally_t;
 
-// Aggregate telemetry for one namespace's book. Every count is a plain
-// row count; `span_days` is the whole distance between the oldest and
-// newest capture, so it is 0 for a book of one.
+// Aggregate telemetry for one namespace's book, or for one sayer's share
+// of it. Every count is a plain row count; `span_days` is the whole
+// distance between the oldest and newest capture, so it is 0 for a book
+// of one.
 typedef struct
 {
   int64_t    total;
   int64_t    sayers;             // distinct, case-folded
   int64_t    quoters;            // distinct, case-folded
   int64_t    channels;           // distinct non-empty
-  char       oldest[24];         // YYYY-MM-DD, empty when the book is
-  char       newest[24];         // YYYY-MM-DD, empty when the book is
+  char       oldest[24];         // YYYY-MM-DD, empty when there are none
+  char       newest[24];         // YYYY-MM-DD, empty when there are none
   int64_t    span_days;
   int64_t    avg_len;            // bytes
   int64_t    max_len;            // bytes
@@ -79,9 +85,26 @@ typedef struct
   int64_t    unseen;             // never recalled since capture
   char       busiest[8];         // busiest calendar year, or empty
   int64_t    busiest_n;
-  uq_tally_t top[UQ_TOP_SAYERS];
-  uint32_t   n_top;
+  uq_tally_t top[UQ_LEADERS];    // the book: who is quoted most;
+  uint32_t   n_top;              // one sayer: who quoted them most
 } uq_stats_t;
+
+// One sayer as the index lists them. `rank` is competition rank: equal
+// counts share one, and the rank after a tie skips past it.
+typedef struct
+{
+  char    name[UQ_SAYER_SZ];     // the book's own spelling
+  int64_t count;
+  int64_t rank;                  // 1 is the most quoted
+} uq_sayer_t;
+
+// Where one sayer stands in the book they are part of.
+typedef struct
+{
+  uq_sayer_t who;                // who.count is 0 when nobody matched
+  int64_t    sayers;             // how many sayers the book has
+  int64_t    book;               // how many quotes the book has
+} uq_standing_t;
 
 // ---- DB layer (uq_db.c) -------------------------------------------- //
 
@@ -107,11 +130,22 @@ bool uq_db_get(uint32_t ns_id, int64_t id, const char *sayer,
 // or -1 on error.
 int uq_db_del(uint32_t ns_id, int64_t id);
 
-// Aggregate the whole book for `ns_id` into `out`. Three reads: the
-// aggregate row, the sayer leaderboard, the busiest year. FAIL only when
-// the store could not be read — an empty book is a zeroed struct and a
+// Aggregate `ns_id`'s book into `out` — all of it when `sayer` is NULL,
+// otherwise only the quotes saved under that name, matched the way recall
+// matches it. Three reads: the aggregate row, the leaderboard, the
+// busiest year. FAIL only when the store could not be read; an empty
+// book, or a name nobody was quoted under, is a zeroed struct and a
 // SUCCESS.
-bool uq_db_stats(uint32_t ns_id, uq_stats_t *out);
+bool uq_db_stats(uint32_t ns_id, const char *sayer, uq_stats_t *out);
+
+// Every sayer in `ns_id`'s book, alphabetical. On SUCCESS `*out` is one
+// allocation of `*n` entries that the caller frees — except that an empty
+// book leaves it NULL, and mem_free() aborts on NULL.
+bool uq_db_sayers(uint32_t ns_id, uq_sayer_t **out, uint32_t *n);
+
+// One sayer's row of that index, and the size of the book around it.
+// FAIL only when the store could not be read.
+bool uq_db_standing(uint32_t ns_id, const char *sayer, uq_standing_t *out);
 
 // ---- Command surface (uq_cmds.c) ----------------------------------- //
 

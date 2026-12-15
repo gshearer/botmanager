@@ -14,6 +14,7 @@
 
 #include <inttypes.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -367,12 +368,45 @@ uq_db_del(uint32_t ns_id, int64_t id)
 // Telemetry                                                          //
 // ------------------------------------------------------------------ //
 
-// Run `sql` and hand the caller the result if it carries at least one
-// row. NULL when the query failed or matched nothing; the caller frees.
+// One row per sayer: the spelling to show, the folded name they are
+// matched on, their count, the rank that count earns, and the size of
+// the field. The index and a single sayer's standing both read through
+// this, so the two cannot disagree about who is third. Formats a table
+// name and an ns_id.
+#define UQ_SQL_SAYERS \
+    "SELECT min(sayer) AS name, LOWER(sayer) AS k, count(*) AS c," \
+    " rank() OVER (ORDER BY count(*) DESC) AS r," \
+    " count(*) OVER () AS n" \
+    " FROM %s WHERE ns_id = %" PRIu32 " AND sayer <> ''" \
+    " GROUP BY LOWER(sayer)"
+
+static db_result_t *uq_selectf(const char *fmt, ...)
+    __attribute__((format(printf, 1, 2)));
+
+// Format one statement and run it. The caller frees the result, which
+// may hold no rows at all. NULL means the statement did not run — and a
+// statement that outgrew the buffer is one of those: cut short it is a
+// different statement, and that one must never reach the server.
 static db_result_t *
-uq_select_rows(const char *sql)
+uq_selectf(const char *fmt, ...)
 {
-  db_result_t *res = db_result_alloc();
+  db_result_t *res;
+  char         sql[1536];
+  va_list      ap;
+  int          n;
+
+  va_start(ap, fmt);
+  n = vsnprintf(sql, sizeof(sql), fmt, ap);
+  va_end(ap);
+
+  if(n < 0 || (size_t)n >= sizeof(sql))
+  {
+    clam(CLAM_WARN, UQ_CTX, "stats query outgrew its %zu-byte buffer",
+        sizeof(sql));
+    return(NULL);
+  }
+
+  res = db_result_alloc();
 
   if(db_query(sql, res) != SUCCESS || !res->ok)
   {
@@ -382,21 +416,46 @@ uq_select_rows(const char *sql)
     return(NULL);
   }
 
-  if(res->rows == 0)
-  {
-    db_result_free(res);
-    return(NULL);
-  }
-
   return(res);
 }
 
-bool
-uq_db_stats(uint32_t ns_id, uq_stats_t *out)
+// The rows a telemetry read covers, as the text that follows WHERE: all
+// of `ns_id`'s book, or the quotes saved under one name. The name is
+// escaped here and compared the way recall compares it — equality on the
+// folded form, never a pattern.
+static bool
+uq_scope(char *out, size_t cap, uint32_t ns_id, const char *sayer)
 {
+  char *e_sayer;
+  int   n;
+
+  if(sayer == NULL)
+  {
+    snprintf(out, cap, "ns_id = %" PRIu32, ns_id);
+    return(SUCCESS);
+  }
+
+  e_sayer = db_escape(sayer);
+
+  if(e_sayer == NULL)
+    return(FAIL);
+
+  n = snprintf(out, cap,
+      "ns_id = %" PRIu32 " AND LOWER(sayer) = LOWER('%s')", ns_id, e_sayer);
+  mem_free(e_sayer);
+
+  return((n >= 0 && (size_t)n < cap) ? SUCCESS : FAIL);
+}
+
+bool
+uq_db_stats(uint32_t ns_id, const char *sayer, uq_stats_t *out)
+{
+  // A book is led by the people quoted in it; one sayer's share of it is
+  // led by the people who did the quoting.
+  const char  *lead = (sayer != NULL) ? "quoter" : "sayer";
   db_result_t *res;
   char         table[UQ_TABLE_SZ];
-  char         sql[1280];
+  char         scope[UQ_SCOPE_SZ];
 
   if(out == NULL)
     return(FAIL);
@@ -406,10 +465,13 @@ uq_db_stats(uint32_t ns_id, uq_stats_t *out)
   if(uq_table_name(table, sizeof(table)) != SUCCESS)
     return(FAIL);
 
-  // The aggregate. Every column is COALESCEd because an empty book
-  // makes min/max/avg NULL, and an empty book is a legitimate answer
-  // here rather than a failure.
-  snprintf(sql, sizeof(sql),
+  if(uq_scope(scope, sizeof(scope), ns_id, sayer) != SUCCESS)
+    return(FAIL);
+
+  // The aggregate. Every column is COALESCEd because a scope that holds
+  // nothing makes min/max/avg NULL, and holding nothing is a legitimate
+  // answer here rather than a failure.
+  res = uq_selectf(
       "SELECT count(*),"
       " count(DISTINCT LOWER(sayer)) FILTER (WHERE sayer <> ''),"
       " count(DISTINCT LOWER(quoter)) FILTER (WHERE quoter <> ''),"
@@ -422,10 +484,8 @@ uq_db_stats(uint32_t ns_id, uq_stats_t *out)
       " COALESCE(max(length(quote))::bigint, 0),"
       " count(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days'),"
       " count(*) FILTER (WHERE lastview <= created_at)"
-      " FROM %s WHERE ns_id = %" PRIu32,
-      table, ns_id);
-
-  res = uq_select_rows(sql);
+      " FROM %s WHERE %s",
+      table, scope);
 
   if(res == NULL)
     return(FAIL);
@@ -447,21 +507,18 @@ uq_db_stats(uint32_t ns_id, uq_stats_t *out)
   if(out->total == 0)
     return(SUCCESS);
 
-  // Leaderboard. Grouping on LOWER(sayer) folds the case variants of one
-  // nick into one line; min(sayer) picks a stable spelling to show.
-  snprintf(sql, sizeof(sql),
-      "SELECT min(sayer), count(*) FROM %s"
-      " WHERE ns_id = %" PRIu32 " AND sayer <> ''"
-      " GROUP BY LOWER(sayer) ORDER BY 2 DESC, 1 ASC LIMIT %d",
-      table, ns_id, UQ_TOP_SAYERS);
-
-  res = uq_select_rows(sql);
+  // Leaderboard. Grouping on the folded name gathers the case variants
+  // of one nick into one line; min() picks a stable spelling to show.
+  res = uq_selectf(
+      "SELECT min(%s), count(*) FROM %s WHERE %s AND %s <> ''"
+      " GROUP BY LOWER(%s) ORDER BY 2 DESC, 1 ASC LIMIT %d",
+      lead, table, scope, lead, lead, UQ_LEADERS);
 
   if(res != NULL)
   {
     uint32_t i;
 
-    for(i = 0; i < res->rows && i < UQ_TOP_SAYERS; i++)
+    for(i = 0; i < res->rows && i < UQ_LEADERS; i++)
     {
       db_result_copy(out->top[i].name, sizeof(out->top[i].name), res, i, 0);
       out->top[i].count = db_result_get_i64(res, i, 1, 0);
@@ -471,13 +528,10 @@ uq_db_stats(uint32_t ns_id, uq_stats_t *out)
     db_result_free(res);
   }
 
-  snprintf(sql, sizeof(sql),
-      "SELECT to_char(created_at, 'YYYY'), count(*) FROM %s"
-      " WHERE ns_id = %" PRIu32
+  res = uq_selectf(
+      "SELECT to_char(created_at, 'YYYY'), count(*) FROM %s WHERE %s"
       " GROUP BY 1 ORDER BY 2 DESC, 1 DESC LIMIT 1",
-      table, ns_id);
-
-  res = uq_select_rows(sql);
+      table, scope);
 
   if(res != NULL)
   {
@@ -486,5 +540,91 @@ uq_db_stats(uint32_t ns_id, uq_stats_t *out)
     db_result_free(res);
   }
 
+  return(SUCCESS);
+}
+
+// ------------------------------------------------------------------ //
+// Sayers                                                              //
+// ------------------------------------------------------------------ //
+
+// One row of UQ_SQL_SAYERS. A row that is not there reads as a zeroed
+// entry, which is how "nobody by that name" is spelled.
+static void
+uq_sayer_read(uq_sayer_t *out, const db_result_t *res, uint32_t row)
+{
+  db_result_copy(out->name, sizeof(out->name), res, row, 0);
+  out->count = db_result_get_i64(res, row, 1, 0);
+  out->rank  = db_result_get_i64(res, row, 2, 0);
+}
+
+bool
+uq_db_sayers(uint32_t ns_id, uq_sayer_t **out, uint32_t *n)
+{
+  db_result_t *res;
+  char         table[UQ_TABLE_SZ];
+  uint32_t     i;
+
+  *out = NULL;
+  *n   = 0;
+
+  if(uq_table_name(table, sizeof(table)) != SUCCESS)
+    return(FAIL);
+
+  res = uq_selectf(
+      "SELECT name, c, r FROM (" UQ_SQL_SAYERS ") AS s ORDER BY k",
+      table, ns_id);
+
+  if(res == NULL)
+    return(FAIL);
+
+  if(res->rows > 0)
+  {
+    *out = mem_alloc(UQ_CTX, "sayers", res->rows * sizeof(**out));
+    *n   = res->rows;
+
+    for(i = 0; i < res->rows; i++)
+      uq_sayer_read(&(*out)[i], res, i);
+  }
+
+  db_result_free(res);
+  return(SUCCESS);
+}
+
+bool
+uq_db_standing(uint32_t ns_id, const char *sayer, uq_standing_t *out)
+{
+  db_result_t *res;
+  char        *e_sayer;
+  char         table[UQ_TABLE_SZ];
+
+  memset(out, 0, sizeof(*out));
+
+  if(uq_table_name(table, sizeof(table)) != SUCCESS)
+    return(FAIL);
+
+  e_sayer = db_escape(sayer);
+
+  if(e_sayer == NULL)
+    return(FAIL);
+
+  // The share a sayer holds is of every quote in the book, so the
+  // denominator is counted here rather than summed from the index, which
+  // leaves out any quote saved under no name.
+  res = uq_selectf(
+      "SELECT name, c, r, n,"
+      " (SELECT count(*) FROM %s WHERE ns_id = %" PRIu32 ")"
+      " FROM (" UQ_SQL_SAYERS ") AS s WHERE k = LOWER('%s')",
+      table, ns_id, table, ns_id, e_sayer);
+
+  mem_free(e_sayer);
+
+  if(res == NULL)
+    return(FAIL);
+
+  uq_sayer_read(&out->who, res, 0);
+  out->sayers = db_result_get_i64(res, 0, 3, 0);
+  out->book   = db_result_get_i64(res, 0, 4, 0);
+
+  db_result_free(res);
   return(SUCCESS);
 }
