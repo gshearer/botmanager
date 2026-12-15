@@ -1,5 +1,5 @@
 // botmanager — MIT
-// /user administration commands: create, modify, list, delete.
+// /namespace and /user administration commands: create, modify, list, delete.
 #define NAMESPACE_CMD_INTERNAL
 #include "namespace.h"
 #include "botmanctl.h"
@@ -73,13 +73,13 @@ namespace_session_resolve(const cmd_ctx_t *ctx)
     }
   }
 
-  cmd_reply(ctx, "no namespace set \xe2\x80\x94 use user cd <namespace>");
+  cmd_reply(ctx, "no namespace set \xe2\x80\x94 use namespace cd <namespace>");
   return(NULL);
 }
 
 // Argument descriptors (no namespace arg — it comes from cd)
 
-static const cmd_arg_desc_t ad_user_cd[] = {
+static const cmd_arg_desc_t ad_namespace_cd[] = {
   { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
@@ -127,11 +127,11 @@ static const cmd_arg_desc_t ad_user_revoke[] = {
   { "group",    CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_GROUP_SZ - 1, NULL },
 };
 
-static const cmd_arg_desc_t ad_user_addns[] = {
+static const cmd_arg_desc_t ad_namespace_add[] = {
   { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
-static const cmd_arg_desc_t ad_user_delns[] = {
+static const cmd_arg_desc_t ad_namespace_del[] = {
   { "namespace", CMD_ARG_ALNUM, CMD_ARG_REQUIRED, NAMESPACE_NAME_SZ - 1, NULL },
 };
 
@@ -165,25 +165,22 @@ static const cmd_arg_desc_t ad_show_group[] = {
   { "groupname", CMD_ARG_ALNUM, CMD_ARG_OPTIONAL, NAMESPACE_GROUP_SZ - 1, NULL },
 };
 
-// /user parent — show usage and current namespace
-
-static void
-cmd_user_parent(const cmd_ctx_t *ctx)
+// The working namespace's name as the caller sees it, into buf; NULL when
+// there is none (the console before a namespace cd).
+static const char *
+working_namespace_name(const cmd_ctx_t *ctx, char *buf, size_t sz)
 {
-  const char *cd_name = NULL;
-  char        cd_buf[NAMESPACE_NAME_SZ] = {0};
-
   if(ctx->bot != NULL && ctx->msg != NULL && ctx->msg->inst != NULL)
   {
     namespace_t *bound = bot_get_namespace(ctx->bot);
 
     if(bound != NULL && ctx->username != NULL &&
-       namespace_user_get_cd(bound, ctx->username,
-          cd_buf, sizeof(cd_buf)) == SUCCESS && cd_buf[0] != '\0')
-      cd_name = cd_buf;
+       namespace_user_get_cd(bound, ctx->username, buf, sz) == SUCCESS &&
+       buf[0] != '\0')
+      return(buf);
 
-    else if(bound != NULL)
-      cd_name = bound->name;
+    if(bound != NULL)
+      return(bound->name);
   }
 
   else
@@ -191,12 +188,22 @@ cmd_user_parent(const cmd_ctx_t *ctx)
     const char *session_ns = botmanctl_get_user_ns();
 
     if(session_ns[0] != '\0')
-      cd_name = session_ns;
+      return(session_ns);
   }
+
+  return(NULL);
+}
+
+static void
+reply_working_namespace(const cmd_ctx_t *ctx)
+{
+  char        cd_buf[NAMESPACE_NAME_SZ] = {0};
+  const char *cd_name = working_namespace_name(ctx, cd_buf, sizeof(cd_buf));
 
   if(cd_name != NULL && cd_name[0] != '\0')
   {
     char buf[NAMESPACE_NAME_SZ + 48];
+
     snprintf(buf, sizeof(buf),
         "working namespace: " CLR_BOLD "%s" CLR_RESET, cd_name);
     cmd_reply(ctx, buf);
@@ -204,15 +211,31 @@ cmd_user_parent(const cmd_ctx_t *ctx)
 
   else
     cmd_reply(ctx, "no working namespace set");
+}
 
-  cmd_reply(ctx, "subcommands: cd addns delns add del password addmfa delmfa autoidentify "
+// /user parent — the working namespace, and what the tree offers
+
+static void
+cmd_user_parent(const cmd_ctx_t *ctx)
+{
+  reply_working_namespace(ctx);
+  cmd_reply(ctx, "subcommands: add del password addmfa delmfa autoidentify "
       "addgroup delgroup grant revoke");
 }
 
-// /user cd <namespace>
+// /namespace — the working namespace, and what the tree offers
 
 static void
-cmd_user_cd(const cmd_ctx_t *ctx)
+cmd_namespace_parent(const cmd_ctx_t *ctx)
+{
+  reply_working_namespace(ctx);
+  cmd_reply(ctx, "subcommands: add del cd");
+}
+
+// /namespace cd <namespace>
+
+static void
+cmd_namespace_cd(const cmd_ctx_t *ctx)
 {
   const char  *ns_name = ctx->parsed->argv[0];
   namespace_t *ns;
@@ -544,10 +567,10 @@ cmd_user_revoke(const cmd_ctx_t *ctx)
     cmd_reply(ctx, "failed to revoke membership (not a member?)");
 }
 
-// /user addns <namespace> — create a namespace
+// /namespace add <namespace> — create a namespace
 
 static void
-cmd_user_addns(const cmd_ctx_t *ctx)
+cmd_namespace_add(const cmd_ctx_t *ctx)
 {
   const char  *ns_name = ctx->parsed->argv[0];
   namespace_t *ns;
@@ -588,10 +611,10 @@ cmd_user_addns(const cmd_ctx_t *ctx)
   cmd_reply(ctx, buf);
 }
 
-// /user delns <namespace> — delete a namespace
+// /namespace del <namespace> — delete a namespace
 
 static void
-cmd_user_delns(const cmd_ctx_t *ctx)
+cmd_namespace_del(const cmd_ctx_t *ctx)
 {
   const char *ns_name = ctx->parsed->argv[0];
 
@@ -1145,52 +1168,52 @@ cmd_set_user_groupdesc(const cmd_ctx_t *ctx)
 
 // Registration
 
-static const cmd_decl_t user_decl = {
+static const cmd_decl_t namespace_decl = {
   .module      = "namespace",
-  .name        = "user",
-  .usage       = "user <subcommand> ...",
-  .description = "User and group management",
+  .name        = "namespace",
+  .usage       = "namespace <subcommand> ...",
+  .description = "Namespace management",
   .help_long   =
-      "Manages namespaces and the users, groups, address patterns\n"
-      "and permission levels in them. Most subcommands act on your\n"
-      "working namespace: the bot's own unless you chose another with\n"
-      "user cd (on the console there is none until you do). Run on its\n"
-      "own, user shows the working namespace.",
+      "Creates and deletes namespaces, and chooses the one you work in.\n"
+      "A namespace holds a set of users and groups and everything its\n"
+      "bots remember; each bot uses the one bot.<name>.namespace names.\n"
+      "Run on its own, namespace shows your working namespace. List\n"
+      "them all with show namespaces.",
   .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_user_parent,
-  .abbrev      = "u",
+  .cb          = cmd_namespace_parent,
+  .abbrev      = "ns",
 };
 
-static const cmd_decl_t user_cd_decl = {
+static const cmd_decl_t namespace_cd_decl = {
   .module      = "namespace",
   .name        = "cd",
-  .usage       = "user cd <namespace>",
+  .usage       = "namespace cd <namespace>",
   .description = "Set working namespace",
   .help_long   =
-      "Chooses the namespace the other user commands and show users,\n"
-      "show user and show group act on. On a bot you must be identified,\n"
+      "Chooses the namespace the user commands and show users, show\n"
+      "user and show group act on. On a bot you must be identified,\n"
       "and the choice is remembered for you; on the console it lasts for\n"
       "the session.\n"
       "\n"
       "Example:\n"
-      "  user cd botman",
+      "  namespace cd drow",
   .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_user_cd,
-  .parent_path = "user",
-  .arg_desc    = ad_user_cd,
+  .cb          = cmd_namespace_cd,
+  .parent_path = "namespace",
+  .arg_desc    = ad_namespace_cd,
   .arg_count   = 1,
 };
 
-static const cmd_decl_t user_addns_decl = {
+static const cmd_decl_t namespace_add_decl = {
   .module      = "namespace",
-  .name        = "addns",
-  .usage       = "user addns <namespace>",
+  .name        = "add",
+  .usage       = "namespace add <namespace>",
   .description = "Create a namespace",
   .help_long   =
       "Creates a namespace with the built-in groups (owner, admin,\n"
@@ -1198,21 +1221,21 @@ static const cmd_decl_t user_addns_decl = {
       "namespace. A bot uses it once bot.<name>.namespace names it.\n"
       "\n"
       "Example:\n"
-      "  user addns lab",
+      "  namespace add lab",
   .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_user_addns,
-  .parent_path = "user",
-  .arg_desc    = ad_user_addns,
+  .cb          = cmd_namespace_add,
+  .parent_path = "namespace",
+  .arg_desc    = ad_namespace_add,
   .arg_count   = 1,
 };
 
-static const cmd_decl_t user_delns_decl = {
+static const cmd_decl_t namespace_del_decl = {
   .module      = "namespace",
-  .name        = "delns",
-  .usage       = "user delns <namespace>",
+  .name        = "del",
+  .usage       = "namespace del <namespace>",
   .description = "Delete a namespace",
   .help_long   =
       "Deletes a namespace with all its users, groups and\n"
@@ -1220,15 +1243,34 @@ static const cmd_decl_t user_delns_decl = {
       "be undone.\n"
       "\n"
       "Example:\n"
-      "  user delns lab",
+      "  namespace del lab",
   .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
-  .cb          = cmd_user_delns,
-  .parent_path = "user",
-  .arg_desc    = ad_user_delns,
+  .cb          = cmd_namespace_del,
+  .parent_path = "namespace",
+  .arg_desc    = ad_namespace_del,
   .arg_count   = 1,
+};
+
+static const cmd_decl_t user_decl = {
+  .module      = "namespace",
+  .name        = "user",
+  .usage       = "user <subcommand> ...",
+  .description = "User and group management",
+  .help_long   =
+      "Manages the users, groups, address patterns and permission\n"
+      "levels in a namespace. Most subcommands act on your working\n"
+      "namespace: the bot's own unless you chose another with\n"
+      "namespace cd (on the console there is none until you do). Run\n"
+      "on its own, user shows the working namespace.",
+  .group       = NAMESPACE_GROUP_ADMIN,
+  .level       = 100,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_user_parent,
+  .abbrev      = "u",
 };
 
 static const cmd_decl_t user_add_decl = {
@@ -1508,7 +1550,8 @@ static const cmd_decl_t show_namespaces_decl = {
   .description = "List all namespaces",
   .help_long   =
       "Lists every namespace. Each bot uses one, named by\n"
-      "bot.<name>.namespace; user cd picks the one other commands act on.",
+      "bot.<name>.namespace; namespace cd picks the one other commands act\n"
+      "on.",
   .group       = NAMESPACE_GROUP_ADMIN,
   .level       = 100,
   .scope       = CMD_SCOPE_ANY,
@@ -1591,12 +1634,14 @@ static const cmd_decl_t set_user_groupdesc_decl = {
 void
 namespace_register_commands(void)
 {
+  cmd_register(&namespace_decl);
+  cmd_register(&namespace_add_decl);
+  cmd_register(&namespace_del_decl);
+  cmd_register(&namespace_cd_decl);
+
   cmd_register(&user_decl);
 
   // Children of /user.
-  cmd_register(&user_cd_decl);
-  cmd_register(&user_addns_decl);
-  cmd_register(&user_delns_decl);
   cmd_register(&user_add_decl);
   cmd_register(&user_del_decl);
 

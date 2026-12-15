@@ -202,7 +202,7 @@ bool namespace_user_has_mfa(const namespace_t *ns, const char *username);
 const char *namespace_mfa_match(const namespace_t *ns, const char *mfa_string);
 
 // Resolve the working namespace for a command context, mirroring the
-// /user cd resolution chain: bot session cd → bot binding for in-bot
+// /namespace cd resolution chain: bot session cd → bot binding for in-bot
 // dispatch, or per-client botmanctl session for console dispatch.
 // Returns NULL after sending a "no namespace set" error to the caller.
 struct cmd_ctx;
@@ -232,7 +232,7 @@ bool namespace_user_get_autoidentify(const namespace_t *ns,
 bool namespace_user_set_autoidentify(const namespace_t *ns,
     const char *username, bool value);
 
-// Per-user /user cd override — the namespace name a user's admin
+// Per-user /namespace cd override — the namespace name a user's admin
 // commands operate on, persistent across identities and restarts.
 // Empty string means "use the bot's bound namespace".
 bool namespace_user_get_cd(const namespace_t *ns, const char *username,

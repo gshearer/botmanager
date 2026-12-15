@@ -470,7 +470,7 @@ namespace_user_set_autoidentify(const namespace_t *ns, const char *username,
   return(updated ? SUCCESS : FAIL);
 }
 
-// Per-user /user cd override
+// Per-user /namespace cd override
 
 bool
 namespace_user_get_cd(const namespace_t *ns, const char *username,

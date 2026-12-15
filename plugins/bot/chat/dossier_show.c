@@ -1314,7 +1314,7 @@ static const cmd_decl_t show_dossier_decl = {
       "identities they were seen under, and the facts learned about\n"
       "them. Dossiers belong to a namespace and every bot in it shares\n"
       "them. This reads your working namespace: the one you chose with\n"
-      "user cd, else the bot's own.\n"
+      "namespace cd, else the bot's own.\n"
       "\n"
       "Without <id>: one row for each dossier, most recently seen first.\n"
       "\n"
