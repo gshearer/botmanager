@@ -1122,10 +1122,82 @@ cmd_show_status(const cmd_ctx_t *ctx)
 
 // Registration
 
-// /show command — what optional features a command declared, and the
-// state of each knob its declaration created. The answer to "can I turn
-// this on for that command", which kv alone can only answer by refusing
-// an unregistered key.
+// /show command — who may run a command, what optional features it
+// declared, and the state of each knob its declaration created. The
+// group and level are compiled into the declaration and nothing else
+// prints them; the features answer "can I turn this on for that
+// command", which kv alone can only answer by refusing an unregistered
+// key.
+
+// Walk a command path ("show llm") from the root, one word per level,
+// writing the registered names into `path` space-separated.
+// returns: the definition, or NULL when any word names nothing.
+static const cmd_def_t *
+show_command_resolve(const char *want, char *path, size_t cap)
+{
+  char             buf[CMD_ARG_SZ];
+  char            *save = NULL;
+  char            *tok;
+  const cmd_def_t *def = NULL;
+
+  strlcpy(buf, want, sizeof buf);
+  path[0] = '\0';
+
+  for(tok = strtok_r(buf, " \t", &save); tok != NULL;
+      tok = strtok_r(NULL, " \t", &save))
+  {
+    def = (def == NULL) ? cmd_find(tok) : cmd_find_child(def, tok);
+
+    if(def == NULL)
+      return(NULL);
+
+    if(path[0] != '\0')
+      strlcat(path, " ", cap);
+
+    strlcat(path, cmd_get_name(def), cap);
+  }
+
+  return(def);
+}
+
+// Who may run `def`: the group and level its declaration requires, read
+// with the formula cmd.c's check_permission applies, and where it runs.
+static void
+show_command_access(const cmd_ctx_t *ctx, const cmd_def_t *def)
+{
+  const char *group = cmd_get_group(def);
+  uint16_t    level = cmd_get_level(def);
+  char        line[256];
+
+  if(strcmp(group, NAMESPACE_GROUP_EVERYONE) == 0 && level == 0)
+    snprintf(line, sizeof(line),
+        "  " CLR_BOLD "requires" CLR_RESET "  group " CLR_CYAN "%s"
+        CLR_RESET ", level 0 (anyone, identified or not)", group);
+
+  else
+    snprintf(line, sizeof(line),
+        "  " CLR_BOLD "requires" CLR_RESET "  group " CLR_CYAN "%s"
+        CLR_RESET ", level >= %u (identified members; owner always)",
+        group, (unsigned)level);
+
+  cmd_reply(ctx, line);
+
+  switch(cmd_get_scope(def))
+  {
+    case CMD_SCOPE_PRIVATE:
+      cmd_reply(ctx, "  " CLR_BOLD "where" CLR_RESET
+          "     private messages only");
+      break;
+
+    case CMD_SCOPE_PUBLIC:
+      cmd_reply(ctx, "  " CLR_BOLD "where" CLR_RESET
+          "     public channels only");
+      break;
+
+    default:
+      break;
+  }
+}
 
 static void
 cmd_show_command(const cmd_ctx_t *ctx)
@@ -1133,34 +1205,38 @@ cmd_show_command(const cmd_ctx_t *ctx)
   const cmd_def_t *def;
   const char      *want;
   char             key[CMD_FEAT_KEY_SZ];
-  char             title[CMD_NAME_SZ + 16];
-  char             line[256];
+  char             path[CMD_ARG_SZ];
+  char             title[CMD_NAME_SZ * 3 + 16];   // fits show_section's line
+  char             line[CMD_ARG_SZ + 64];
 
   want = (ctx->parsed != NULL && ctx->parsed->argc > 0)
       ? ctx->parsed->argv[0] : NULL;
 
   if(want == NULL || want[0] == '\0')
   {
-    cmd_reply(ctx, "usage: show command <name>");
+    cmd_reply(ctx, "usage: show command <command> [subcommand ...]");
     return;
   }
 
-  def = cmd_find(want);
+  def = show_command_resolve(want, path, sizeof path);
 
-  // Root commands only, and say so rather than reading as "no features":
-  // nothing nested declares one today, and a silent miss on a subcommand
-  // would be indistinguishable from a plain command with nothing on.
   if(def == NULL)
   {
-    snprintf(line, sizeof(line),
-        "  no root command '%.*s' (subcommands are not addressable here)",
-        (int)(CMD_NAME_SZ - 1), want);
+    snprintf(line, sizeof(line), "  no command '%.*s'",
+        (int)(sizeof path - 1), want);
     cmd_reply(ctx, line);
     return;
   }
 
-  snprintf(title, sizeof(title), "Command %s", cmd_get_name(def));
+  snprintf(title, sizeof(title), "Command %.*s", (int)(sizeof(title) - 9),
+      path);
   show_section(ctx, title);
+  show_command_access(ctx, def);
+
+  // Features are declared on root commands only; a subcommand has none
+  // to report, and saying so would read as a finding.
+  if(cmd_is_child(def))
+    return;
 
   if(!cmd_feat_voice_key_of(def, key, sizeof key))
   {
@@ -1177,22 +1253,28 @@ cmd_show_command(const cmd_ctx_t *ctx)
 }
 
 static const cmd_arg_desc_t ad_show_command[] = {
-  { "name", CMD_ARG_NONE, CMD_ARG_REQUIRED, CMD_NAME_SZ - 1, NULL },
+  { "command", CMD_ARG_NONE, CMD_ARG_REQUIRED | CMD_ARG_REST, 0, NULL },
 };
 
 static const cmd_decl_t show_command_decl = {
   .module      = "cmd",
   .name        = "command",
-  .usage       = "show command <name>",
-  .description = "Show a command's optional features",
+  .usage       = "show command <command> [subcommand ...]",
+  .description = "Show who may run a command, and its optional features",
   .help_long   =
-      "Lists the optional features a top-level command declares and the\n"
-      "setting that turns each one on. Today the only one is voice: the\n"
-      "command's reply is retold in the bot's persona. Subcommands are\n"
-      "not covered.\n"
+      "Shows the group and level a command requires, and whether it is\n"
+      "limited to channels or to private messages. A caller passes when\n"
+      "identified as a member of that group at that level or higher;\n"
+      "group everyone at level 0 needs no identification, and owner\n"
+      "passes everything. Name a subcommand by its whole path.\n"
       "\n"
-      "Example:\n"
-      "  show command weather",
+      "For a top-level command it also lists the optional features it\n"
+      "declares and the setting that turns each one on. Today the only\n"
+      "one is voice: the reply is retold in the bot's persona.\n"
+      "\n"
+      "Examples:\n"
+      "  show command weather\n"
+      "  show command show llm",
   .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
