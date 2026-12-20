@@ -2201,8 +2201,7 @@ static const cmd_decl_t show_llm_decl = {
   .name        = "llm",
   .usage       = "show llm",
   .description = "Show LLM subsystem state",
-  .group       = NAMESPACE_GROUP_ADMIN,
-  .level       = 100,
+  .group       = NAMESPACE_GROUP_USER,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,
   .cb          = cmd_show_llm,
@@ -2349,11 +2348,12 @@ llm_register_commands(void)
   cmd_register(&llm_test_decl);
   cmd_register(&show_llm_decl);
 
-  // ⭐ The two verbs in this file that are not admin (operator's ruling
-  // on `models`, 2026-08-23; `model` shares it). They print names, ids,
-  // settings and counters — no URL and no key, both of which live on
-  // `show llm service <name>`. Every other command
-  // registered here stays NAMESPACE_GROUP_ADMIN, `show llm` included: a
+  // ⭐ The read-only views in this file that are not admin (operator's
+  // ruling on `models`, 2026-08-23; `model` shares it; the `show llm`
+  // overview joined them 2026-12-16). They print names, ids, settings,
+  // counts and counters — no URL and no key, both of which live on
+  // `show llm service <name>`, which stays admin. Every other command
+  // registered here stays NAMESPACE_GROUP_ADMIN: a
   // parent's group does not gate a child's, since dispatch and
   // cmd_permits both read the resolved leaf (core/cmd.c) and neither
   // walks ancestors. ⚠ `user` is not `everyone` — an unidentified caller
