@@ -3012,11 +3012,23 @@ llm_warn_empty_chat(const llm_request_t *req, long http_status)
 
   capped = strcmp(req->finish_reason, "length") == 0;
 
-  cause = req->usage.out == 0 && !capped
-      ? "The model emitted no token at all — not a budget, and rare"
+  // A third shape, told apart by `stop` WITH tokens spent: the model ended
+  // its own turn while still inside its thinking and never wrote an answer.
+  // No budget was reached, so the budget advice would mislead. Why a
+  // server must not "recover" this into `content`: LLM.md §Thinking /
+  // reasoning models.
+  if(req->usage.out == 0 && !capped)
+    cause = "The model emitted no token at all — not a budget, and rare"
         " enough to be a sampler outcome. Nothing to tune; check the"
-        " service is serving the weights you think it is"
-      : "A thinking model with too small a budget spends it all"
+        " service is serving the weights you think it is";
+
+  else if(strcmp(req->finish_reason, "stop") == 0)
+    cause = "The model ended its turn inside its own thinking and wrote"
+        " no answer — not a budget. An occasional one is a sampler"
+        " outcome; a steady rate points at the prompt or the effort";
+
+  else
+    cause = "A thinking model with too small a budget spends it all"
         " thinking; raise max_tokens or change the model's"
         " reasoning_effort";
 
