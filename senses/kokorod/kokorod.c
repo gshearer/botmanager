@@ -388,9 +388,63 @@ kokorod_wav_put16(uint8_t *p, uint16_t v)
   p[1] = (uint8_t)((v >> 8) & 0xFF);
 }
 
+// Writes `frames` mono samples, multiplied by `scale`, as limited S16 stereo
+// into `pcm`. `need` is caller-owned scratch of `frames` floats. The
+// algorithm is the one the operator approved by ear on 2026-12-20; changing
+// its shape (a ramped attack, a different window) changes what was approved.
+static void
+kokorod_wav_limit(const float *in, size_t frames, float scale, uint32_t rate,
+                  float *need, uint8_t *pcm)
+{
+  const size_t lookahead = (size_t)rate * KOKOROD_LIMIT_LOOKAHEAD_MS / 1000u;
+  const float release = expf(-1.0f / (KOKOROD_LIMIT_RELEASE_MS * (float)rate / 1000.0f));
+  const size_t block_align = KOKOROD_CHANNELS * 2u;
+  float gain = 1.0f;
+  size_t i;
+
+  // The gain each sample needs, alone, to stay under the ceiling.
+  for(i = 0; i < frames; i++)
+  {
+    const float m = fabsf(in[i] * scale);
+
+    need[i] = (m > KOKOROD_LIMIT_CEILING) ? (KOKOROD_LIMIT_CEILING / m) : 1.0f;
+  }
+
+  for(i = 0; i < frames; i++)
+  {
+    const size_t last = (frames - 1 - i > lookahead) ? (i + lookahead) : (frames - 1);
+    float want = 1.0f;
+    float v;
+    int16_t s;
+    size_t j;
+    int32_t c;
+
+    // Look ahead: drop now for the deepest cut the next window will need.
+    for(j = i; j <= last; j++)
+      if(need[j] < want)
+        want = need[j];
+
+    if(want < gain)
+      gain = want;
+
+    else
+      gain = want + (gain - want) * release;
+
+    v = in[i] * scale * gain;
+
+    if(v > KOKOROD_LIMIT_CEILING)  v = KOKOROD_LIMIT_CEILING;
+    if(v < -KOKOROD_LIMIT_CEILING) v = -KOKOROD_LIMIT_CEILING;
+
+    s = (int16_t)rintf(v * 32767.0f);
+
+    for(c = 0; c < KOKOROD_CHANNELS; c++)
+      kokorod_wav_put16(pcm + (i * block_align) + ((size_t)c * 2u), (uint16_t)s);
+  }
+}
+
 // Returns a malloc'd WAV the caller frees. Mono float -> peak-normalised,
-// channel-duplicated S16 stereo; see the header for why both transforms are
-// mandatory rather than cosmetic.
+// limited, channel-duplicated S16 stereo; see the header for why each
+// transform is mandatory rather than cosmetic.
 static uint8_t *
 kokorod_wav_build(const SherpaOnnxGeneratedAudio *audio, size_t *out_len)
 {
@@ -400,7 +454,7 @@ kokorod_wav_build(const SherpaOnnxGeneratedAudio *audio, size_t *out_len)
   const size_t data_len = frames * block_align;
   const size_t total = KOKOROD_WAV_HEADER_SZ + data_len;
   uint8_t *buf;
-  uint8_t *pcm;
+  float *need;
   float peak = 0.0f;
   float scale;
   size_t i;
@@ -410,6 +464,12 @@ kokorod_wav_build(const SherpaOnnxGeneratedAudio *audio, size_t *out_len)
 
   if((buf = malloc(total)) == NULL)
     return(NULL);
+
+  if((need = malloc(frames * sizeof *need)) == NULL)
+  {
+    free(buf);
+    return(NULL);
+  }
 
   memcpy(buf + 0, "RIFF", 4);
   kokorod_wav_put32(buf + 4, (uint32_t)(total - 8));
@@ -436,22 +496,9 @@ kokorod_wav_build(const SherpaOnnxGeneratedAudio *audio, size_t *out_len)
   // full-scale noise.
   scale = (peak > KOKOROD_PEAK_EPSILON) ? (KOKOROD_PEAK_TARGET / peak) : 1.0f;
 
-  pcm = buf + KOKOROD_WAV_HEADER_SZ;
-
-  for(i = 0; i < frames; i++)
-  {
-    float v = audio->samples[i] * scale;
-    int16_t s;
-    int32_t c;
-
-    if(v > 1.0f)  v = 1.0f;
-    if(v < -1.0f) v = -1.0f;
-
-    s = (int16_t)rintf(v * 32767.0f);
-
-    for(c = 0; c < KOKOROD_CHANNELS; c++)
-      kokorod_wav_put16(pcm + (i * block_align) + ((size_t)c * 2u), (uint16_t)s);
-  }
+  kokorod_wav_limit(audio->samples, frames, scale * KOKOROD_LIMIT_DRIVE, rate,
+                    need, buf + KOKOROD_WAV_HEADER_SZ);
+  free(need);
 
   *out_len = total;
   return(buf);

@@ -40,11 +40,25 @@ int main(int, char **);
 //   response is interleaved to stereo even though Kokoro generates mono.
 //
 //   Kokoro is quiet. Raw output peaks near -12 dBFS, which the robot's own
-//   motors drown out. Each utterance is peak-normalised to -3 dBFS, leaving
-//   3 dB of margin so a transient cannot clip.
+//   motors drown out. Each utterance is peak-normalised to -3 dBFS.
+//
+//   Peak level is not loudness. Normalised speech still averages ~-20 dBFS
+//   RMS (crest ~17 dB), and the robot's speaker is already at its 0 dB
+//   ceiling (volume 100), so the only loudness left is in that crest. A
+//   look-ahead peak limiter drives the line 8 dB over the -3 dBFS reference
+//   and holds every sample under -1 dBFS: +6 dB of limiting and 2 dB of
+//   recovered margin, ~+6.7 dB of speech RMS. Chosen BY EAR on the robot
+//   against +8 dB of limiting (operator, 2026-12-20) — the drive is a
+//   listening decision, not a derived one, so re-derive it the same way.
+//   Look-ahead means the gain is already down when a peak arrives (no clip
+//   at onset); release is the recovery rate after one.
 #define KOKOROD_CHANNELS        2
-#define KOKOROD_PEAK_TARGET     0.708f
+#define KOKOROD_PEAK_TARGET     0.708f      // -3 dBFS: the normalisation reference
 #define KOKOROD_PEAK_EPSILON    1e-6f
+#define KOKOROD_LIMIT_DRIVE     2.512f      // +8 dB over the reference
+#define KOKOROD_LIMIT_CEILING   0.891f      // -1 dBFS: no sample leaves above it
+#define KOKOROD_LIMIT_LOOKAHEAD_MS 5u
+#define KOKOROD_LIMIT_RELEASE_MS   60.0f
 #define KOKOROD_WAV_HEADER_SZ   44
 
 typedef struct
@@ -79,6 +93,7 @@ static bool  kokorod_json_number(const char *, const char *, double *);
 static size_t kokorod_utf8_encode(uint32_t, char *);
 
 static uint8_t *kokorod_wav_build(const SherpaOnnxGeneratedAudio *, size_t *);
+static void  kokorod_wav_limit(const float *, size_t, float, uint32_t, float *, uint8_t *);
 static void  kokorod_wav_put32(uint8_t *, uint32_t);
 static void  kokorod_wav_put16(uint8_t *, uint16_t);
 
