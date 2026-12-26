@@ -31,7 +31,8 @@ typedef enum
 {
   MEM_MSG_WITNESS      = 0,   // overheard line; bot not addressed
   MEM_MSG_EXCHANGE_IN  = 1,   // directed at the bot
-  MEM_MSG_EXCHANGE_OUT = 2    // bot's own reply
+  MEM_MSG_EXCHANGE_OUT = 2,   // bot's own reply
+  MEM_MSG_COMMAND      = 3    // slash-line the bot ran; nobody heard it
 } mem_msg_kind_t;
 
 // Merge policies for memory_upsert_dossier_fact(). There are two, and
@@ -162,7 +163,7 @@ typedef struct
 // bot's own replies filtered out, which is right for a semantic bag and
 // wrong for a conversation. This one is chronological, attributed, and
 // keeps EXCHANGE_OUT — `kind` is what tells the reader which lines the
-// bot said itself.
+// bot said itself, and which commands it ran before saying them.
 //
 // The text cap is well under mem_msg_t's: an outbound line is bounded
 // by the wire budget the method enforces, and a history entry long
@@ -230,10 +231,11 @@ size_t memory_recent_own_replies(const char *bot_name, const char *method,
     mem_recent_reply_t *out, size_t max_k);
 
 // Fetch the last `max_k` lines of one room — every kind, the bot's own
-// replies included — as dialogue: oldest first, each attributed through
-// dossier.display_label. Rows older than max_age_secs are excluded (0 =
-// no age filter), because a room that has been quiet for hours is a new
-// conversation and not the tail of the last one.
+// replies and the commands behind them included — as dialogue: oldest
+// first, each attributed through dossier.display_label. Rows older than
+// max_age_secs are excluded (0 = no age filter), because a room that has
+// been quiet for hours is a new conversation and not the tail of the
+// last one.
 //
 // out must have at least max_k elements. Returns the number written.
 size_t memory_recent_turns(const char *bot_name, const char *method,

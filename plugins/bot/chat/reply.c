@@ -861,6 +861,27 @@ nl_bridge_vet(const chatbot_req_t *r, const char *cmd,
   return(NL_VET_OK);
 }
 
+// File the command the bridge is about to run, for the dialogue history
+// alone. Without it the history shows a question and then a finished
+// answer, and the model copies that: it answers the next question like it
+// from nothing instead of running the command. The row names no dossier,
+// so no reader that asks who spoke can take it for somebody's line.
+static void
+log_command(const chatbot_req_t *r, const char *cmd, const char *args)
+{
+  mem_msg_t log = {0};
+
+  log.ns_id = (int)r->ns_id;
+  log.kind  = MEM_MSG_COMMAND;
+  strlcpy(log.bot_name, bot_inst_name(r->st->inst), sizeof(log.bot_name));
+  strlcpy(log.method, method_inst_kind(r->method), sizeof(log.method));
+  strlcpy(log.channel, r->channel, sizeof(log.channel));
+  snprintf(log.text, sizeof(log.text), "/%s%s%s",
+      cmd, args[0] != '\0' ? " " : "", args);
+
+  memory_log_message(&log);
+}
+
 static void
 reply_nl_bridge(chatbot_req_t *r, const char *text)
 {
@@ -1068,6 +1089,9 @@ reply_nl_bridge(chatbot_req_t *r, const char *text)
         args, premise, r->was_addressed, r->is_direct_address,
         (method_inst_caps(r->method) & METHOD_CAP_SPOKEN) != 0);
   }
+
+  // Ahead of the dispatch, so the row is older than the answer to it.
+  log_command(r, cmd, args);
 
   // Both dispatch paths below hand the callback off to the task pool,
   // so any bounded blocking (sync HTTP for a city→zip geocode, etc.)
@@ -4308,6 +4332,10 @@ chatbot_bot_effort(const char *botname, const char *suffix)
 // lines from an hour ago and eat the history a row at a time, silently.
 // The current turn is seconds old by construction — the coalescer flushes
 // within behavior.coalesce_ms — so anything older was never part of it.
+//
+// A command still at the tail has not been answered yet: it is the one
+// this turn is about to voice, or one whose output is still coming. Shown
+// unanswered it would invite the model to run it again.
 static void
 req_load_history(chatbot_req_t *r, const char *botname)
 {
@@ -4336,10 +4364,11 @@ req_load_history(chatbot_req_t *r, const char *botname)
 
   floor_ts = time(NULL) - CHATBOT_HISTORY_TRIM_WINDOW_SECS;
 
-  while(n > 0 && rows[n - 1].kind != MEM_MSG_EXCHANGE_OUT
-      && rows[n - 1].ts >= floor_ts
-      && rows[n - 1].text[0] != '\0'
-      && strstr(r->text, rows[n - 1].text) != NULL)
+  while(n > 0 && (rows[n - 1].kind == MEM_MSG_COMMAND
+      || (rows[n - 1].kind != MEM_MSG_EXCHANGE_OUT
+          && rows[n - 1].ts >= floor_ts
+          && rows[n - 1].text[0] != '\0'
+          && strstr(r->text, rows[n - 1].text) != NULL)))
     n--;
 
   if(n == 0)
@@ -4356,7 +4385,8 @@ req_load_history(chatbot_req_t *r, const char *botname)
     char safe_text[MEM_TURN_TEXT_SZ];
 
     sanitize_copy(safe_text, sizeof(safe_text), rows[i].text);
-    t->is_own = (rows[i].kind == MEM_MSG_EXCHANGE_OUT);
+    t->is_own = (rows[i].kind == MEM_MSG_EXCHANGE_OUT
+        || rows[i].kind == MEM_MSG_COMMAND);
 
     if(t->is_own)
       strlcpy(t->content, safe_text, sizeof(t->content));

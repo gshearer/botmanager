@@ -62,7 +62,7 @@ reception_turn_next(reception_sweep_t *sw)
       "  OR (SELECT COUNT(*) FROM (SELECT 1 FROM conversation_log a"
       "   WHERE a.ns_id = c.ns_id AND a.bot_name = c.bot_name"
       "   AND a.method = c.method AND a.channel = c.channel"
-      "   AND a.id > c.id LIMIT $5::int) f) >= $5::int)::int"
+      "   AND a.kind <> 3 AND a.id > c.id LIMIT $5::int) f) >= $5::int)::int"
       " FROM conversation_log c"
       " WHERE c.bot_name = $1 AND c.ns_id = $2::int AND c.kind = 2"
       " AND c.channel <> ''"
@@ -138,7 +138,7 @@ reception_turn_load(reception_sweep_t *sw)
       " ON c.ns_id = a.ns_id AND c.bot_name = a.bot_name" \
       " AND c.method = a.method AND c.channel = a.channel" \
       " LEFT JOIN dossier d ON d.id = c.dossier_id" \
-      " WHERE a.id = $1::bigint"
+      " WHERE a.id = $1::bigint AND c.kind <> 3"
 
   if(reception_query("turn window",
       "SELECT * FROM ((" RECEPTION_WINDOW " AND c.id < a.id"

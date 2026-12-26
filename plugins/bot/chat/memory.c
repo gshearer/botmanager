@@ -1358,6 +1358,7 @@ memory_log_message(const mem_msg_t *msg)
       case MEM_MSG_WITNESS:      do_embed = cfg.witness_embeds;    break;
       case MEM_MSG_EXCHANGE_IN:  do_embed = true;                  break;
       case MEM_MSG_EXCHANGE_OUT: do_embed = cfg.embed_own_replies; break;
+      case MEM_MSG_COMMAND:                                        break;
     }
 
     // Gate A applies to EXCHANGE_IN as well: a human pasting *at* the
