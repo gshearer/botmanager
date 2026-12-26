@@ -567,8 +567,8 @@ reachycmd_do(const cmd_ctx_t *ctx)
 // dance — the motors' state, the library, then one of its dances
 // ----------------------------------------------------------------------
 
-// Every way a dance ends. The bot is usually the one who ran it and will
-// put this into its own words, so the line is written for a person.
+// Every way a dance ends. The bot is usually the one who ran it, so a
+// refusal is written for a person.
 static void
 reachycmd_dance_end(reachycmd_hold_t *h, cmd_result_t result,
     const char *line)
@@ -591,7 +591,9 @@ reachycmd_dance_played(const reachy_result_t *r)
     return;
   }
 
-  reachycmd_dance_end(h, CMD_RESULT_OK, "The dance has started.");
+  // Not an answer to relay: a dance has music, the robot plays one sound
+  // at a time, and a spoken reply would replace it.
+  reachycmd_dance_end(h, CMD_RESULT_DONE, "The dance has started.");
 }
 
 static void

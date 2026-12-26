@@ -198,6 +198,8 @@ typedef enum
   CMD_RESULT_UNSUPPORTED = 3,  // we cannot do what was asked, and the line
                                // says so in words for a person: no syntax,
                                // no option, no command name
+  CMD_RESULT_DONE = 4,     // the act was the answer: a bot asked for it in
+                           // words adds none of its own
 } cmd_result_t;
 
 // Context passed to command callbacks. Contains everything needed

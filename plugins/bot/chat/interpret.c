@@ -97,9 +97,10 @@ typedef struct
 // How firmly a result keeps the capture from the persona.
 static const uint8_t interpret_rank[] = {
   [CMD_RESULT_OK]          = 0,
-  [CMD_RESULT_UNSUPPORTED] = 1,
-  [CMD_RESULT_REFUSED]     = 2,
-  [CMD_RESULT_DENIED]      = 3,
+  [CMD_RESULT_DONE]        = 1,
+  [CMD_RESULT_UNSUPPORTED] = 2,
+  [CMD_RESULT_REFUSED]     = 3,
+  [CMD_RESULT_DENIED]      = 4,
 };
 
 static interpret_slot_t interpret_slots[INTERPRET_SLOTS];
@@ -489,6 +490,16 @@ interpret_flush(uint32_t idx, uint64_t sink_id, bool deadline)
   result = s->result;
   memset(s, 0, sizeof(*s));
   pthread_mutex_unlock(&interpret_mutex);
+
+  // The room has already had its answer, and a word on top can spoil it:
+  // the robot plays one sound at a time, so a sentence cuts off the music
+  // of the dance it is about.
+  if(result == CMD_RESULT_DONE)
+  {
+    clam(CLAM_INFO, INTERPRET_CTX, "bot=%s /%s is its own answer — no cue",
+        bot_inst_name(st->inst), cmd);
+    return;
+  }
 
   clam(CLAM_INFO, INTERPRET_CTX,
       "bot=%s /%s capture closed (%u line(s), %zu byte(s)%s%s) — cueing persona",
