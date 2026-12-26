@@ -883,12 +883,7 @@ cmd_show_pool(const cmd_ctx_t *ctx)
 static void
 cmd_show_version(const cmd_ctx_t *ctx)
 {
-  char buf[128];
-
-  snprintf(buf, sizeof(buf), "BotManager v%u.%u.%u",
-      (uint32_t)BM_VERSION_MAJOR, (uint32_t)BM_VERSION_MINOR,
-      (uint32_t)BM_VERSION_BUILD);
-  cmd_reply(ctx, buf);
+  cmd_reply(ctx, BM_ABOUT_STR);
 }
 
 // /show status — system health dashboard.
@@ -1466,7 +1461,7 @@ static const cmd_decl_t show_version_decl = {
   .module      = "cmd",
   .name        = "version",
   .usage       = "show version",
-  .description = "Show botmanager version and build number",
+  .description = "Show botmanager's version, author and home page",
   .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

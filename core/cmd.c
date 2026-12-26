@@ -2989,11 +2989,11 @@ cmd_builtin_help(const cmd_ctx_t *ctx)
   }
 }
 
-// Built-in: version -- show program version.
+// Built-in: version -- show program version and who wrote it.
 static void
 cmd_builtin_version(const cmd_ctx_t *ctx)
 {
-  cmd_reply(ctx, BM_VERSION_STR);
+  cmd_reply(ctx, BM_ABOUT_STR);
 }
 
 // Built-in: show -- container for /show subcommands.
@@ -3589,11 +3589,15 @@ static const cmd_nl_example_t version_examples[] = {
     .invocation = "/version" },
   { .utterance  = "what build of botmanager is this?",
     .invocation = "/version" },
+  { .utterance  = "who wrote you?",
+    .invocation = "/version" },
 };
 
 static const cmd_nl_t version_nl = {
-  .when          = "User asks which version, build, or release of the "
-                   "botmanager software is running.",
+  .when          = "Someone asks what version, build or release you are, or "
+                   "who wrote the software you run on. The number changes "
+                   "with every build, so run this each time rather than "
+                   "answering from memory.",
   .syntax        = "/version",
   .slots         = NULL,
   .slot_count    = 0,
@@ -3661,7 +3665,7 @@ static const cmd_decl_t version_decl = {
   .module      = "cmd",
   .name        = "version",
   .usage       = "version",
-  .description = "Show which version of botmanager is running",
+  .description = "Show which version of botmanager is running, and who wrote it",
   .group       = NAMESPACE_GROUP_EVERYONE,
   .scope       = CMD_SCOPE_ANY,
   .methods     = METHOD_T_ANY,

@@ -39,5 +39,9 @@ cat > "$OUTPUT" <<EOT
 #define BM_VERSION_BUILD ${NUM}
 #define BM_VERSION_STR   "BotManager v${VERSION_MAJOR}.${VERSION_MINOR}.${NUM}"
 
+#define BM_AUTHOR        "George Shearer"
+#define BM_HOMEPAGE      "https://github.com/gshearer/botmanager"
+#define BM_ABOUT_STR     BM_VERSION_STR " by " BM_AUTHOR " - " BM_HOMEPAGE
+
 #endif
 EOT

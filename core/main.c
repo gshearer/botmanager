@@ -34,7 +34,7 @@ static char pid_path[256];
 static void
 print_version(void)
 {
-  printf("%s\n", BM_VERSION_STR);
+  printf("%s\n", BM_ABOUT_STR);
 }
 
 static void
