@@ -839,6 +839,32 @@ llm_model_max_context(const char *name, uint32_t *out)
   return(fn(name, out));
 }
 
+// What a person calls the model ("Qwen 3.8"): llm.model.<name>.label, or
+// the provider's model id where that is empty. FAIL means the registry has
+// no such row and `out` is untouched.
+static inline bool
+llm_model_label(const char *name, char *out, size_t out_sz)
+{
+  typedef bool (*fn_t)(const char *, char *, size_t);
+  static fn_t cached = NULL;
+  fn_t        fn     = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+
+  if(fn == NULL)
+  {
+    union { void *obj; fn_t fn; } u;
+
+    u.obj = plugin_dlsym_cached("inference", "llm_model_label", (void **)&cached);
+    if(u.obj == NULL)
+    {
+      clam(CLAM_FATAL, "inference", "dlsym failed: llm_model_label");
+      abort();
+    }
+    fn = u.fn;
+    __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+  }
+  return(fn(name, out, out_sz));
+}
+
 // The max_tokens a request to this model will carry: `requested` when it
 // is non-zero, otherwise the model's default
 // (llm.model.<name>.max_tokens), otherwise 0 — no cap is sent. A caller

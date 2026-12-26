@@ -187,7 +187,10 @@ verb_model(const cmd_ctx_t *ctx, bot_inst_t *bot, const char *rest)
     return;
   }
 
-  snprintf(line, sizeof(line), "%s", model);
+  // The registry name is ours; a person asking wants the model's.
+  if(llm_model_label(model, line, sizeof(line)) != SUCCESS)
+    strlcpy(line, model, sizeof(line));
+
   cmd_reply(ctx, line);
 }
 
@@ -1191,8 +1194,10 @@ static const cmd_decl_t show_bot_model_decl = {
   .description = "Report the LLM model currently bound to a chat bot",
   .help_long   =
       "Names the language model this bot talks with:\n"
-      "bot.<name>.chat_model, else llm.default_chat_model. Anyone may\n"
-      "ask, and a bot asked \"what model are you?\" looks it up here.\n"
+      "bot.<name>.chat_model, else llm.default_chat_model. It is called\n"
+      "by its llm.model.<name>.label, or the provider's model id where\n"
+      "that is empty. Anyone may ask, and a bot asked \"what model are\n"
+      "you?\" looks it up here.\n"
       "\n"
       "Example:\n"
       "  show bot mybot model",

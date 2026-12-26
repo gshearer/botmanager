@@ -731,6 +731,7 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
   llm_model_stats_t       s;
   bool                    has_stats;
   const char             *def;
+  const char             *label;
   const char             *name = ctx->parsed->argv[0];
   char                    left[256];
   char                    when[48];
@@ -760,6 +761,12 @@ cmd_show_llm_model(const cmd_ctx_t *ctx)
   inf_show_title(ctx, left, when);
 
   inf_show_kv(ctx, "model id", m->model_id);
+
+  snprintf(val, sizeof(val), "llm.model.%s.label", m->name);
+  label = kv_get_str(val);
+
+  if(label != NULL && label[0] != '\0')
+    inf_show_kv(ctx, "label", label);
 
   // The protocol is shown only when it is not the house default.
   llm_service_api(m->service, &api);

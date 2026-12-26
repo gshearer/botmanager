@@ -1058,9 +1058,18 @@ llm_models_reload(void)
             " Thinking counts against it.");
     }
 
-    // What it costs, for `show llm usage`. Every kind can be billed.
+    // What people call it, and what it costs. Any kind can have either.
     {
       char mkey[LLM_KV_KEY_SZ];
+
+      snprintf(mkey, sizeof(mkey), "llm.model.%s.label", m.name);
+
+      if(!kv_exists(mkey))
+        kv_register(mkey, KV_STR, "", NULL, NULL,
+            "What to call this model when a person asks: Qwen 3.8. A bot"
+            " asked which model it runs answers with this. Empty = the"
+            " provider's model id. `llm set model <name> id` clears it,"
+            " because the name then means another model.");
 
       snprintf(mkey, sizeof(mkey), "llm.model.%s.price", m.name);
 
@@ -1253,6 +1262,27 @@ llm_model_max_context(const char *name, uint32_t *out)
 
   pthread_rwlock_unlock(&llm_models_lock);
   return(ok);
+}
+
+// What a person calls the model: its declared label, or the provider's id
+// where nobody declared one. FAIL means "no such model".
+bool
+llm_model_label(const char *name, char *out, size_t out_sz)
+{
+  llm_model_t  m;
+  char         key[LLM_KV_KEY_SZ];
+  const char  *label;
+
+  if(name == NULL || out == NULL || out_sz == 0
+      || llm_models_snapshot(name, &m) != SUCCESS)
+    return(FAIL);
+
+  snprintf(key, sizeof(key), "llm.model.%s.label", m.name);
+  label = kv_get_str(key);
+
+  strlcpy(out, label != NULL && label[0] != '\0' ? label : m.model_id,
+      out_sz);
+  return(SUCCESS);
 }
 
 uint32_t

@@ -1201,6 +1201,7 @@ static void
 llm_model_set_id(const cmd_ctx_t *ctx, const char *name, const char *value)
 {
   const char  *model_id = llm_model_id_canon(value);
+  const char  *label;
   llm_model_t  m;
   char        *e_mid;
   uint32_t     window;
@@ -1264,8 +1265,22 @@ llm_model_set_id(const cmd_ctx_t *ctx, const char *name, const char *value)
 
   mem_free(e_mid);
 
-  if(llm_model_update(ctx, name, assign))
+  if(!llm_model_update(ctx, name, assign))
+    return;
+
+  cmd_reply(ctx, msg);
+
+  snprintf(msg, sizeof(msg), "llm.model.%s.label", m.name);
+  label = kv_get_str(msg);
+
+  // The label named the model that just left.
+  if(label != NULL && label[0] != '\0')
+  {
+    kv_set(msg, "");
+    snprintf(msg, sizeof(msg), "its label '%s' was cleared; set"
+        " llm.model.%s.label for the new one", label, m.name);
     cmd_reply(ctx, msg);
+  }
 }
 
 // /llm set model <name> id <model_id>
@@ -2027,7 +2042,8 @@ static const cmd_decl_t llm_set_model_decl = {
       "  id <model_id>         move the name to another of the service's\n"
       "                        models. Lists and settings that use the name\n"
       "                        are kept; max_context follows when the service\n"
-      "                        publishes one. Not for embed models\n"
+      "                        publishes one, and llm.model.<name>.label is\n"
+      "                        cleared. Not for embed models\n"
       "  max_context <tokens>  the model's context window, from the\n"
       "                        provider's published figure (nothing probes it)\n"
       "  enabled <on|off>      off keeps the model registered, with its\n"
