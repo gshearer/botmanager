@@ -213,6 +213,8 @@ static void     oddsapi_card_drop_empty(
 static void     oddsapi_render_title(const cmd_ctx_t *ctx,
     const oddsapi_league_t *league, const char *away, const char *home,
     time_t commence, const char *tail);
+static void     oddsapi_render_favourite(const cmd_ctx_t *ctx,
+    const oddsapi_game_t *g, const oddsapi_consensus_t *c);
 static void     oddsapi_render_also(const oddsapi_req_t *r);
 static void     oddsapi_render_futures(const cmd_ctx_t *ctx,
     const oddsapi_league_t *league, const oddsapi_res_t *res,

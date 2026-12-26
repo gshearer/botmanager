@@ -1016,6 +1016,31 @@ oddsapi_consensus(const oddsapi_game_t *g, oddsapi_consensus_t *out)
   }
 }
 
+int
+oddsapi_favourite(const oddsapi_consensus_t *c, float *giving)
+{
+  int32_t away   = c->px[ODDSAPI_COL_ML_AWAY];
+  int32_t home   = c->px[ODDSAPI_COL_ML_HOME];
+  int     spread = 0;
+  int     side;
+
+  if(c->px[ODDSAPI_COL_SPR_HOME] != 0 || c->px[ODDSAPI_COL_SPR_AWAY] != 0)
+    spread = (c->spr_home_pt < 0.0f) - (c->spr_home_pt > 0.0f);
+
+  side = spread;
+
+  if(away != 0 && home != 0)
+  {
+    double a = oddsapi_am_to_dec(away);
+    double h = oddsapi_am_to_dec(home);
+
+    side = (h < a) - (a < h);
+  }
+
+  *giving = side != 0 && side == spread ? fabsf(c->spr_home_pt) : 0.0f;
+  return(side);
+}
+
 // A tie keeps the book listed first.
 void
 oddsapi_best(const oddsapi_game_t *g, const oddsapi_consensus_t *c,

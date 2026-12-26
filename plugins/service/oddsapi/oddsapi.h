@@ -90,6 +90,13 @@ void oddsapi_props_clear(oddsapi_props_t *p);
 // column under the same point rule — -108 at -2.5 is not "better" than
 // -110 at -3.0, it is a different bet.
 void oddsapi_consensus(const oddsapi_game_t *g, oddsapi_consensus_t *out);
+
+// Who the consensus favours: -1 the away side, 1 the home side, 0 neither
+// (level prices, or nothing quoted). The moneyline decides and the spread
+// answers only without one, since a run or puck line can sit on the side
+// the moneyline is against. `giving` is the points that side gives, 0
+// when the spread says otherwise or is absent.
+int oddsapi_favourite(const oddsapi_consensus_t *c, float *giving);
 void oddsapi_best(const oddsapi_game_t *g, const oddsapi_consensus_t *c,
     oddsapi_best_t out[ODDSAPI_COL_COUNT]);
 void oddsapi_contender_consensus(const oddsapi_contender_t *c,

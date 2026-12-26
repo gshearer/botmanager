@@ -561,6 +561,37 @@ oddsapi_render_title(const cmd_ctx_t *ctx, const oddsapi_league_t *league,
   cmd_reply(ctx, line);
 }
 
+// "favourite: Cincinnati Bengals (-500 to win, giving 9.5)". The grid
+// only implies it: its spread is the home side's, so a plus means the
+// visitors are favoured.
+static void
+oddsapi_render_favourite(const cmd_ctx_t *ctx, const oddsapi_game_t *g,
+    const oddsapi_consensus_t *c)
+{
+  float   giving;
+  int     side = oddsapi_favourite(c, &giving);
+  int32_t ml;
+  char    price[ODDSAPI_CELL_SZ]  = "";
+  char    points[ODDSAPI_CELL_SZ] = "";
+  char    line[ODDSAPI_CMD_REPLY_SZ];
+
+  if(side == 0)
+    return;
+
+  ml = c->px[side < 0 ? ODDSAPI_COL_ML_AWAY : ODDSAPI_COL_ML_HOME];
+
+  if(ml != 0)
+    snprintf(price, sizeof(price), "%+d to win", (int)ml);
+
+  if(giving > 0.0f)
+    snprintf(points, sizeof(points), "giving %g", (double)giving);
+
+  snprintf(line, sizeof(line), "favourite: " CLR_BOLD "%s" CLR_RESET
+      " (%s%s%s)", side < 0 ? g->away : g->home, price,
+      price[0] != '\0' && points[0] != '\0' ? ", " : "", points);
+  cmd_reply(ctx, line);
+}
+
 // Column `k`'s width over the header and rows [0, nrows), with the two
 // gutters every column but the last carries.
 static int
@@ -644,6 +675,7 @@ oddsapi_render_game(const cmd_ctx_t *ctx, const oddsapi_league_t *league,
 
   oddsapi_as_of(res, time(NULL), as_of, sizeof(as_of));
   oddsapi_render_title(ctx, league, g->away, g->home, g->commence, as_of);
+  oddsapi_render_favourite(ctx, g, &c);
 
   // The header row is the grid's first row, so it sizes columns too.
   for(uint8_t i = 0, k = 0; i < ODDSAPI_CARD_COLS; i++)

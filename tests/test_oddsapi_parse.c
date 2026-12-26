@@ -181,6 +181,27 @@ static const struct
 static const struct
 {
   const char *name;
+  int32_t     away;
+  int32_t     home;
+  float       spr_home_pt;
+  int32_t     spr_px;
+  const char *want;
+} favourite_cases[] = {
+  { "a plus on the home side favours the visitors", -500, 370, 9.5f, -110,
+    "-1 9.5" },
+  { "a minus on the home side favours the home side", 245, -300, -7, -110,
+    "1 7" },
+  { "a run line against the moneyline gives nothing", 105, -125, 1.5f, -150,
+    "1 0" },
+  { "no moneyline: the spread decides", 0, 0, 3, -110, "-1 3" },
+  { "no spread: the moneyline decides", 315, -117, 0, 0, "1 0" },
+  { "level prices favour nobody", -110, -110, 0, -110, "0 0" },
+  { "nothing quoted", 0, 0, 0, 0, "0 0" },
+};
+
+static const struct
+{
+  const char *name;
   const char *word;
   const char *want;
 } league_cases[] = {
@@ -310,6 +331,25 @@ main(void)
     }
 
     oddsapi_slate_clear(&s);
+  }
+
+  for(size_t i = 0; i < sizeof(favourite_cases) / sizeof(favourite_cases[0]);
+      i++)
+  {
+    oddsapi_consensus_t c = { 0 };
+    float               giving;
+    int                 side;
+
+    c.px[ODDSAPI_COL_ML_AWAY]  = favourite_cases[i].away;
+    c.px[ODDSAPI_COL_ML_HOME]  = favourite_cases[i].home;
+    c.px[ODDSAPI_COL_SPR_HOME] = favourite_cases[i].spr_px;
+    c.px[ODDSAPI_COL_SPR_AWAY] = favourite_cases[i].spr_px;
+    c.spr_home_pt              = favourite_cases[i].spr_home_pt;
+
+    side = oddsapi_favourite(&c, &giving);
+    snprintf(out, sizeof(out), "%d %g", side, (double)giving);
+    test_check_str("favourite", favourite_cases[i].name,
+        favourite_cases[i].want, out);
   }
 
   // A three-way market: the draw is its own column, matched by name.
