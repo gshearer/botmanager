@@ -11,6 +11,12 @@ VERSION_MAJOR="$2"
 VERSION_MINOR="$3"
 OUTPUT="$4"
 
+# Every build directory shares the one counter, and they are built side by
+# side: unlocked, one read the file while another was writing it and
+# restarted the count.
+exec 9< "$0"
+flock 9
+
 SERIES="${VERSION_MAJOR}.${VERSION_MINOR}"
 
 NUM=0
