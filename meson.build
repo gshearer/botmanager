@@ -1,5 +1,6 @@
 project('botmanager', 'c',
   version : '0.2',
+  license : 'MIT',
   default_options : [
     'c_std=gnu11',
     'warning_level=3',

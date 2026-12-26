@@ -335,6 +335,10 @@ See [`BUILD.md`](BUILD.md). The project targets the modern Linux
 kernel and its ecosystem; portability to other operating systems
 is explicitly out of scope.
 
+## License
+
+MIT — see [`LICENSE`](LICENSE).
+
 ## Deeper reading
 
 - [`DESIGN.md`](DESIGN.md) — full design specification
