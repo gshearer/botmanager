@@ -1010,30 +1010,39 @@ verb_model_wrapper(const cmd_ctx_t *ctx)
   verb_model(ctx, ctx->bot, ctx->args);
 }
 
-// NL hint for /show bot <name> model. Leaf name "model" is what the
-// LLM must emit (`/model`); the NL bridge resolves the leaf by name
-// and invokes it via cmd_dispatch_resolved, bypassing the admin-gated
-// show/bot parent whose generic subcommand walker would otherwise
-// never reach here. The chat kind filter confines the verb to chat
-// bots so NL doesn't surface it for non-chat drivers.
-static const cmd_nl_example_t show_bot_model_examples[] = {
+// `model`: the asking bot's own, for anyone. `show bot <name> model` reads
+// any bot's, behind `show`'s admin gate.
+static void
+cmd_model(const cmd_ctx_t *ctx)
+{
+  if(ctx->bot == NULL)
+  {
+    cmd_result_set(ctx, CMD_RESULT_REFUSED);
+    cmd_reply(ctx, "no bot here to ask: show bot <name> model");
+    return;
+  }
+
+  verb_model(ctx, ctx->bot, NULL);
+}
+
+static const cmd_nl_example_t model_examples[] = {
   { .utterance  = "what LLM are you?",
     .invocation = "/model" },
   { .utterance  = "which model is powering you right now?",
     .invocation = "/model" },
 };
 
-static const cmd_nl_t show_bot_model_nl = {
+static const cmd_nl_t model_nl = {
   .when          = "Someone asks which LLM, model, or AI engine is"
                    " running you — not what kind of bot you are, but"
                    " the actual model identifier.",
   .syntax        = "/model",
   .slots         = NULL,
   .slot_count    = 0,
-  .examples      = show_bot_model_examples,
-  .example_count = (uint8_t)(sizeof(show_bot_model_examples)
-                             / sizeof(show_bot_model_examples[0])),
-  .dispatch_text = "show bot $bot model",
+  .examples      = model_examples,
+  .example_count = (uint8_t)(sizeof(model_examples)
+                             / sizeof(model_examples[0])),
+  .dispatch_text = NULL,
 };
 
 // ---- registration ------------------------------------------------------
@@ -1206,7 +1215,25 @@ static const cmd_decl_t show_bot_model_decl = {
   .methods     = METHOD_T_ANY,
   .cb          = verb_model_wrapper,
   .parent_path = "show/bot",
-  .nl          = &show_bot_model_nl,
+};
+
+static const cmd_decl_t model_decl = {
+  .module      = "chat",
+  .name        = "model",
+  .usage       = "model",
+  .description = "Say which language model this bot talks with",
+  .help_long   =
+      "Names the language model behind the bot you are talking to. Asking\n"
+      "it \"what model are you?\" in plain words does the same. An admin\n"
+      "reads another bot's with show bot <name> model.\n"
+      "\n"
+      "Example:\n"
+      "  model",
+  .group       = NAMESPACE_GROUP_EVERYONE,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_ANY,
+  .cb          = cmd_model,
+  .nl          = &model_nl,
 };
 
 static const cmd_decl_t show_extract_decl = {
@@ -1277,6 +1304,9 @@ chatbot_show_verbs_register(void)
   // nothing beyond the model identifier (already semi-public: the bot
   // broadcasts its nature in channel constantly).
   if(cmd_register(&show_bot_model_decl) != SUCCESS)
+    return(FAIL);
+
+  if(cmd_register(&model_decl) != SUCCESS)
     return(FAIL);
 
   // /show extract {root,stats} — plain /show children, no kind filter.

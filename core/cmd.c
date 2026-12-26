@@ -2347,6 +2347,11 @@ help_row_cmp(const void *a, const void *b)
 // still reads as a gap when the names either side fill their cell.
 #define CMD_HELP_INDEX_GAP  2
 
+// How many homes `help <word>` lists for a word that is only a subcommand.
+// `add` and `del` have a dozen each, and nobody asking for those bare
+// wants them all.
+#define CMD_HELP_ELSEWHERE_MAX  6
+
 // Names only, in columns. The fill is row-major: on IRC each row is a
 // separate message that can arrive on its own, so the alphabet has to
 // read in the order the messages do, which is what rules out ls's
@@ -2774,6 +2779,68 @@ help_strip_prefix(const cmd_ctx_t *ctx, const char *args)
   return(args);
 }
 
+// `args` names no root command. It may still name subcommands: `hush` is
+// only ever `bot <name> hush`, yet a bot can be asked for it by that word
+// alone. Say where each one lives. A verb is typed through its parents,
+// so one behind a parent the caller may not run stays unknown to them.
+// cmd_mutex must NOT be held.
+static void
+help_unknown(const cmd_ctx_t *ctx, const char *args)
+{
+  char        paths[CMD_HELP_ELSEWHERE_MAX][CMD_USAGE_SZ];
+  const char *usages[CMD_HELP_ELSEWHERE_MAX];
+  char        line[CMD_USAGE_SZ * 2 + 64];
+  uint32_t    n = 0;
+
+  pthread_mutex_lock(&cmd_mutex);
+
+  for(const cmd_def_t *d = cmd_list;
+      d != NULL && n < CMD_HELP_ELSEWHERE_MAX; d = d->next)
+  {
+    const cmd_def_t *up = d;
+
+    if(d->parent == NULL || strcasecmp(d->name, args) != 0)
+      continue;
+
+    while(up != NULL && help_check_access(ctx, up))
+      up = up->parent;
+
+    if(up != NULL)
+      continue;
+
+    def_path_locked(d, paths[n], sizeof(paths[n]));
+
+    // help takes the path the way a person types it.
+    for(char *c = paths[n]; *c != '\0'; c++)
+      if(*c == '/')
+        *c = ' ';
+
+    usages[n] = d->usage;
+    n++;
+  }
+
+  pthread_mutex_unlock(&cmd_mutex);
+
+  if(n == 0)
+  {
+    snprintf(line, sizeof(line), "unknown command: %s", args);
+    cmd_reply(ctx, line);
+    return;
+  }
+
+  snprintf(line, sizeof(line), "%s is not a command on its own:", args);
+  cmd_reply(ctx, line);
+
+  for(uint32_t i = 0; i < n; i++)
+  {
+    snprintf(line, sizeof(line),
+        "  %.*s  " CLR_GRAY "(help %.*s)" CLR_RESET, CMD_USAGE_SZ - 1,
+        usages[i] != NULL ? usages[i] : paths[i], CMD_USAGE_SZ - 1,
+        paths[i]);
+    cmd_reply(ctx, line);
+  }
+}
+
 // Built-in: help -- list all available commands, or show verbose help
 // for a specific command.
 //
@@ -2852,10 +2919,8 @@ cmd_builtin_help(const cmd_ctx_t *ctx)
 
   if(d == NULL || d->parent != NULL)
   {
-    char buf[CMD_NAME_SZ + 32];
     pthread_mutex_unlock(&cmd_mutex);
-    snprintf(buf, sizeof(buf), "unknown command: %s", args);
-    cmd_reply(ctx, buf);
+    help_unknown(ctx, args);
     return;
   }
 
