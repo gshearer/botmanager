@@ -160,7 +160,7 @@ typedef struct
   //
   // Kept in sync with the command's parent_path at registration, e.g.:
   //   registered at parent="show/bot", leaf name "model"
-  //   dispatch_text = "show bot $bot model"
+  //   dispatch_text = "bot $bot hush"
   const char              *dispatch_text;
 } cmd_nl_t;
 

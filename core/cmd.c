@@ -3557,8 +3557,8 @@ cmd_dispatch_as(const char *cmd_name, const char *args,
 // command body runs off the caller's thread.
 //
 // Use case: the NL bridge needs to invoke a subcommand leaf whose
-// intermediate parent (e.g. show/bot) is admin-gated but whose leaf
-// (e.g. show bot <name> model) is intentionally everyone-gated. The
+// intermediate parent (e.g. show) is admin-gated but whose leaf
+// (e.g. show quotes) is intentionally everyone-gated. The
 // generic subcommand walker cannot skip over the <name> positional,
 // so cmd_dispatch stops at the admin-gated parent and denies. This
 // entry point takes the already-resolved leaf and runs its callback
