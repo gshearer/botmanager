@@ -4336,6 +4336,10 @@ chatbot_bot_effort(const char *botname, const char *suffix)
 // A command still at the tail has not been answered yet: it is the one
 // this turn is about to voice, or one whose output is still coming. Shown
 // unanswered it would invite the model to run it again.
+//
+// A turn that cannot run a command is not shown the past ones either. They
+// taught a relay asked the same thing twice to answer SKIP: 11 of 16,
+// against 5 without them.
 static void
 req_load_history(chatbot_req_t *r, const char *botname)
 {
@@ -4344,6 +4348,7 @@ req_load_history(chatbot_req_t *r, const char *botname)
   uint32_t max_age;
   time_t floor_ts;
   size_t n;
+  size_t kept = 0;
 
   cap = (uint32_t)kv_get_bot_uint(botname, "behavior.history.turns");
 
@@ -4381,9 +4386,13 @@ req_load_history(chatbot_req_t *r, const char *botname)
 
   for(size_t i = 0; i < n; i++)
   {
-    chatbot_turn_t *t = &r->turns[i];
+    chatbot_turn_t *t;
     char safe_text[MEM_TURN_TEXT_SZ];
 
+    if(rows[i].kind == MEM_MSG_COMMAND && r->nl_bridge_off)
+      continue;
+
+    t = &r->turns[kept++];
     sanitize_copy(safe_text, sizeof(safe_text), rows[i].text);
     t->is_own = (rows[i].kind == MEM_MSG_EXCHANGE_OUT
         || rows[i].kind == MEM_MSG_COMMAND);
@@ -4401,7 +4410,7 @@ req_load_history(chatbot_req_t *r, const char *botname)
     }
   }
 
-  r->n_turns = n;
+  r->n_turns = kept;
   mem_free(rows);
 
   clam(CLAM_DEBUG, "chatbot",

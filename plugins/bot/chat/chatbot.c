@@ -25,21 +25,6 @@ static void chatbot_personality_kv_cb(const char *key, void *data);
 // tiny and strictly additive: no existing KV loses a change callback,
 // no command registration is added.
 
-static const nl_example_t chat_model_examples[] = {
-  { .utterance = "what LLM are you?",           .invocation = "/kv chat_model" },
-  { .utterance = "which model powers you?",     .invocation = "/kv chat_model" },
-  { .utterance = "what model are you running?", .invocation = "/kv chat_model" },
-};
-
-static const kv_nl_t chat_model_nl = {
-  .when              =
-    "User asks which LLM, model, or AI engine is running you.",
-  .examples          = chat_model_examples,
-  .example_count     =
-    (uint8_t)(sizeof(chat_model_examples) / sizeof(chat_model_examples[0])),
-  .response_template = "I'm running on $value.",
-};
-
 static const nl_example_t personality_examples[] = {
   { .utterance = "what personality are you?",      .invocation = "/kv behavior.personality" },
   { .utterance = "which persona are you running?", .invocation = "/kv behavior.personality" },
@@ -125,7 +110,7 @@ static const plugin_kv_entry_t chatbot_inst_schema[] = {
   // --- model / knowledge bindings (bot.<name>.*) -----------------------
   { "chat_model", KV_STR, "",
     "LLM chat model name (empty = use llm.default_chat_model)",
-    NULL, &chat_model_nl },
+    NULL, NULL },
   { "speak_temperature", KV_UINT32, "70",
     "Sampling temperature, stored as int * 100 (e.g. 70 = 0.70)", NULL },
   { "max_reply_tokens", KV_UINT32, "0",
