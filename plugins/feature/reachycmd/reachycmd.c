@@ -1,11 +1,11 @@
 // botmanager — MIT
 // The Reachy Mini's command surface: `/bot <name> …` moves the robot a
-// bot owns and `/show bot <name> robot|moves` reports on it. Every verb
-// is one async hop into the reachyapi service and one line back, so the
-// whole file is a deep-copied command context, a renderer, and a table
-// of small command bodies. No state survives a request — what survives
-// is the bot's own KV, which the verbs write before they touch the
-// robot.
+// bot owns, `/show bot <name> robot|moves` reports on it, and `/dance` is
+// the one anybody may ask for. Every verb is a hop or two into the
+// reachyapi service and one line back, so the whole file is a deep-copied
+// command context, a renderer, and a table of small command bodies. No
+// state survives a request — what survives is the bot's own KV, which the
+// verbs write before they touch the robot.
 #define REACHYCMD_INTERNAL
 #include "reachycmd.h"
 
@@ -563,6 +563,100 @@ reachycmd_do(const cmd_ctx_t *ctx)
     reachycmd_act_refused(a);
 }
 
+// ----------------------------------------------------------------------
+// dance — the motors' state, the library, then one of its dances
+// ----------------------------------------------------------------------
+
+// Every way a dance ends. The bot is usually the one who ran it and will
+// put this into its own words, so the line is written for a person.
+static void
+reachycmd_dance_end(reachycmd_hold_t *h, cmd_result_t result,
+    const char *line)
+{
+  cmd_result_set(&h->ctx, result);
+  cmd_reply(&h->ctx, line);
+  mem_free(h);
+}
+
+static void
+reachycmd_dance_played(const reachy_result_t *r)
+{
+  reachycmd_hold_t *h = r->user_data;
+
+  if(r->status != REACHY_OK)
+  {
+    clam(CLAM_WARN, REACHYCMD_CTX, "the dance would not start: %s (http %ld)",
+        reachy_status_str(r->status), r->http);
+    reachycmd_dance_end(h, CMD_RESULT_REFUSED, "the dance would not start.");
+    return;
+  }
+
+  reachycmd_dance_end(h, CMD_RESULT_OK, "The dance has started.");
+}
+
+static void
+reachycmd_dance_listed(const reachy_moves_t *r)
+{
+  reachycmd_hold_t *h = r->user_data;
+  const char       *pick = NULL;
+  int               seen = 0;
+
+  // One pass, each dance equally likely. A failed list has no moves.
+  for(size_t i = 0; r->status == REACHY_OK && i < r->n_moves; i++)
+    if(strncmp(r->moves[i], REACHYCMD_DANCE_PREFIX,
+          sizeof(REACHYCMD_DANCE_PREFIX) - 1) == 0
+        && util_rand(++seen) == 0)
+      pick = r->moves[i];
+
+  if(pick == NULL)
+  {
+    clam(CLAM_WARN, REACHYCMD_CTX, "no dance to pick: %s, %zu moves",
+        reachy_status_str(r->status), r->n_moves);
+    reachycmd_dance_end(h, CMD_RESULT_REFUSED,
+        "the robot offered no dance to do.");
+    return;
+  }
+
+  clam(CLAM_INFO, REACHYCMD_CTX, "dancing %s, one of %d", pick, seen);
+
+  if(reachy_play_move(pick, reachycmd_dance_played, h) != SUCCESS)
+    reachycmd_dance_end(h, CMD_RESULT_REFUSED, "the dance would not start.");
+}
+
+// A limp robot accepts a move, answers normally and does not stir, so a
+// dance asked of one has to be turned down here. Waking it is not ours:
+// somebody put it to rest.
+static void
+reachycmd_dance_ready(const reachy_robot_status_t *st)
+{
+  reachycmd_hold_t *h = st->user_data;
+
+  if(st->status == REACHY_OK && st->motors[0] != '\0'
+      && strcmp(st->motors, "enabled") != 0)
+  {
+    reachycmd_dance_end(h, CMD_RESULT_UNSUPPORTED,
+        "I'm resting with my motors off, so I can't dance until somebody"
+        " wakes me up.");
+    return;
+  }
+
+  if(st->status != REACHY_OK
+      || reachy_list_moves(reachycmd_dance_listed, h) != SUCCESS)
+    reachycmd_dance_end(h, CMD_RESULT_REFUSED, "my body isn't answering.");
+}
+
+static void
+reachycmd_dance(const cmd_ctx_t *ctx)
+{
+  reachycmd_hold_t *h = mem_alloc(REACHYCMD_CTX, "dance", sizeof(*h));
+
+  memset(h, 0, sizeof(*h));
+  reachycmd_hold_save(h, ctx);
+
+  if(reachy_get_status(reachycmd_dance_ready, h) != SUCCESS)
+    reachycmd_dance_end(h, CMD_RESULT_REFUSED, "my body isn't answering.");
+}
+
 // The voice is the bot's, not the plugin's: two creatures sharing one
 // body should not have to share a throat.
 static void
@@ -1077,9 +1171,50 @@ static const cmd_decl_t show_bot_moves_decl = {
   .kind_filter = reachycmd_kind_filter,
 };
 
-// Uniformly ADMIN at REACHYCMD_LEVEL — reading verbs as well as moving
-// ones — because that is what the parent enforces and a registration
-// must say what is enforced. Abbrevs are NULL throughout: an abbrev
+static const cmd_nl_example_t dance_examples[] = {
+  { .utterance  = "dance for us",
+    .invocation = "/dance" },
+  { .utterance  = "show everybody your moves",
+    .invocation = "/dance" },
+};
+
+static const cmd_nl_t dance_nl = {
+  .when          = "Someone asks you to dance or to show off your moves."
+                   " You have a body and really can: this is how you do it.",
+  .syntax        = "/dance",
+  .examples      = dance_examples,
+  .example_count = (uint8_t)(sizeof(dance_examples)
+                             / sizeof(dance_examples[0])),
+};
+
+// A root verb for anyone, unlike the rest: it is meant to be asked for
+// aloud. The method mask keeps it off every bot without a robot.
+static const cmd_decl_t dance_decl = {
+  .module      = REACHYCMD_CTX,
+  .name        = "dance",
+  .usage       = "dance",
+  .description = "Have the robot do one of its dances",
+  .help_long   =
+      "The robot picks one of the dances in its move library at random\n"
+      "and does it. Asking for a dance in plain words does the same. It\n"
+      "will not dance while it is asleep.\n"
+      "\n"
+      "Only on a robot. show bot <name> moves dance lists the dances, and\n"
+      "bot <name> do <move> plays the one you name.\n"
+      "\n"
+      "Example:\n"
+      "  dance",
+  .group       = NAMESPACE_GROUP_EVERYONE,
+  .scope       = CMD_SCOPE_ANY,
+  .methods     = METHOD_T_REACHY,
+  .cb          = reachycmd_dance,
+  .nl          = &dance_nl,
+};
+
+// The verbs under `bot` and `show bot` are uniformly ADMIN at
+// REACHYCMD_LEVEL — reading verbs as well as moving ones — because that
+// is what the parent enforces and a registration must say what is
+// enforced. Abbrevs are NULL throughout: an abbrev
 // under `bot` competes tree-wide with every sibling whose filter
 // overlaps, and `wake` and `wobble` would want the same letter.
 static bool
@@ -1116,8 +1251,11 @@ reachycmd_register(void)
   if(cmd_register(&show_bot_moves_decl) != SUCCESS)
     return(FAIL);
 
+  if(cmd_register(&dance_decl) != SUCCESS)
+    return(FAIL);
+
   clam(CLAM_INFO, REACHYCMD_CTX,
-      "robot verbs registered under bot and show bot");
+      "robot verbs registered under bot and show bot, and dance");
   return(SUCCESS);
 }
 
@@ -1137,11 +1275,10 @@ reachycmd_init(void)
   return(SUCCESS);
 }
 
-// Nine leaves under two parents this plugin does not own, so every one
-// is named. There is no root to take children with it any more — and
-// nothing stale may be left behind "just in case": an unresolved path is
-// a silent no-op, so a leftover line would hide a real leak from
-// `/plugin audit reachycmd` rather than guard against one.
+// Nine leaves under two parents this plugin does not own and one root, so
+// every one is named. Nothing stale may be left behind "just in case": an
+// unresolved path is a silent no-op, so a leftover line would hide a real
+// leak from `/plugin audit reachycmd` rather than guard against one.
 static void
 reachycmd_deinit(void)
 {
@@ -1154,6 +1291,7 @@ reachycmd_deinit(void)
   cmd_unregister_path("bot/wobble");
   cmd_unregister_path("show/bot/robot");
   cmd_unregister_path("show/bot/moves");
+  cmd_unregister_path("dance");
   clam(CLAM_INFO, REACHYCMD_CTX, "reachycmd plugin deinitialized");
 }
 

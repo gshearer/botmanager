@@ -36,6 +36,7 @@
 #include "reachyapi_api.h"
 #include "inference.h"
 #include "kv.h"
+#include "util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -83,6 +84,9 @@
 // column on every method we emit to.
 #define REACHYCMD_LIST_COLS  4
 #define REACHYCMD_LIST_WIDTH 20
+
+// What marks a move in the library as a dance: dance1, dance2, ...
+#define REACHYCMD_DANCE_PREFIX "dance"
 
 // Privilege every reachy verb registers at, reading ones included.
 // Under `bot` / `show bot` the effective gate is the PARENT's — the
