@@ -1,5 +1,5 @@
 project('botmanager', 'c',
-  version : '0.2',
+  version : '0.3',
   license : 'MIT',
   default_options : [
     'c_std=gnu11',
@@ -33,7 +33,7 @@ if get_option('optimization') != '0' and get_option('b_sanitize') == 'none'
 endif
 
 bm_version_major = '0'
-bm_version_minor = '2'
+bm_version_minor = '3'
 
 # Generate version.h. Version is major.minor.build; the build number counts
 # builds of the current major.minor and restarts at 0 when either changes.
